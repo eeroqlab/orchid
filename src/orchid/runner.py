@@ -14,6 +14,7 @@ import yaml
 
 from .controller import DataKind, VirtualReadout
 from .procedure import ErrorPolicy, MonitorProcedure, MultiSweep, Procedure, WriteMode
+from .vault import VAULT_LAYOUT
 
 # Zarro imports — use absolute import from the sibling package
 from zarro import (
@@ -22,10 +23,10 @@ from zarro import (
     ExperimentID,
     MeasurementSchema,
     ReadoutSpecs,
+    StreamingWriter,
     WriteType,
     ZarrWriter,
 )
-from zarro.core2 import StreamingWriter
 
 
 def _run_coro(coro):
@@ -108,6 +109,7 @@ def _build_schema(proc: Procedure) -> MeasurementSchema:
                 shape=rd.shape,
                 unit=rd.unit,
                 contains=rd.contains,
+                trailing_dims=rd.schema_trailing_dims(),
             )
         )
 
@@ -209,6 +211,23 @@ class WriteStrategy(abc.ABC):
     def _is_reversed(self, axis: int, index: tuple) -> bool:
         """True if snake scan reversal applies at this axis/index."""
         return self.proc.snake and axis > 0 and len(index) > 0 and index[-1] % 2 == 1
+
+    def _pos(self, index: tuple) -> tuple:
+        """Turn loop counters into the position of each point along its axes.
+
+        The loop counter ``i`` counts steps in the order they are visited. On a
+        reversed snake row step ``i`` is the point at position ``n - 1 - i``, so
+        that is where its data belongs. Everything that stores data or hands an
+        index to the plotter uses these positions, which keeps the vault and
+        the live plot aligned with the coordinate arrays. Hooks and the limit
+        log keep the loop counters.
+        """
+        if not self.proc.snake:
+            return tuple(index)
+        return tuple(
+            self.proc.sweeps[k].length - 1 - i if self._is_reversed(k, index[:k]) else i
+            for k, i in enumerate(index)
+        )
 
     async def _aset_sweep_point(self, axis: int, sweep, i: int, reversed_: bool = False) -> None:
         """Set all parameters of a sweep to their i-th values.
@@ -338,7 +357,7 @@ class WriteStrategy(abc.ABC):
 
         data = await self._read_all()
         for rname in self.proc.readouts:
-            buffers[rname][index] = data[rname]
+            buffers[rname][self._pos(index)] = data[rname]
 
         await _acall_hook(self.proc.after_point, index)
         if self.pbar:
@@ -398,8 +417,9 @@ class PointwiseStrategy(WriteStrategy):
 
             data = await self._read_all()
 
-            self.writer.write_point(index, data)
-            self._notify_plotter_point(index, data)
+            pos = self._pos(index)
+            self.writer.write_point(pos, data)
+            self._notify_plotter_point(pos, data)
 
             await _acall_hook(self.proc.after_point, index)
             if self.pbar:
@@ -445,18 +465,20 @@ class SweepwiseStrategy(WriteStrategy):
                 await asyncio.sleep(self.proc.settle_time)
 
             point_data = await self._read_all()
+            pos = self._pos(full_index)
             for rname in self.proc.readouts:
-                buffers[rname][i] = point_data[rname]
+                buffers[rname][pos[-1]] = point_data[rname]
 
-            self._notify_plotter_point(full_index, point_data)
+            self._notify_plotter_point(pos, point_data)
 
             await _acall_hook(self.proc.after_point, full_index)
             if self.pbar:
                 self.pbar.update(1)
             self._check_stop()
 
-        self.writer.write_trace(outer_index, buffers)
-        self._notify_plotter_sweep(outer_index, buffers, sweep)
+        outer_pos = self._pos(outer_index)
+        self.writer.write_trace(outer_pos, buffers)
+        self._notify_plotter_sweep(outer_pos, buffers, sweep)
 
         await _acall_hook(self.proc.after_sweep, inner_axis)
 
@@ -507,10 +529,11 @@ class PlanewiseStrategy(WriteStrategy):
                     await asyncio.sleep(self.proc.settle_time)
 
                 point_data = await self._read_all()
+                pos = self._pos(full_index)
                 for rname in self.proc.readouts:
-                    buffers[rname][i, j] = point_data[rname]
+                    buffers[rname][pos[-2], pos[-1]] = point_data[rname]
 
-                self._notify_plotter_point(full_index, point_data)
+                self._notify_plotter_point(pos, point_data)
 
                 await _acall_hook(self.proc.after_point, full_index)
                 if self.pbar:
@@ -518,13 +541,15 @@ class PlanewiseStrategy(WriteStrategy):
                 self._check_stop()
 
             # Notify plotter after each completed row
-            row_data = {rname: buffers[rname][i, :] for rname in self.proc.readouts}
-            self._notify_plotter_sweep(outer_index + (i,), row_data, sweep_col)
+            row_pos = self._pos(outer_index + (i,))
+            row_data = {rname: buffers[rname][row_pos[-1], :] for rname in self.proc.readouts}
+            self._notify_plotter_sweep(row_pos, row_data, sweep_col)
 
             await _acall_hook(self.proc.after_sweep, axis_col)
 
-        self.writer.write_image(outer_index, buffers)
-        self._notify_plotter_plane(outer_index, buffers)
+        outer_pos = self._pos(outer_index)
+        self.writer.write_image(outer_pos, buffers)
+        self._notify_plotter_plane(outer_pos, buffers)
 
         await _acall_hook(self.proc.after_sweep, axis_row)
 
@@ -544,10 +569,11 @@ class AllStrategy(WriteStrategy):
                 await asyncio.sleep(self.proc.settle_time)
 
             point_data = await self._read_all()
+            pos = self._pos(index)
             for rname in self.proc.readouts:
-                buffers[rname][index] = point_data[rname]
+                buffers[rname][pos] = point_data[rname]
 
-            self._notify_plotter_point(index, point_data)
+            self._notify_plotter_point(pos, point_data)
 
             await _acall_hook(self.proc.after_point, index)
             if self.pbar:
@@ -755,7 +781,10 @@ class ExperimentRunner:
                 initialize_arrays=True,
             )
             (data_dir / "procedure.yaml").write_text(
-                yaml.safe_dump(proc.to_dict(), sort_keys=False, allow_unicode=True)
+                yaml.safe_dump(
+                    {**proc.to_dict(), "vault_layout": VAULT_LAYOUT},
+                    sort_keys=False, allow_unicode=True,
+                )
             )
 
         if plotter is not None:

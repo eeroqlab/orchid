@@ -27,3 +27,43 @@ Run ponytail audit
 12. Add readout_time to Procedure to properly estimate total measurement time
 13. Fixed Bench.snapshot for VirtualController - now it shows the values stored in self._last_value
 14. Fix Procedure.summary() rendering correct order of controller's first and last values
+
+Changes made on 2026.11.11
+Snake scans and the vault reader
+
+1. runner.py
+    Snake scans are now stored, and sent to the plotter, at each point's coordinate position.
+    Before, odd rows were stored in visiting order, so they were reversed relative to the coordinate
+    arrays (vault and live heatmap). Hooks and the limit log still get the loop counters.
+    procedure.yaml records vault_layout: 2 for runs written this way; runs without it use the old layout.
+    Analysis code that flips odd rows by hand must now skip that for vault_layout 2.
+2. plotting/_base.py
+    The live line plot restarts a trace when the outer index changes, not when the inner index is 0
+    (a backward snake row starts at its last position).
+3. vault.py (new)
+    Reader for orchid run directories (open_run -> Run). Reading the vault itself is done by zarro
+    (zarro.Vault / open_vault: axes, coordinates, readouts, written-mask for unfinished runs, monitor
+    runs); Run adds procedure.yaml, status, and snake handling (it aligns snake runs from older
+    versions on read). Needs zarro with the reader (0.2.1).
+4. pyproject.toml
+    Declare pyyaml and tabulate, which were imported but not listed.
+5. tests
+    Add test_vault.py and test_snake_scan.py.
+6. runner.py/pyproject.toml
+    zarro 0.2.0 merged core2.py into core.py: import StreamingWriter from the zarro package root
+    (needs a zarro that exports it). pyproject notes the requirement; pin a zarro tag once released.
+    The zarro IMAGEWISE chunk-shape fix makes PLANEWISE with trace/image readouts work on non-square grids.
+7. tests
+    test_bench: bench[virtual readout] computes the value (test was stale).
+    test_plotting_scenarios: import the private helpers from orchid.plotting._spec.
+8. controller.py/bench.py/runner.py/procedure.py
+    Readouts take trailing_dims (name, unit, values of each trailing axis of a trace or image) and
+    store them in the vault. readout.update(trailing_dims={"freq": values}) changes the values later
+    without registering again (values only; checked against the axis length; atomic). A layer axis
+    from a contains list is added automatically. Shown in the readout repr and in procedure.yaml
+    (name, unit, n, min, max); saved by Bench.save/load. Not stored for monitor runs yet.
+9. vault.py
+    Follow zarro's new reader API: axes is a dict keyed by variable name (Axis has values, unit,
+    length, dim); coords and coord_axis are gone; read() takes component=. Snake handling uses the
+    number of grid dimensions, not the number of axes (a MultiSweep axis has several variables).
+    Monitor readouts have no unit or contains until zarro's StreamingWriter stores them.

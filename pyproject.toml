@@ -14,10 +14,15 @@ authors = [
 dependencies = [
     "numpy",
     "tqdm",
+    "pyyaml",
+    "tabulate",
     "plotly>=5.0",
     "dash>=2.0",
     "qcodes",
     "pymeasure",
+    # Needs zarro 0.2.1 or newer: StreamingWriter exported from the package root, the
+    # IMAGEWISE chunk-shape fix, and the run reader (zarro.open_vault). A direct reference
+    # cannot carry a version specifier, so once 0.2.1 is tagged, pin it here (...zarro.git@<tag>).
     "zarro @ git+https://github.com/eeroqlab/zarro.git",
     "zarr>=3.2.1",
 ]

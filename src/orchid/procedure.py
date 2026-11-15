@@ -345,6 +345,8 @@ class Procedure:
                 "unit": self.bench.readouts[rname].unit,
                 "shape": list(self.bench.readouts[rname].shape)
                          if self.bench.readouts[rname].shape else None,
+                **({"trailing_dims": self.bench.readouts[rname].trailing_dims_summary()}
+                   if self.bench.readouts[rname].trailing_dims is not None else {}),
             }
             for rname in self.readouts
         ]

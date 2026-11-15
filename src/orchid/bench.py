@@ -37,6 +37,17 @@ def _func_source(func) -> str | None:
         return repr(func)
 
 
+def _dims_for_yaml(dims: list[dict] | None) -> list[dict] | None:
+    """Readout trailing_dims with their numpy values turned into plain lists."""
+    if dims is None:
+        return None
+    return [
+        {**{k: v for k, v in d.items() if k != "values"},
+         "values": None if d["values"] is None else d["values"].tolist()}
+        for d in dims
+    ]
+
+
 @dataclass
 class Bench:
     """Container for all instruments, controllers, and readouts.
@@ -316,6 +327,7 @@ class Bench:
         shape: tuple[int, ...] | None = None,
         unit: str | list[str] | None = None,
         contains: str | list[str] | None = None,
+        trailing_dims: list[dict] | None = None,
     ):
         """Register a measurement readout.
 
@@ -341,6 +353,16 @@ class Bench:
             Physical unit.
         contains : str, optional
             Description of what is measured.
+        trailing_dims : list of dict, optional
+            The axes of a trace or image readout, one entry per trailing axis, e.g.
+            ``[{"name": "freq", "unit": "Hz", "values": freqs}]``. They are stored with
+            each run. After changing the instrument (center, span), change the values
+            without registering again::
+
+                bench.readouts["S21"].update(trailing_dims={"freq": freqs})
+
+            If ``contains`` is a list of layer names, the layer axis is added
+            automatically and is not listed here.
         """
         if isinstance(kind, str):
             kind = DataKind(kind)
@@ -355,6 +377,7 @@ class Bench:
             shape=shape,
             unit=unit,
             contains=contains,
+            trailing_dims=trailing_dims,
         )
         self.readouts[name] = readout
 
@@ -369,6 +392,7 @@ class Bench:
         unit: str | None = None,
         contains: str | list[str] | None = None,
         setup: Callable[[], None] | None = None,
+        trailing_dims: list[dict] | None = None,
     ) -> VirtualReadout:
         """Register a derived readout computed from physical readout data.
 
@@ -409,6 +433,9 @@ class Bench:
                     bench["vna_stop"]  = bench["vna_center"] + 5e6
 
                 bench.add_virtual_readout("res_fit", ..., setup=narrow_span)
+
+        trailing_dims : list of dict, optional
+            Axes of a trace or image result, as for :py:meth:`add_readout`.
 
         Returns
         -------
@@ -453,6 +480,7 @@ class Bench:
             unit=unit,
             contains=contains,
             setup=setup,
+            trailing_dims=trailing_dims,
         )
         self.readouts[name] = vrd
         return vrd
@@ -851,6 +879,7 @@ class Bench:
                 "shape": list(ro.shape) if ro.shape is not None else None,
                 "unit": ro.unit,
                 "contains": ro.contains,
+                "trailing_dims": _dims_for_yaml(ro.trailing_dims),
             }
             if isinstance(ro, VirtualReadout):
                 vro_entry: dict = {
@@ -1087,6 +1116,7 @@ class Bench:
                     "shape": rcfg.get("shape"),
                     "sources": rcfg.get("sources", []),
                     "transform_src": rcfg.get("transform_src"),
+                    "trailing_dims": rcfg.get("trailing_dims"),
                 }
                 continue
 
@@ -1101,6 +1131,7 @@ class Bench:
                     "unit": rcfg.get("unit"),
                     "shape": rcfg.get("shape"),
                     "get_func_src": rcfg.get("get_func_src"),
+                    "trailing_dims": rcfg.get("trailing_dims"),
                 }
                 continue
             if instr_name in failed_instruments:
@@ -1110,6 +1141,7 @@ class Bench:
                     "readout_kind": rcfg.get("kind", "scalar"),
                     "unit": rcfg.get("unit"),
                     "shape": rcfg.get("shape"),
+                    "trailing_dims": rcfg.get("trailing_dims"),
                 }
                 continue
             raw_shape = rcfg.get("shape")
@@ -1121,6 +1153,7 @@ class Bench:
                 shape=tuple(raw_shape) if raw_shape is not None else None,
                 unit=rcfg.get("unit"),
                 contains=rcfg.get("contains"),
+                trailing_dims=rcfg.get("trailing_dims"),
             )
 
         # ── gate arrays ───────────────────────────────────────────────

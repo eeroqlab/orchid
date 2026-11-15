@@ -381,8 +381,151 @@ Controller = PhysicalController
 #  Readout — read-only measurement channel
 # ══════════════════════════════════════════════════════════════════════
 
+class _TrailingDims:
+    """Trailing axes of a readout (e.g. the frequency axis of a trace) and how to change them.
+
+    A readout with ``shape=(1601,)`` records 1601 numbers per point, but not what
+    they belong to. ``trailing_dims`` names those axes and gives their values::
+
+        trailing_dims=[{"name": "freq", "unit": "Hz", "values": freqs}]
+
+    One entry per trailing axis, in order. If ``contains`` is a list of layer names
+    (an image with layers ``["f", "mag", "phase"]``), the first trailing axis is that
+    layer axis: it is added automatically and is not listed.
+
+    The values are stored in the vault when a run starts. After changing the
+    instrument, change them without registering the readout again::
+
+        readout.update(trailing_dims={"freq": freqs})
+    """
+
+    _UPDATABLE = ("trailing_dims",)
+
+    def _has_layer_axis(self) -> bool:
+        return isinstance(self.contains, list) and bool(self.shape) and self.shape[0] == len(self.contains)
+
+    def _described_axes(self) -> tuple[int, ...]:
+        """Lengths of the trailing axes that ``trailing_dims`` entries describe."""
+        shape = tuple(self.shape or ())
+        return shape[1:] if self._has_layer_axis() else shape
+
+    def _checked_values(self, dim: str, values, n: int) -> np.ndarray:
+        try:
+            array = np.array(values, dtype=float)  # a copy: later changes by the caller do not leak in
+        except (TypeError, ValueError):
+            raise ValueError(f"Readout {self.name!r}: the values of {dim!r} must be numbers") from None
+        if array.shape != (n,):
+            raise ValueError(
+                f"Readout {self.name!r}: {dim!r} has {array.size} values but the trace axis has {n} points"
+            )
+        return array
+
+    def _init_trailing_dims(self) -> None:
+        dims = self.trailing_dims
+        if dims is None:
+            return
+        axes = self._described_axes()
+        if len(dims) != len(axes):
+            n = len(axes)
+            after = " after the layer axis given by contains" if self._has_layer_axis() else ""
+            raise ValueError(
+                f"Readout {self.name!r}: trailing_dims needs {n} entr{'y' if n == 1 else 'ies'} "
+                f"(one per trailing axis{after}), got {len(dims)}"
+            )
+        checked, names = [], set()
+        for entry, n in zip(dims, axes):
+            if not isinstance(entry, dict) or "name" not in entry:
+                raise ValueError(f"Readout {self.name!r}: every trailing_dims entry needs a 'name'")
+            if entry["name"] in names:
+                raise ValueError(f"Readout {self.name!r}: trailing dimension {entry['name']!r} is listed twice")
+            names.add(entry["name"])
+            entry = dict(entry)
+            values = entry.get("values")
+            entry["values"] = None if values is None else self._checked_values(entry["name"], values, n)
+            checked.append(entry)
+        self.trailing_dims = checked
+
+    def update(self, **fields) -> None:
+        """Change values of a readout that is already registered.
+
+        Takes the same keyword names as ``add_readout``. Only ``trailing_dims`` can be
+        updated for now, as ``{dimension name: new values}``. The dimension must have
+        been registered, and the number of values must match its axis. Nothing changes
+        if any part is rejected. Runs started afterwards use the new values; a run that
+        is already going, and runs already saved, keep theirs.
+        """
+        unknown = sorted(set(fields) - set(self._UPDATABLE))
+        if unknown:
+            raise TypeError(
+                f"Readout {self.name!r}: cannot update {unknown}; updatable: {list(self._UPDATABLE)}"
+            )
+        if "trailing_dims" in fields:
+            self._update_trailing_dims(fields["trailing_dims"])
+
+    def _update_trailing_dims(self, values_by_dim: dict) -> None:
+        if self.trailing_dims is None:
+            raise ValueError(
+                f"Readout {self.name!r} has no trailing_dims; "
+                "register them with add_readout(trailing_dims=[...]) first"
+            )
+        index = {d["name"]: i for i, d in enumerate(self.trailing_dims)}
+        missing = [k for k in values_by_dim if k not in index]
+        if missing:
+            raise ValueError(
+                f"Readout {self.name!r} has no trailing dimension {missing[0]!r}; available: {list(index)}"
+            )
+        axes = self._described_axes()
+        new = [dict(d) for d in self.trailing_dims]
+        for dim, values in values_by_dim.items():
+            new[index[dim]]["values"] = self._checked_values(dim, values, axes[index[dim]])
+        self.trailing_dims = new
+
+    def schema_trailing_dims(self) -> list[dict] | None:
+        """The ``trailing_dims`` to hand to zarro for a run that starts now (None: nothing registered)."""
+        if self.trailing_dims is None:
+            return None
+        dims = [{"name": "component", "values": list(self.contains)}] if self._has_layer_axis() else []
+        for d in self.trailing_dims:
+            entry = {k: v for k, v in d.items() if k != "values"}
+            if d["values"] is None:
+                warnings.warn(
+                    f"Readout {self.name!r}: trailing dimension {d['name']!r} has no values, so this run "
+                    f"stores none. Set them with readout.update(trailing_dims={{{d['name']!r}: values}}).",
+                    stacklevel=2,
+                )
+            else:
+                entry["values"] = d["values"].copy()
+            dims.append(entry)
+        return dims
+
+    def trailing_dims_summary(self) -> list[dict] | None:
+        """Name, unit, number of points and range of each registered axis, for procedure.yaml."""
+        if self.trailing_dims is None:
+            return None
+        return [
+            {
+                "name": d["name"],
+                "unit": d.get("unit"),
+                "n": None if d["values"] is None else int(d["values"].size),
+                "min": None if d["values"] is None else float(d["values"].min()),
+                "max": None if d["values"] is None else float(d["values"].max()),
+            }
+            for d in self.trailing_dims
+        ]
+
+    def _dims_repr(self) -> str:
+        if not self.trailing_dims:
+            return ""
+        parts = [
+            f"{d['name']}=<no values>" if d["values"] is None
+            else f"{d['name']}={d['values'].min():.4g}..{d['values'].max():.4g} ({d['values'].size} pts)"
+            for d in self.trailing_dims
+        ]
+        return ", trailing_dims=[" + ", ".join(parts) + "]"
+
+
 @dataclass
-class PhysicalReadout:
+class PhysicalReadout(_TrailingDims):
     """A read-only measurement channel backed by a real instrument.
 
     Supply either ``get_func`` **or** ``instrument + attr``; the latter is
@@ -409,6 +552,10 @@ class PhysicalReadout:
         Human-readable description of what is measured.
         For IMAGE readouts, pass a list of column names, e.g.
         ``["f", "mag", "phase"]``, so plotters can resolve columns by name.
+    trailing_dims : list of dict, optional
+        Names, units and values of the trailing axes, e.g.
+        ``[{"name": "freq", "unit": "Hz", "values": freqs}]``. See
+        :class:`_TrailingDims`. Change the values later with :meth:`update`.
     """
 
     name: str
@@ -419,6 +566,7 @@ class PhysicalReadout:
     shape: tuple[int, ...] | None = None
     unit: str | None = None
     contains: str | list[str] | None = None
+    trailing_dims: list[dict] | None = field(default=None, compare=False)
 
     def __post_init__(self):
         has_func = self.get_func is not None
@@ -435,6 +583,7 @@ class PhysicalReadout:
             raise ValueError(
                 f"Readout {self.name!r}: shape is required for {self.kind} kind"
             )
+        self._init_trailing_dims()
 
     def read(self) -> np.ndarray | float:
         """Acquire one measurement."""
@@ -451,11 +600,11 @@ class PhysicalReadout:
 
     def __repr__(self) -> str:
         src = self.attr if self.attr else "callable"
-        return f"PhysicalReadout({self.name!r}, {self.kind}, src={src!r}, shape={self.shape})"
+        return f"PhysicalReadout({self.name!r}, {self.kind}, src={src!r}, shape={self.shape}{self._dims_repr()})"
 
 
 @dataclass
-class VirtualReadout:
+class VirtualReadout(_TrailingDims):
     """A derived measurement channel computed from physical readout data.
 
     VirtualReadout has no hardware connection — it calls ``transform`` on a
@@ -529,12 +678,14 @@ class VirtualReadout:
     unit: str | None = None
     contains: str | list[str] | None = None
     setup: Callable[[], None] | None = field(default=None, repr=False)
+    trailing_dims: list[dict] | None = field(default=None, compare=False)
 
     def __post_init__(self):
         if self.kind != DataKind.SCALAR and self.shape is None:
             raise ValueError(
                 f"VirtualReadout {self.name!r}: shape is required for {self.kind} kind"
             )
+        self._init_trailing_dims()
 
     def compute(self, data: dict) -> Any:
         """Compute the virtual readout from a dict of source data."""
@@ -550,7 +701,7 @@ class VirtualReadout:
 
     def __repr__(self) -> str:
         setup_str = f", setup={self.setup.__name__!r}" if self.setup is not None else ""
-        return f"VirtualReadout({self.name!r}, {self.kind}, sources={self.sources}{setup_str})"
+        return f"VirtualReadout({self.name!r}, {self.kind}, sources={self.sources}{setup_str}{self._dims_repr()})"
 
 
 # Backward-compatible alias

@@ -14,9 +14,8 @@ import time
 import pytest
 import numpy as np
 
-from orchid.plotting import (
-    PlotSpec,
-    PlotterBase,
+from orchid.plotting import PlotSpec, PlotterBase
+from orchid.plotting._spec import (
     _resolve_plot_type,
     _default_update_every,
     _normalize_y_col,

@@ -378,6 +378,29 @@ bench.add_readout("camera", kind="image", shape=(480, 640),
 
 For `IMAGE` and `TRACE` readouts, passing `contains` as a `list[str]` lets the `LivePlotter` select an element or column by name via `y_col` or `z_col` — see [Trace heatmap (VNA)](#trace-heatmap-vna) and [`z_col`](#z_col--column-extraction-for-heatmap-and-trace_heatmap-color-axis) below.
 
+#### Trailing dimensions (the axis of a trace)
+
+A trace of 1601 points is saved as 1601 numbers per measurement point, but not as the frequencies they belong to. `trailing_dims` names the axes of a trace or image readout and stores their values with every run, so analysis code and viewers see a labelled axis:
+
+```python
+bench.add_readout("S21", kind="image", shape=(3, 1601),
+    get_func=vna.get_trace, unit="dB", contains=["f", "mag", "phase"],
+    trailing_dims=[{"name": "freq", "unit": "Hz", "values": vna.get_freqs()}])
+```
+
+List one entry per trailing axis, in order. When `contains` is a list of layer names, as above, the layer axis is added automatically and is not listed. The number of values must match the axis: `add_readout` raises an error otherwise.
+
+When you change the instrument (center and span, or start and stop), update the values without registering the readout again:
+
+```python
+vna.center, vna.span = 6e9, 1e9
+bench.readouts["S21"].update(trailing_dims={"freq": vna.get_freqs()})
+```
+
+`update` takes the same keyword names as `add_readout`; only `trailing_dims` (values only) can be updated for now. The dimension must already be registered, the length is checked, and nothing changes if the check fails. A run uses the values that are registered when it starts; a run that is already going, and runs already saved, keep theirs. A readout's `repr` and the run's `procedure.yaml` show each axis (name, unit, number of points, first and last value), so a forgotten update is easy to spot.
+
+If you register a dimension without `values`, the run stores none and warns; set them later with `update`. Trailing dimensions are also saved by `bench.save()`. They are not stored for monitor runs yet.
+
 #### Virtual Readouts
 
 A **VirtualReadout** computes a derived quantity from already-measured physical readouts. The runner always measures physicals first, then calls each virtual's `transform` with the data dict. This keeps fits, unit conversions, or any combined channel in the same zarr dataset as the raw data.
@@ -1320,6 +1343,10 @@ Outer index 1: fac sweeps  199 → 0   (backward)
 Outer index 2: fac sweeps  0 → 199   (forward)
 ...
 ```
+
+The vault is always aligned with the coordinate arrays: `vault["lockin_X"][i, j]` was measured at `Vgt[i]`, `fac[j]`, whichever way the row was swept. The live plot is aligned the same way. Hooks still receive the loop counters, i.e. the order in which points are visited, so on a backward row the `index` a hook sees and the stored position differ.
+
+Runs saved by older versions stored snake scans in visiting order, so their odd rows are reversed. New runs record `vault_layout: 2` in `procedure.yaml`; analysis code that flips odd rows by hand should only do so when that key is missing. `orchid.vault.open_run()` handles both.
 
 ### Hysteresis (Forward + Backward)
 
