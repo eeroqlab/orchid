@@ -399,7 +399,7 @@ bench.readouts["S21"].update(trailing_dims={"freq": vna.get_freqs()})
 
 `update` takes the same keyword names as `add_readout`; only `trailing_dims` (values only) can be updated for now. The dimension must already be registered, the length is checked, and nothing changes if the check fails. A run uses the values that are registered when it starts; a run that is already going, and runs already saved, keep theirs. A readout's `repr` and the run's `procedure.yaml` show each axis (name, unit, number of points, first and last value), so a forgotten update is easy to spot.
 
-If you register a dimension without `values`, the run stores none and warns; set them later with `update`. Trailing dimensions are also saved by `bench.save()`. They are not stored for monitor runs yet.
+If you register a dimension without `values`, the run stores none and warns; set them later with `update`. Trailing dimensions are also saved by `bench.save()`, and monitor runs store them (and units and `contains`) too.
 
 #### Virtual Readouts
 

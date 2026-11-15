@@ -61,9 +61,9 @@ Snake scans and the vault reader
     store them in the vault. readout.update(trailing_dims={"freq": values}) changes the values later
     without registering again (values only; checked against the axis length; atomic). A layer axis
     from a contains list is added automatically. Shown in the readout repr and in procedure.yaml
-    (name, unit, n, min, max); saved by Bench.save/load. Not stored for monitor runs yet.
+    (name, unit, n, min, max); saved by Bench.save/load. Monitor runs pass ReadoutSpecs to
+    zarro's StreamingWriter, so they store units, contains and trailing_dims too (needs a zarro that accepts them).
 9. vault.py
     Follow zarro's new reader API: axes is a dict keyed by variable name (Axis has values, unit,
     length, dim); coords and coord_axis are gone; read() takes component=. Snake handling uses the
     number of grid dimensions, not the number of axes (a MultiSweep axis has several variables).
-    Monitor readouts have no unit or contains until zarro's StreamingWriter stores them.

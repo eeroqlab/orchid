@@ -148,6 +148,7 @@ def test_monitor_run(tmp_path):
     assert run.axes == {}
     assert run.time.shape == (n,) and (np.diff(run.time) > 0).all()
     assert run.readouts["s"].shape == () and run.readouts["tr"].shape == (8,)
+    assert run.readouts["s"].unit == "A" and run.readouts["tr"].unit == "dB"
     assert run.values("s").shape == (n,) and run.values("tr").shape == (n, 8)
     assert run.written_mask("s").all()
 

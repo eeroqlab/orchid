@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import yaml
 
-from orchid import Bench, ExperimentRunner, Procedure, Sweep
+from orchid import Bench, ExperimentRunner, MonitorProcedure, Procedure, Sweep
 from orchid.vault import open_run
 
 F1 = np.linspace(4e9, 8e9, 5)
@@ -170,3 +170,22 @@ def test_save_and_load_keep_the_axis(tmp_path):
     dim = loaded.readouts["tr"].trailing_dims[0]
     assert dim["name"] == "freq" and dim["unit"] == "Hz"
     np.testing.assert_allclose(dim["values"], F1)
+
+
+def test_monitor_run_stores_units_layers_and_axis(tmp_path):
+    bench = make_bench(tmp_path)
+    bench.add_readout("s", kind="scalar", get_func=lambda: 1.0, unit="A")
+    proc = MonitorProcedure(
+        name="mon", bench=bench, readouts=["s", "img", "tr"], interval=0.01, duration=0.05, chunk_size=2,
+    )
+    ExperimentRunner(use_experiment_id=False).run_monitor(proc, save_plot=False)
+
+    result = open_run(tmp_path / "mon")
+
+    assert result.readouts["s"].unit == "A"
+    assert result.readouts["img"].unit == "a.u."
+    assert result.readouts["img"].contains == ["f", "mag", "phase"]
+    assert result.readouts["img"].trailing_dims == ("component", "freq")
+    assert result.readouts["tr"].trailing_dims == ("freq",)
+    np.testing.assert_allclose(result.trailing_coords["img"]["freq"], F1, rtol=1e-6)
+    assert result.read("img", component="mag").shape[1:] == (5,)

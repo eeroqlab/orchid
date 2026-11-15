@@ -99,24 +99,22 @@ def _build_schema(proc: Procedure) -> MeasurementSchema:
             )
             control_axes.append(AxisSpecs([cv]))
 
-    readout_specs = []
-    for rname in proc.readouts:
-        rd = proc.bench.readouts[rname]
-        readout_specs.append(
-            ReadoutSpecs(
-                name=rd.name,
-                kind=rd.kind,
-                shape=rd.shape,
-                unit=rd.unit,
-                contains=rd.contains,
-                trailing_dims=rd.schema_trailing_dims(),
-            )
-        )
-
     return MeasurementSchema(
         control=control_axes,
-        readout=readout_specs,
+        readout=[_readout_specs(proc.bench.readouts[rname]) for rname in proc.readouts],
         writetype=_WRITEMODE_TO_ZARR[proc.write_mode],
+    )
+
+
+def _readout_specs(rd) -> ReadoutSpecs:
+    """The zarro spec of a bench readout, as the next run starts (axes are read now)."""
+    return ReadoutSpecs(
+        name=rd.name,
+        kind=rd.kind,
+        shape=rd.shape,
+        unit=rd.unit,
+        contains=rd.contains,
+        trailing_dims=rd.schema_trailing_dims(),
     )
 
 
@@ -981,17 +979,9 @@ class ExperimentRunner:
 
         data_dir = self._get_data_dir(proc)
 
-        readout_shapes = {}
-        for rname in proc.readouts:
-            rd = proc.bench.readouts[rname]
-            if rd.kind == DataKind.SCALAR:
-                readout_shapes[rname] = ()
-            else:
-                readout_shapes[rname] = rd.shape
-
         writer = StreamingWriter(
             root=data_dir,
-            readouts=readout_shapes,
+            readouts={rname: _readout_specs(proc.bench.readouts[rname]) for rname in proc.readouts},
             chunk_size=proc.chunk_size,
             overwrite=False,
             tags=proc.tags,
