@@ -67,3 +67,14 @@ Snake scans and the vault reader
     Follow zarro's new reader API: axes is a dict keyed by variable name (Axis has values, unit,
     length, dim); coords and coord_axis are gone; read() takes component=. Snake handling uses the
     number of grid dimensions, not the number of axes (a MultiSweep axis has several variables).
+
+Changes made on 2026.11.15
+Version control
+
+1. pyproject.toml/.gitignore/__init__.py
+    The version now comes from git tags through setuptools-scm, the same way as in zarro: the static
+    version is replaced by dynamic = ["version"], setuptools-scm is a build requirement, the generated
+    src/orchid/_version.py is git-ignored, and orchid.__version__ is exported. Release by tagging
+    (git tag v0.1.3); a build between tags gets a version like 0.1.3.dev4+g<hash>.
+    After pulling this change run: pip install -e . --no-deps  (regenerates _version.py and the
+    installed metadata). A fresh clone needs the install before "import orchid" works.

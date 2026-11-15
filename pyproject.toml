@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=68", "setuptools-scm>=8"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "orchid"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Orchestrating Instruments & Data — a lab experiment control system"
 requires-python = ">=3.12"
 license = {text = "MIT"}
@@ -32,6 +32,9 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 orchid = ["assets/*.css", "assets/fonts/*"]
+
+[tool.setuptools_scm]
+version_file = "src/orchid/_version.py"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
