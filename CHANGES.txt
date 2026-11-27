@@ -98,3 +98,26 @@ Data kept when a run ends early
 4. tests
     Add test_runner_early_end.py (26 cases: Stop, error and Ctrl+C in all write modes, snake, 3D,
     monitor). The stop case of test_endpoint_equivalence.py now expects the vault to equal the live view.
+
+Live endpoint, step by step (nothing user-facing yet: bench.serve() and the viewer come next)
+
+1. endpoint/protocol.py
+    The wire format: JSON text frames, and binary frames [header length][JSON header][array bytes];
+    message catalogue with required fields, strict JSON (non-finite floats tagged), array checks.
+2. endpoint/state.py
+    LiveRun: one run's schema and data on both ends (NaN-preallocated arrays and a written mask for
+    a sweep, growing arrays for a monitor), per-viewer cursors, snapshots, replay and sequence checks.
+3. endpoint/publisher.py
+    Publisher: the runner's plotter interface plus begin()/end(status); subscriptions per viewer;
+    request_stop(); never raises into the experiment (a failure is one warning, then it stays quiet).
+4. runner.py
+    A bench's publisher follows every run next to the user's plotter (_Fanout; without a publisher
+    the user's plotter is used exactly as before). The runner now tells plotters that have begin()/end()
+    when a run starts and how it ended (completed, stopped, error, interrupted), also when it fails
+    before the first point. arun/arun_monitor wrap the new _arun/_arun_monitor for that.
+5. bench.py/controller.py
+    Bench._publisher (set by bench.serve() later); schema_trailing_dims(warn=...) for quiet reads.
+6. tests
+    test_endpoint_protocol/state/equivalence/publisher: a real run through the runner reaches a
+    simulated viewer identical to the saved vault (all write modes, snake, 3D, monitor, Stop, error,
+    Ctrl+C, late and several viewers).

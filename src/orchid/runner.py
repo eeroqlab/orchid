@@ -170,6 +170,71 @@ class _StopRequested(Exception):
     """Raised internally when runner.stop() is called mid-sweep."""
 
 
+class _Fanout:
+    """The plotter interface forwarded to several plotters at once.
+
+    Used when a bench has a live-endpoint publisher: the user's plotter (if any) and the publisher
+    both follow the run. Members need only implement the methods they care about.
+    """
+
+    _prepared = False   # the runner's "already set up" flag; each member keeps its own
+
+    def __init__(self, members):
+        self.members = list(members)
+
+    def _each(self, name, *args, **kwargs):
+        for member in self.members:
+            method = getattr(member, name, None)
+            if method is not None:
+                method(*args, **kwargs)
+
+    def setup(self, proc):
+        for member in self.members:
+            if not getattr(member, "_prepared", False):
+                member.setup(proc)
+            member._prepared = False      # consume the flag, as for a single plotter
+
+    def _mark_start(self): self._each("_mark_start")
+    def set_run_info(self, data_dir, experiment_id=None): self._each("set_run_info", data_dir)
+    def set_stop_callback(self, fn): self._each("set_stop_callback", fn)
+    def begin(self): self._each("begin")
+    def end(self, status): self._each("end", status)
+    def update_point(self, *args): self._each("update_point", *args)
+    def update_sweep(self, *args): self._each("update_sweep", *args)
+    def update_plane(self, *args): self._each("update_plane", *args)
+    def update_monitor(self, *args): self._each("update_monitor", *args)
+    def notify_event(self, *args): self._each("notify_event", *args)
+    def finalize(self): self._each("finalize")
+    def save(self, data_dir): self._each("save", data_dir)
+    def stop(self, _silent=False): self._each("stop", _silent=_silent)
+
+
+def _plotters(plotter, proc):
+    """The plotter(s) to drive for this run: the user's plotter, plus the bench's publisher if it has one."""
+    publisher = getattr(proc.bench, "_publisher", None)
+    if publisher is None:
+        return plotter
+    return _Fanout([publisher] if plotter is None else [plotter, publisher])
+
+
+def _begin(plotter) -> None:
+    """Tell the plotter that the run is about to start (only plotters that care have ``begin``)."""
+    begin = getattr(plotter, "begin", None)
+    if begin is not None:
+        begin()
+
+
+def _end(plotter, status: str) -> None:
+    """Tell the plotter how the run ended; harmless if it already knows."""
+    end = getattr(plotter, "end", None)
+    if end is not None:
+        end(status)
+
+
+def _status_of(exc: BaseException) -> str:
+    return "interrupted" if isinstance(exc, (KeyboardInterrupt, asyncio.CancelledError)) else "error"
+
+
 class WriteStrategy(abc.ABC):
     """Base class for sweep execution strategies.
 
@@ -785,6 +850,14 @@ class ExperimentRunner:
                    print_summary: bool = False,
                    save_plot: bool = True) -> Path:
         """Run a sweep experiment asynchronously."""
+        plotter = _plotters(plotter, proc)
+        try:
+            return await self._arun(proc, plotter, print_summary, save_plot)
+        except BaseException as exc:
+            _end(plotter, _status_of(exc))    # a run that fails anywhere still tells its viewers
+            raise
+
+    async def _arun(self, proc: Procedure, plotter, print_summary: bool, save_plot: bool) -> Path:
         try:
             from tqdm import tqdm
         except ImportError:
@@ -827,6 +900,7 @@ class ExperimentRunner:
             plotter.set_run_info(data_dir)
             if hasattr(plotter, 'set_stop_callback'):
                 plotter.set_stop_callback(self.stop)
+        _begin(plotter)
 
         total_points = 1
         for s in proc.sweeps:
@@ -871,6 +945,7 @@ class ExperimentRunner:
             meta = {**proc.bench.metadata, **proc.metadata, "status": status}
             writer.overwrite = True
             writer.write_metadata(meta=meta)
+        _end(plotter, status)
 
         await _acall_hook(proc.after_experiment)
 
@@ -1006,6 +1081,14 @@ class ExperimentRunner:
                            print_summary: bool = False,
                            save_plot: bool = True) -> Path:
         """Run time-series monitoring asynchronously."""
+        plotter = _plotters(plotter, proc)
+        try:
+            return await self._arun_monitor(proc, plotter, print_summary, save_plot)
+        except BaseException as exc:
+            _end(plotter, _status_of(exc))    # a run that fails anywhere still tells its viewers
+            raise
+
+    async def _arun_monitor(self, proc: MonitorProcedure, plotter, print_summary: bool, save_plot: bool) -> Path:
         if print_summary:
             proc.summary()
 
@@ -1036,6 +1119,7 @@ class ExperimentRunner:
             # Wire the Stop button in the browser to halt the monitor loop
             if hasattr(plotter, 'set_stop_callback'):
                 plotter.set_stop_callback(lambda: self._monitor_stop.set())
+        _begin(plotter)
 
         # Populate run state so interrupt handler can print the data path
         if hasattr(self, "_run_state"):
@@ -1144,6 +1228,8 @@ class ExperimentRunner:
             (data_dir / "events.yaml").write_text(
                 yaml.safe_dump(event_log, sort_keys=True, allow_unicode=True)
             )
+
+        _end(plotter, status)
 
         if failure is not None:
             raise failure

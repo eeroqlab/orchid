@@ -480,21 +480,21 @@ class _TrailingDims:
             new[index[dim]]["values"] = self._checked_values(dim, values, axes[index[dim]])
         self.trailing_dims = new
 
-    def schema_trailing_dims(self) -> list[dict] | None:
+    def schema_trailing_dims(self, warn: bool = True) -> list[dict] | None:
         """The ``trailing_dims`` to hand to zarro for a run that starts now (None: nothing registered)."""
         if self.trailing_dims is None:
             return None
         dims = [{"name": "component", "values": list(self.contains)}] if self._has_layer_axis() else []
         for d in self.trailing_dims:
             entry = {k: v for k, v in d.items() if k != "values"}
-            if d["values"] is None:
+            if d["values"] is not None:
+                entry["values"] = d["values"].copy()
+            elif warn:
                 warnings.warn(
                     f"Readout {self.name!r}: trailing dimension {d['name']!r} has no values, so this run "
                     f"stores none. Set them with readout.update(trailing_dims={{{d['name']!r}: values}}).",
                     stacklevel=2,
                 )
-            else:
-                entry["values"] = d["values"].copy()
             dims.append(entry)
         return dims
 

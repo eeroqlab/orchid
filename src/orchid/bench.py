@@ -78,6 +78,9 @@ class Bench:
     _event_log: list | None = field(default=None, init=False, repr=False)
     _event_callback: Callable | None = field(default=None, init=False, repr=False)
 
+    # The live endpoint's publisher — set by serve(); the runner streams every run to it
+    _publisher: Any = field(default=None, init=False, repr=False)
+
     # Event suppression flag — set by suppress_events() during bulk operations
     _suppress_events: bool = field(default=False, init=False, repr=False)
 
