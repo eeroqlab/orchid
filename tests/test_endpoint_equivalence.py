@@ -168,13 +168,12 @@ def test_hysteresis_sweep(tmp_path):
     assert recorder.run.shape == (2, 6)
 
 
-@pytest.mark.parametrize("mode", [WriteMode.POINTWISE, WriteMode.SWEEPWISE])
+@pytest.mark.parametrize("mode", MODES)
 def test_a_run_stopped_half_way_keeps_its_partial_data(tmp_path, mode):
     runner = ExperimentRunner(use_experiment_id=False)
-    stop_at = (1, 2) if mode == WriteMode.POINTWISE else (1, 3)
 
     def stop(index):
-        if index == stop_at:
+        if index == (1, 2):   # after 7 of 12 points
             runner.stop()
 
     recorder, vault = go(
@@ -184,19 +183,12 @@ def test_a_run_stopped_half_way_keeps_its_partial_data(tmp_path, mode):
 
     assert vault.status == "stopped"
     live, viewer = recorder.run, recorder.viewer
-    assert 0 < live.done < live.total
+    assert live.done == 7
     np.testing.assert_array_equal(viewer.written, live.written)
     for name in live.readouts:
-        np.testing.assert_array_equal(viewer.data(name), live.data(name), err_msg=name)
-        saved = vault.values(name)
-        if mode == WriteMode.POINTWISE:
-            np.testing.assert_array_equal(live.data(name), saved, err_msg=name)
-        else:
-            # The runner buffers a row before writing it, so Stop drops the row in progress from
-            # the vault; the live view still has every point that was measured.
-            kept = ~np.isnan(saved)
-            np.testing.assert_array_equal(live.data(name)[kept], saved[kept], err_msg=name)
-            assert np.count_nonzero(kept) < np.count_nonzero(~np.isnan(live.data(name)))
+        # Stop saves every measured point in every write mode, so the vault equals the live view
+        np.testing.assert_array_equal(live.data(name), vault.values(name), err_msg=name)
+        np.testing.assert_array_equal(viewer.data(name), vault.values(name), err_msg=name)
 
 
 @pytest.mark.parametrize("every", [1, 4, 0])

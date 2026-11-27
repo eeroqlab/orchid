@@ -7,6 +7,7 @@ import asyncio
 import inspect
 import threading
 import time
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -339,13 +340,24 @@ class WriteStrategy(abc.ABC):
         return _nan_for_readout(readout)
 
     def _allocate_buffers(self, shape: tuple[int, ...]) -> dict[str, np.ndarray]:
-        """Pre-allocate numpy buffers for all readouts."""
+        """Pre-allocate numpy buffers for all readouts, NaN until a point is measured."""
         buffers = {}
         for rname in self.proc.readouts:
             rd = self.proc.bench.readouts[rname]
             trailing = rd.shape if rd.kind != DataKind.SCALAR else ()
-            buffers[rname] = np.empty(shape + trailing, dtype=np.float32)
+            buffers[rname] = np.full(shape + trailing, np.nan, dtype=np.float32)
         return buffers
+
+    def _save_partial(self, write, *args) -> None:
+        """Write what a buffered mode had measured when the run ended early.
+
+        Called while the exception that ended the run (Stop, an error, Ctrl+C) is on its way up,
+        so a failure here is reported as a warning and never hides that exception.
+        """
+        try:
+            write(*args)
+        except Exception as exc:
+            warnings.warn(f"Could not save the data measured before the run ended: {exc}", stacklevel=2)
 
     async def _measure_into(self, buffers, index):
         """Settle, read all readouts, store into buffers at index."""
@@ -451,28 +463,35 @@ class SweepwiseStrategy(WriteStrategy):
         reversed_ = self._is_reversed(inner_axis, outer_index)
 
         buffers = self._allocate_buffers((sweep.length,))
+        measured = 0
 
         await _acall_hook(self.proc.before_sweep, inner_axis)
 
-        for i in range(n):
-            full_index = outer_index + (i,)
-            await self._aset_sweep_point(inner_axis, sweep, i, reversed_)
+        try:
+            for i in range(n):
+                full_index = outer_index + (i,)
+                await self._aset_sweep_point(inner_axis, sweep, i, reversed_)
 
-            await _acall_hook(self.proc.before_point, full_index)
-            if self.proc.settle_time > 0:
-                await asyncio.sleep(self.proc.settle_time)
+                await _acall_hook(self.proc.before_point, full_index)
+                if self.proc.settle_time > 0:
+                    await asyncio.sleep(self.proc.settle_time)
 
-            point_data = await self._read_all()
-            pos = self._pos(full_index)
-            for rname in self.proc.readouts:
-                buffers[rname][pos[-1]] = point_data[rname]
+                point_data = await self._read_all()
+                pos = self._pos(full_index)
+                for rname in self.proc.readouts:
+                    buffers[rname][pos[-1]] = point_data[rname]
+                measured += 1
 
-            self._notify_plotter_point(pos, point_data)
+                self._notify_plotter_point(pos, point_data)
 
-            await _acall_hook(self.proc.after_point, full_index)
-            if self.pbar:
-                self.pbar.update(1)
-            self._check_stop()
+                await _acall_hook(self.proc.after_point, full_index)
+                if self.pbar:
+                    self.pbar.update(1)
+                self._check_stop()
+        except BaseException:
+            if measured:  # Stop, an error or Ctrl+C: keep the points measured in this row
+                self._save_partial(self.writer.write_trace, self._pos(outer_index), buffers)
+            raise
 
         outer_pos = self._pos(outer_index)
         self.writer.write_trace(outer_pos, buffers)
@@ -505,45 +524,52 @@ class PlanewiseStrategy(WriteStrategy):
 
         plane_shape = (sweep_row.length, sweep_col.length)
         buffers = self._allocate_buffers(plane_shape)
+        measured = 0
 
         await _acall_hook(self.proc.before_sweep, axis_row)
 
         n_rows = len(self._maybe_snake(sweep_row, axis_row, outer_index))
         reversed_row = self._is_reversed(axis_row, outer_index)
 
-        for i in range(n_rows):
-            await self._aset_sweep_point(axis_row, sweep_row, i, reversed_row)
+        try:
+            for i in range(n_rows):
+                await self._aset_sweep_point(axis_row, sweep_row, i, reversed_row)
 
-            await _acall_hook(self.proc.before_sweep, axis_col)
+                await _acall_hook(self.proc.before_sweep, axis_col)
 
-            n_cols = len(self._maybe_snake(sweep_col, axis_col, outer_index + (i,)))
-            reversed_col = self._is_reversed(axis_col, outer_index + (i,))
-            for j in range(n_cols):
-                full_index = outer_index + (i, j)
-                await self._aset_sweep_point(axis_col, sweep_col, j, reversed_col)
+                n_cols = len(self._maybe_snake(sweep_col, axis_col, outer_index + (i,)))
+                reversed_col = self._is_reversed(axis_col, outer_index + (i,))
+                for j in range(n_cols):
+                    full_index = outer_index + (i, j)
+                    await self._aset_sweep_point(axis_col, sweep_col, j, reversed_col)
 
-                await _acall_hook(self.proc.before_point, full_index)
-                if self.proc.settle_time > 0:
-                    await asyncio.sleep(self.proc.settle_time)
+                    await _acall_hook(self.proc.before_point, full_index)
+                    if self.proc.settle_time > 0:
+                        await asyncio.sleep(self.proc.settle_time)
 
-                point_data = await self._read_all()
-                pos = self._pos(full_index)
-                for rname in self.proc.readouts:
-                    buffers[rname][pos[-2], pos[-1]] = point_data[rname]
+                    point_data = await self._read_all()
+                    pos = self._pos(full_index)
+                    for rname in self.proc.readouts:
+                        buffers[rname][pos[-2], pos[-1]] = point_data[rname]
+                    measured += 1
 
-                self._notify_plotter_point(pos, point_data)
+                    self._notify_plotter_point(pos, point_data)
 
-                await _acall_hook(self.proc.after_point, full_index)
-                if self.pbar:
-                    self.pbar.update(1)
-                self._check_stop()
+                    await _acall_hook(self.proc.after_point, full_index)
+                    if self.pbar:
+                        self.pbar.update(1)
+                    self._check_stop()
 
-            # Notify plotter after each completed row
-            row_pos = self._pos(outer_index + (i,))
-            row_data = {rname: buffers[rname][row_pos[-1], :] for rname in self.proc.readouts}
-            self._notify_plotter_sweep(row_pos, row_data, sweep_col)
+                # Notify plotter after each completed row
+                row_pos = self._pos(outer_index + (i,))
+                row_data = {rname: buffers[rname][row_pos[-1], :] for rname in self.proc.readouts}
+                self._notify_plotter_sweep(row_pos, row_data, sweep_col)
 
-            await _acall_hook(self.proc.after_sweep, axis_col)
+                await _acall_hook(self.proc.after_sweep, axis_col)
+        except BaseException:
+            if measured:  # Stop, an error or Ctrl+C: keep the points measured in this plane
+                self._save_partial(self.writer.write_image, self._pos(outer_index), buffers)
+            raise
 
         outer_pos = self._pos(outer_index)
         self.writer.write_image(outer_pos, buffers)
@@ -557,7 +583,13 @@ class AllStrategy(WriteStrategy):
 
     async def execute(self):
         buffers = self._allocate_buffers(self.proc.shape)
-        await self._loop(buffers, axis=0, index=())
+        self._measured = 0
+        try:
+            await self._loop(buffers, axis=0, index=())
+        except BaseException:
+            if self._measured:  # Stop, an error or Ctrl+C: keep every point measured so far
+                self._save_partial(self.writer.write_all, buffers)
+            raise
         self.writer.write_all(buffers)
 
     async def _loop(self, buffers, axis, index):
@@ -570,6 +602,7 @@ class AllStrategy(WriteStrategy):
             pos = self._pos(index)
             for rname in self.proc.readouts:
                 buffers[rname][pos] = point_data[rname]
+            self._measured += 1
 
             self._notify_plotter_point(pos, point_data)
 
@@ -860,9 +893,11 @@ class ExperimentRunner:
         """Stop a running sweep after the current measurement point completes.
 
         Safe to call from a separate thread or (in background-monitor mode)
-        from the next notebook cell.  Data collected so far is saved normally
-        and the plotter is finalized — identical to the experiment finishing
-        naturally, but with ``status: "stopped"`` in the metadata.
+        from the next notebook cell.  Data collected so far is saved in every
+        write mode (in the buffered modes the row, plane or run in progress is
+        written with NaN at the points not measured yet) and the plotter is
+        finalized — identical to the experiment finishing naturally, but with
+        ``status: "stopped"`` in the metadata.
 
         Has no effect if no sweep is currently running.
         """
@@ -1019,6 +1054,7 @@ class ExperimentRunner:
         proc.bench._start_event_log(on_event=_on_event)
 
         interrupted = False
+        failure: BaseException | None = None
         try:
             while True:
                 # Check stop signal from stop_monitor()
@@ -1089,10 +1125,15 @@ class ExperimentRunner:
 
         except KeyboardInterrupt:
             interrupted = True
+        except (Exception, asyncio.CancelledError) as exc:
+            failure = exc      # a hook failed, or the run was cancelled: save the samples, then re-raise
         finally:
             event_log = proc.bench._stop_event_log()
 
-        status = "interrupted" if interrupted else "completed"
+        if failure is None:
+            status = "interrupted" if interrupted else "completed"
+        else:
+            status = "interrupted" if isinstance(failure, asyncio.CancelledError) else "error"
         meta = {**proc.bench.metadata, **proc.metadata, "status": status}
         writer.close(meta=meta)
 
@@ -1103,6 +1144,9 @@ class ExperimentRunner:
             (data_dir / "events.yaml").write_text(
                 yaml.safe_dump(event_log, sort_keys=True, allow_unicode=True)
             )
+
+        if failure is not None:
+            raise failure
 
         await _acall_hook(proc.after_experiment)
 

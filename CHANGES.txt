@@ -78,3 +78,23 @@ Version control
     (git tag v0.1.3); a build between tags gets a version like 0.1.3.dev4+g<hash>.
     After pulling this change run: pip install -e . --no-deps  (regenerates _version.py and the
     installed metadata). A fresh clone needs the install before "import orchid" works.
+
+
+Changes made on 2026.11.27
+Data kept when a run ends early
+
+1. runner.py
+    Stop, an error in an instrument or hook, and Ctrl+C now save every measured point in every write
+    mode. Before, only POINTWISE did: SWEEPWISE dropped the row in progress, PLANEWISE the plane and
+    ALL the whole run (a run stopped after 7 of 12 points kept 7, 4, 0 and 0 points) while still
+    reporting "Data saved". The buffers now start as NaN, so points not measured yet are NaN, never
+    stray values. A buffer with no measured point is not written. If writing the partial data
+    fails, a warning is issued and the original exception still propagates.
+2. runner.py (monitor runs)
+    A failing hook or a cancelled run no longer loses the buffered samples or the metadata: the
+    samples are saved with status "error" or "interrupted" and the exception is re-raised.
+3. docs/procedure.py
+    The write mode descriptions say what is and is not lost; only a killed process loses buffered data.
+4. tests
+    Add test_runner_early_end.py (26 cases: Stop, error and Ctrl+C in all write modes, snake, 3D,
+    monitor). The stop case of test_endpoint_equivalence.py now expects the vault to equal the live view.

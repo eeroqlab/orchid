@@ -584,7 +584,7 @@ proc = Procedure(..., write_mode=WriteMode.SWEEPWISE)
 # Write after each 2D plane completes (good for 3D scans)
 proc = Procedure(..., write_mode=WriteMode.PLANEWISE)
 
-# Buffer everything, write once at the end (fastest, but data lost on crash)
+# Buffer everything, write once at the end (fastest; lost only if the process itself dies)
 proc = Procedure(..., write_mode=WriteMode.ALL)
 
 # Run without saving anything — useful for dry runs and live visualisation
@@ -598,8 +598,10 @@ With `WriteMode.NONE` no output directory is created and no files are written. T
 | `POINTWISE` | After every point             | `write_point(index)`  | 1           | Safest; most I/O overhead        |
 | `SWEEPWISE` | After each inner sweep        | `write_trace(index)`  | 1           | Good balance for 2D/3D scans     |
 | `PLANEWISE` | After each 2D plane           | `write_image(index)`  | 2           | Good for 3D scans                |
-| `ALL`       | Once at the end               | `write_all(data)`     | 1           | Fastest; all data lost on crash  |
+| `ALL`       | Once at the end               | `write_all(data)`     | 1           | Fastest; a killed process loses all |
 | `NONE`      | Never                         | —                     | 1           | Dry run / live-only; no files created |
+
+When a run ends early, every point measured so far is saved in every write mode. That covers pressing Stop, an error in an instrument or a hook, and Ctrl+C. In the buffered modes the row, plane or run in progress is written as it stands, with `NaN` at the points that were not measured yet. Only a process that is killed (power loss, a crashed kernel) loses what was still in memory, so the safest choice for a run you cannot repeat is still `POINTWISE`. Monitor runs save their samples in the same situations.
 
 **Example — 2D scan with SWEEPWISE:**
 
