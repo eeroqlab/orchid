@@ -10,7 +10,7 @@ import pytest
 
 from orchid.endpoint.protocol import (
     CLIENT_TYPES, PROTOCOL_VERSION, SERVER_TYPES, Message, ProtocolError,
-    axis_key, data_key, decode, encode, split_key, trailing_key,
+    axis_key, data_key, decode, encode, encode_message, split_key, trailing_key,
 )
 
 # the smallest valid fields of every message type
@@ -25,7 +25,7 @@ MINIMAL = {
         estimated_duration=None, write_mode="pointwise", snake=False, shape=[3, 4],
         axes=[], readouts=[], controllers_in_use=[],
     ),
-    "snapshot": dict(run_id="r1", final=False, done=0),
+    "snapshot": dict(run_id="r1", final=False, seq=0, done=0),
     "points": dict(run_id="r1", seq=1, done=1),
     "monitor_samples": dict(run_id="r1", seq=1, done=1),
     "event": dict(run_id="r1", time=1.0, param="g", value=0.5),
@@ -52,7 +52,7 @@ class TestFrames:
 
     def test_binary_layout_is_header_length_header_then_raw_array_bytes(self):
         values = np.arange(6, dtype="<f4").reshape(2, 3)
-        frame = encode("snapshot", {data_key("s"): values}, run_id="r", final=False, done=6)
+        frame = encode("snapshot", {data_key("s"): values}, run_id="r", final=False, seq=0, done=6)
 
         (header_length,) = struct.unpack(">I", frame[:4])
         header = json.loads(frame[4:4 + header_length])
@@ -95,7 +95,7 @@ class TestFields:
         assert fields["readouts"] == readouts
 
     def test_bool_and_big_int_keep_their_type(self):
-        fields = decode(encode("snapshot", run_id="r", final=True, done=2**60)).fields
+        fields = decode(encode("snapshot", run_id="r", final=True, seq=0, done=2**60)).fields
 
         assert fields["final"] is True and fields["done"] == 2**60
 
@@ -138,7 +138,7 @@ class TestArrays:
         values = (np.arange(12) % 2 == 0) if dtype == "|b1" else np.arange(12).astype(dtype)
         values = values.reshape(3, 4)
 
-        result = decode(encode("snapshot", {data_key("a"): values}, run_id="r", final=False, done=1)).arrays["data/a"]
+        result = decode(encode("snapshot", {data_key("a"): values}, run_id="r", final=False, seq=0, done=1)).arrays["data/a"]
 
         assert result.dtype == np.dtype(dtype) and result.shape == (3, 4)
         np.testing.assert_array_equal(result, values)
@@ -150,7 +150,7 @@ class TestArrays:
             data_key("image"): np.arange(2 * 3 * 4, dtype=np.float32).reshape(2, 3, 4),
         }
 
-        result = decode(encode("snapshot", arrays, run_id="r", final=False, done=1)).arrays
+        result = decode(encode("snapshot", arrays, run_id="r", final=False, seq=0, done=1)).arrays
 
         for name, values in arrays.items():
             assert result[name].shape == values.shape
@@ -162,7 +162,7 @@ class TestArrays:
             data_key("be"): np.arange(4, dtype=">f8"),                      # big-endian
         }
 
-        result = decode(encode("snapshot", arrays, run_id="r", final=False, done=1)).arrays
+        result = decode(encode("snapshot", arrays, run_id="r", final=False, seq=0, done=1)).arrays
 
         np.testing.assert_array_equal(result["data/t"], arrays["data/t"])
         np.testing.assert_array_equal(result["data/be"], np.arange(4.0))
@@ -172,13 +172,13 @@ class TestArrays:
         trace = np.random.default_rng(0).random((200, 1601), dtype=np.float32)
         arrays = {data_key("first"): np.ones(2, np.float32), data_key("S21"): trace}
 
-        result = decode(encode("snapshot", arrays, run_id="r", final=False, done=1)).arrays
+        result = decode(encode("snapshot", arrays, run_id="r", final=False, seq=0, done=1)).arrays
 
         assert list(result) == ["data/first", "data/S21"]
         np.testing.assert_array_equal(result["data/S21"], trace)
 
     def test_decoded_arrays_are_read_only_views_unless_copy_is_requested(self):
-        frame = encode("snapshot", {data_key("a"): np.ones(3, np.float32)}, run_id="r", final=False, done=1)
+        frame = encode("snapshot", {data_key("a"): np.ones(3, np.float32)}, run_id="r", final=False, seq=0, done=1)
 
         assert not decode(frame).arrays["data/a"].flags.writeable
         copied = decode(frame, copy=True).arrays["data/a"]
@@ -188,12 +188,12 @@ class TestArrays:
     @pytest.mark.parametrize("values", [np.array(["a"]), np.array([1j]), np.array([None], dtype=object), np.zeros(3, np.float16)])
     def test_unsupported_dtypes_are_rejected_on_encode(self, values):
         with pytest.raises(ProtocolError, match="dtype"):
-            encode("snapshot", {data_key("a"): values}, run_id="r", final=False, done=1)
+            encode("snapshot", {data_key("a"): values}, run_id="r", final=False, seq=0, done=1)
 
 
 class TestRejectedFrames:
     def good_binary(self):
-        return encode("snapshot", {data_key("a"): np.arange(4, dtype=np.float32)}, run_id="r", final=False, done=4)
+        return encode("snapshot", {data_key("a"): np.arange(4, dtype=np.float32)}, run_id="r", final=False, seq=0, done=4)
 
     def rewrite_header(self, frame, **changes):
         (n,) = struct.unpack(">I", frame[:4])
@@ -357,6 +357,7 @@ class TestKeys:
         assert split_key("trailing/S21/freq") == ("trailing", ("S21", "freq"))
         assert split_key("index") == ("index", ())
         assert split_key("time") == ("time", ())
+        assert split_key("written") == ("written", ())
 
     def test_names_with_a_slash_are_rejected(self):
         for call in (lambda: data_key("a/b"), lambda: axis_key("a/b"), lambda: trailing_key("a", "b/c")):
@@ -408,7 +409,7 @@ class TestHostileInput:
         rng = np.random.default_rng(1)
         seeds = [
             encode("points", points(3), run_id="r", seq=1, done=3),
-            encode("snapshot", {data_key("a"): np.arange(6, dtype=np.float32).reshape(2, 3)}, run_id="r", final=True, done=6),
+            encode("snapshot", {data_key("a"): np.arange(6, dtype=np.float32).reshape(2, 3)}, run_id="r", final=True, seq=0, done=6),
             encode("event", run_id="r", time=1.0, param="g", value=math.nan),
             encode("hello", token="t", role="viewer"),
         ]
@@ -423,3 +424,24 @@ class TestHostileInput:
                 decode(bytes(frame))
             except ProtocolError:
                 pass
+
+
+class TestEncodeMessageAndWrittenMask:
+    def test_encode_message_encodes_what_decode_returned(self):
+        original = decode(encode("points", points(3), run_id="r", seq=4, done=3))
+
+        again = decode(encode_message(original))
+
+        assert again.type == "points" and again.fields == original.fields
+        np.testing.assert_array_equal(again.arrays["index"], original.arrays["index"])
+
+    def test_snapshot_may_carry_a_boolean_written_mask(self):
+        arrays = {data_key("s"): np.zeros((2, 3), np.float32), "written": np.ones((2, 3), bool)}
+
+        result = decode(encode("snapshot", arrays, run_id="r", final=False, seq=0, done=6)).arrays
+
+        assert result["written"].dtype == np.bool_ and result["written"].all()
+
+    def test_other_messages_may_not_carry_a_written_mask(self):
+        with pytest.raises(ProtocolError, match="written"):
+            encode("points", {**points(), "written": np.ones(2, bool)}, run_id="r", seq=1, done=1)

@@ -29,7 +29,7 @@ import numpy as np
 
 __all__ = [
     "CLIENT_TYPES", "PROTOCOL_VERSION", "SERVER_TYPES", "Message", "ProtocolError",
-    "axis_key", "data_key", "decode", "encode", "split_key", "trailing_key",
+    "axis_key", "data_key", "decode", "encode", "encode_message", "split_key", "trailing_key",
 ]
 
 PROTOCOL_VERSION = 1
@@ -55,7 +55,7 @@ _REQUIRED: dict[str, tuple[str, ...]] = {
         "run_id", "kind", "name", "tags", "data_dir", "started", "estimated_duration", "write_mode",
         "snake", "shape", "axes", "readouts", "controllers_in_use",
     ),
-    "snapshot": ("run_id", "final", "done"),
+    "snapshot": ("run_id", "final", "done", "seq"),
     "points": ("run_id", "seq", "done"),
     "monitor_samples": ("run_id", "seq", "done"),
     "event": ("run_id", "time", "param", "value"),
@@ -71,7 +71,7 @@ _CHOICES: dict[tuple[str, str], tuple[str, ...]] = {
 # the kinds of array each message type may carry (see split_key)
 _ARRAY_KINDS: dict[str, frozenset[str]] = {
     "run_started": frozenset({"axis", "trailing"}),
-    "snapshot": frozenset({"data", "time"}),
+    "snapshot": frozenset({"data", "time", "written"}),
     "points": frozenset({"index", "data"}),
     "monitor_samples": frozenset({"time", "data"}),
 }
@@ -121,7 +121,7 @@ def split_key(key: str) -> tuple[str, tuple[str, ...]]:
     """Split an array name into its kind and the names in it: ``"data/S21"`` -> ``("data", ("S21",))``."""
     parts = key.split("/")
     head = parts[0]
-    if head in ("index", "time") and len(parts) == 1:
+    if head in ("index", "time", "written") and len(parts) == 1:
         return head, ()
     if head in ("data", "axis") and len(parts) == 2 and parts[1]:
         return head, (parts[1],)
@@ -254,6 +254,11 @@ def encode(message_type: str, arrays: Mapping[str, Any] | None = None, **fields:
     }
     body = json.dumps(header, allow_nan=False, separators=(",", ":")).encode("utf-8")
     return b"".join([struct.pack(">I", len(body)), body, *(a.tobytes() for a in wire.values())])
+
+
+def encode_message(message: Message) -> str | bytes:
+    """Encode a :class:`Message` (as produced by the state model) as a frame."""
+    return encode(message.type, message.arrays, **message.fields)
 
 
 def _parse_array_specs(specs: Any) -> list[tuple[str, np.dtype, tuple[int, ...], int]]:
