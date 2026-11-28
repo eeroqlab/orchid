@@ -20,6 +20,7 @@ dependencies = [
     "dash>=2.0",
     "qcodes",
     "pymeasure",
+    "websockets>=13",       # the live endpoint (bench.serve()) and its viewers
     # Needs zarro 0.2.1 or newer: StreamingWriter exported from the package root, the
     # IMAGEWISE chunk-shape fix, and the run reader (zarro.open_vault). A direct reference
     # cannot carry a version specifier, so once 0.2.1 is tagged, pin it here (...zarro.git@<tag>).

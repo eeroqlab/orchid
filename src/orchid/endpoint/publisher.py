@@ -207,6 +207,12 @@ class Subscription:
             messages, self._cursor = run.updates_since(self._cursor)
             return messages
 
+    def resync(self) -> None:
+        """Forget what this viewer has seen: the next poll replays the run from its start."""
+        with self._publisher.lock:
+            self._generation = None
+            self._publisher._changed.notify_all()
+
     def wait(self, timeout: float | None = None) -> bool:
         """Block until there is something to send (a change, or a run not seen yet); False on timeout."""
         p = self._publisher

@@ -80,6 +80,7 @@ class Bench:
 
     # The live endpoint's publisher — set by serve(); the runner streams every run to it
     _publisher: Any = field(default=None, init=False, repr=False)
+    _server: Any = field(default=None, init=False, repr=False)
 
     # Event suppression flag — set by suppress_events() during bulk operations
     _suppress_events: bool = field(default=False, init=False, repr=False)
@@ -89,6 +90,30 @@ class Bench:
 
     def __post_init__(self):
         self.data_root = Path(self.data_root)
+
+    def serve(self, port: int | None = None, **options):
+        """Start the live endpoint: viewers on this machine can follow every run of this bench.
+
+        Listens on localhost only (port 8765, or ``$ORCHID_PORT``, or ``port``); viewers need the token
+        in ``~/.orchid/token``. Returns the server; calling this again while serving returns the same one.
+        Fails with :class:`~orchid.endpoint.server.EndpointError` if the port is taken, for example by
+        another bench that is serving. Stop with :meth:`stop_serving`.
+        """
+        from .endpoint.publisher import Publisher
+        from .endpoint.server import EndpointServer
+
+        if self._server is not None and self._server.running:
+            return self._server
+        publisher = Publisher()
+        server = EndpointServer(publisher, port=port, **options).start()
+        self._publisher, self._server = publisher, server
+        return server
+
+    def stop_serving(self) -> None:
+        """Stop the live endpoint and disconnect its viewers. Does nothing if it is not serving."""
+        server, self._server, self._publisher = self._server, None, None
+        if server is not None:
+            server.close()
 
     def add_instrument(
         self,

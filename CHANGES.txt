@@ -99,7 +99,7 @@ Data kept when a run ends early
     Add test_runner_early_end.py (26 cases: Stop, error and Ctrl+C in all write modes, snake, 3D,
     monitor). The stop case of test_endpoint_equivalence.py now expects the vault to equal the live view.
 
-Live endpoint, step by step (nothing user-facing yet: bench.serve() and the viewer come next)
+Live endpoint, step by step (bench.serve() works now; the viewer app comes next)
 
 1. endpoint/protocol.py
     The wire format: JSON text frames, and binary frames [header length][JSON header][array bytes];
@@ -116,8 +116,19 @@ Live endpoint, step by step (nothing user-facing yet: bench.serve() and the view
     when a run starts and how it ended (completed, stopped, error, interrupted), also when it fails
     before the first point. arun/arun_monitor wrap the new _arun/_arun_monitor for that.
 5. bench.py/controller.py
-    Bench._publisher (set by bench.serve() later); schema_trailing_dims(warn=...) for quiet reads.
+    Bench.serve(port=None, **options) / Bench.stop_serving(): the live endpoint (see 7);
+    schema_trailing_dims(warn=...) for quiet reads.
 6. tests
     test_endpoint_protocol/state/equivalence/publisher: a real run through the runner reaches a
     simulated viewer identical to the saved vault (all write modes, snake, 3D, monitor, Stop, error,
     Ctrl+C, late and several viewers).
+7. endpoint/server.py, endpoint/client.py
+    bench.serve() starts a WebSocket server on 127.0.0.1 (port 8765, $ORCHID_PORT or port=...). The token
+    is created in ~/.orchid/token (or $ORCHID_HOME) and every connection must send it in its hello; web
+    pages (Origin header) are refused. A second serve() on the port fails with a clear message
+    (exclusive bind on Windows; unverified there). A slow or stuck viewer only delays itself; closing
+    works also at interpreter exit. LiveClient follows a bench: reconnects by itself, keeps the last run
+    while disconnected, resyncs on gaps, send_stop(). New dependency: websockets.
+8. tests/test_endpoint_network.py
+    Token and handshake, replay for late viewers, reconnect, several viewers, Stop from a viewer,
+    second serve(), slow and stuck viewers, shutdown, exit without stop_serving().
