@@ -99,7 +99,7 @@ Data kept when a run ends early
     Add test_runner_early_end.py (26 cases: Stop, error and Ctrl+C in all write modes, snake, 3D,
     monitor). The stop case of test_endpoint_equivalence.py now expects the vault to equal the live view.
 
-Live endpoint and viewer, step by step (bench.serve() and orchid-viewer work; plot builder comes next)
+Live endpoint and viewer, step by step (bench.serve() and orchid-viewer work, with a plot builder, Stop and a rail)
 
 1. endpoint/protocol.py
     The wire format: JSON text frames, and binary frames [header length][JSON header][array bytes];
@@ -145,3 +145,45 @@ Live endpoint and viewer, step by step (bench.serve() and orchid-viewer work; pl
 11. tests
     test_viewer_model (summary, header texts, default panels, figures), test_viewer_app (the page through
     Flask's test client), test_viewer_hint.
+12. viewer plot builder (viewer/builder.py, layout.py, state.py; model.py and figures.py extended)
+    "+ Add plot", Edit and Remove on every plot, a 1/2 column switch and Reset layout. Plot types: line,
+    heatmap, current trace, trace map (a trace readout against one sweep axis), time series (monitor) with a
+    window (all / 30 s / 1 min / 5 min / 30 min). One readout per plot; image readouts are not plottable yet.
+    Scans with 3+ axes: every axis a plot does not show has a "latest" checkbox (follows the newest point)
+    and a slider to pin it; the plot title says where the slice is.
+13. saved layouts
+    Every change is saved per procedure name in ~/.orchid/viewer/ (or $ORCHID_HOME/viewer/), also read by
+    a restarted viewer. A new run of that name opens it: plots that do not fit (readout or axis gone, wrong
+    kind of run) are left out with a note, pins outside an axis are dropped; if nothing fits, or the name
+    is new, the default plots are used. A layout with no plots stays empty. A damaged file is ignored,
+    a folder that cannot be written gives a notice instead of an error.
+14. tests
+    test_viewer_panels (validation, slices), test_viewer_figures, test_viewer_builder, test_viewer_layout
+    (store, state, versions), test_viewer_app extended (builder, remove, columns, sliders through Flask).
+15. examples/live_viewer_scenarios.py
+    Scenarios for trying the viewer: line, spectra, heatmap (snake), cube (3D, same name each run), parametric
+    (MultiSweep), images, monitor, events, long, error, big, and a playlist. Options --repeat, --wait,
+    --speed, --quick, --stop-after, --data-root, --port. `python examples/live_viewer_scenarios.py list`.
+    tests/test_examples.py runs every scenario against a served bench so they keep working.
+16. endpoint/server.py
+    Fix: closing the endpoint (stop_serving(), or a script that ends right after its run) now first sends every
+    viewer what it has not been told yet, for up to 2 s. Before, the viewer could miss the end of the run and
+    show it as still running. A viewer that does not read cannot hold the shutdown up.
+17. viewer: Stop, progress and the rail (viewer/rail.py; app.py, state.py, layout.py, figures.py extended)
+    A Stop button in the header: one click sends the stop to the experiment, shows "Stopping…" until the run
+    ends, then "✓ Stopped"; disabled when nothing runs or the connection is lost. Progress next to it and as a thin
+    bar: points done / total, percent and time left (from the run's own pace, or the procedure's estimate before
+    there is one) for a sweep; samples and elapsed of the duration for a monitor. The right-hand rail: where the
+    sweep is now (value and i/n per axis), the latest value of each scalar readout (choose which to show; saved per
+    procedure name), recent controller changes of a monitor, and the measurement schema: name, type, grid, start,
+    estimate, write mode, snake, tags, every axis (points, range, unit), every readout (kind, shape, unit,
+    channels, trailing axes) and the controllers in use. Monitor plots get a dotted marker, with a label, at
+    every controller change.
+18. runner.py
+    Fix: a monitor ended by stop_monitor() (or a viewer's Stop) is now saved with status "stopped", as the docs
+    already said; reaching its duration or stop_condition is still "completed". Before, both were "completed".
+19. tests
+    test_viewer_rail (progress, rows, schema, formatting, Stop button), event markers in test_viewer_figures,
+    hidden readouts and stop requests in test_viewer_layout, the new callbacks in test_viewer_app,
+    monitor statuses in test_runner_early_end.
+

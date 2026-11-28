@@ -11,7 +11,7 @@
 .lp-plots-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
-  grid-auto-rows: minmax(320px, 1fr);
+  grid-auto-rows: minmax(400px, 1fr);
   gap: var(--d-gap);
   overflow: auto;
   min-width: 0;
@@ -41,3 +41,72 @@
 }
 
 .lp-status-text { white-space: nowrap; }
+
+/* ───────────────────── Toolbar, columns ────────────────────────── */
+.lp-toolbar { display: flex; align-items: center; gap: 12px; margin: var(--d-pad) var(--d-pad) 0; }
+.lp-columns { display: flex; }
+.lp-columns-label {
+  padding: 5px 12px; border: 1px solid var(--hairline); margin-left: -1px;
+  font-size: 11px; color: var(--ink-mute); background: var(--panel); cursor: pointer; user-select: none;
+}
+.lp-columns-label:first-child { margin-left: 0; border-radius: var(--radius) 0 0 var(--radius); }
+.lp-columns-label:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
+.lp-columns-label:has(input:checked) { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); position: relative; }
+
+.lp-plots-grid.lp-cols-1 { grid-template-columns: minmax(0, 1fr); }
+.lp-plots-grid.lp-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+/* ───────────────────── Plot builder ────────────────────────────── */
+.lp-builder:empty { display: none; }
+.lp-builder { margin: var(--d-gap) var(--d-pad) 0; }
+.lp-builder-card {
+  padding: 14px 16px; border: 1px solid var(--panel-border); border-radius: var(--radius);
+  background: var(--panel);
+}
+.lp-builder-title { font-weight: 600; font-size: 12px; margin-bottom: 10px; color: var(--ink); }
+.lp-builder-fields { display: flex; flex-wrap: wrap; gap: 14px; }
+.lp-builder-field { min-width: 170px; flex: 0 1 220px; }
+.lp-builder-field .lp-label { margin-bottom: 4px; }
+.lp-builder-buttons { display: flex; gap: 8px; margin-top: 12px; }
+.lp-builder-error { margin-top: 10px; color: var(--err); font-size: 12px; }
+.lp-builder-note { color: var(--ink-mute); font-size: 12px; }
+
+/* ───────────────────── Slice controls under a plot ─────────────── */
+.lp-slice { display: flex; align-items: center; gap: 12px; padding: 6px 4px 0; font-size: 11px; color: var(--ink-mute); }
+.lp-slice-name { min-width: 52px; font-family: var(--mono); color: var(--ink); }
+.lp-slice-follow-label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; }
+.lp-slice-follow-label input { accent-color: var(--accent); }
+.lp-slice-slider { flex: 1 1 auto; min-width: 80px; }
+.lp-panel .lp-graph { flex: 1 1 0; }
+.lp-slice-slider.lp-following { visibility: hidden; }
+
+/* ───────────────────── Progress bar and Stop ───────────────────── */
+.lp-progress { height: 3px; background: var(--hairline); flex: 0 0 3px; }
+.lp-progress-fill { height: 100%; width: 0; background: var(--accent); transition: width .4s ease; }
+.lp-progress-fill.lp-progress-err { background: var(--err); }
+#lp-progress-text { white-space: nowrap; }
+.lp-btn:disabled { opacity: .45; cursor: default; }
+.lp-btn:disabled:hover { border-color: var(--hairline); }
+.lp-btn-stop:disabled:not(.lp-btn-stop-done) { border-color: var(--hairline); color: var(--ink-mute); }
+
+/* ───────────────────── Rail: live values and the schema ────────── */
+.lp-rail { min-height: 0; min-width: 0; }
+.lp-rail-live, .lp-rail-static { display: flex; flex-direction: column; gap: 18px; }
+.lp-rail-live:empty { display: none; }
+.lp-rail-static { border-top: 1px solid var(--hairline); padding-top: 14px; }
+.lp-rail-live:empty + .lp-rail-static { border-top: none; padding-top: 0; }
+.lp-rail-note { font-size: 11px; color: var(--ink-faint); }
+.lp-rail-details > summary {
+  cursor: pointer; font-size: 10px; font-weight: 600; color: var(--ink-mute);
+  text-transform: var(--label-tt); letter-spacing: var(--label-tracking); margin-bottom: 10px; list-style: none;
+}
+.lp-rail-details > summary::-webkit-details-marker { display: none; }
+.lp-rail-details > summary::before { content: "▸ "; }
+.lp-rail-details[open] > summary::before { content: "▾ "; }
+.lp-rail-details[open] > div + div { margin-top: 16px; }
+.lp-rail-details .lp-kv-k { max-width: 42%; text-transform: none; letter-spacing: 0; }
+.lp-rail-details .lp-kv-v { white-space: normal; word-break: break-word; font-size: 11px; }
+.lp-rail-show { display: flex; flex-direction: column; gap: 6px; }
+.lp-rail-show-label { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink); cursor: pointer; }
+.lp-rail-show-label input { accent-color: var(--accent); }
+.lp-btn { white-space: nowrap; }

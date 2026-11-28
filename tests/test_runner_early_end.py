@@ -169,3 +169,42 @@ def test_a_monitor_run_saves_its_samples_when_a_hook_fails(tmp_path):
     assert vault.shape == (6,) and vault.status == "error"
     assert np.all(vault.read("s") != 0)
     assert yaml.safe_load((tmp_path / "p" / "metadata.yaml").read_text())["status"] == "error"
+
+
+def run_monitor_with(tmp_path, **options):
+    bench = make_bench(tmp_path)
+    runner = ExperimentRunner(use_experiment_id=False)
+    seen = {"n": 0}
+    stop_at = options.pop("stop_at", None)
+
+    def after_point(index, data):
+        seen["n"] += 1
+        if stop_at is not None and seen["n"] == stop_at:
+            runner.stop_monitor()
+
+    proc = MonitorProcedure(name="p", bench=bench, readouts=["s"], interval=0.001, chunk_size=4,
+                            after_point=after_point, **options)
+    runner.run_monitor(proc, save_plot=False)
+    return open_run(tmp_path / "p")
+
+
+def test_a_monitor_that_is_stopped_ends_as_stopped_and_keeps_its_samples(tmp_path):
+    vault = run_monitor_with(tmp_path, duration=30.0, stop_at=6)
+    assert vault.status == "stopped" and vault.shape == (6,)
+    assert np.all(vault.read("s") != 0)
+
+
+def test_a_monitor_that_reaches_its_duration_is_completed(tmp_path):
+    vault = run_monitor_with(tmp_path, duration=0.05)
+    assert vault.status == "completed" and vault.shape[0] > 1
+
+
+def test_a_monitor_that_meets_its_stop_condition_is_completed(tmp_path):
+    seen = {"n": 0}
+
+    def condition(data):
+        seen["n"] += 1
+        return seen["n"] >= 4
+
+    vault = run_monitor_with(tmp_path, duration=30.0, stop_condition=condition)
+    assert vault.status == "completed" and vault.shape == (4,)

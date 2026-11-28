@@ -149,12 +149,23 @@ class _Connection:
 
     def __init__(self, ws):
         self.ws = ws
+        self.subscription: Subscription | None = None
         self.closed = threading.Event()
         self._lock = threading.Lock()
+        self._flush_lock = threading.Lock()
 
     def send(self, frame) -> None:
         with self._lock:
             self.ws.send(frame)
+
+    def flush(self) -> None:
+        """Send everything this viewer has not been told yet (one thread at a time, so messages stay in order)."""
+        subscription = self.subscription
+        if subscription is None:
+            return
+        with self._flush_lock:
+            for message in subscription.poll():
+                self.send(encode_message(message))
 
 
 class EndpointServer:
@@ -174,6 +185,8 @@ class EndpointServer:
         self.port: int | None = None
         self._server = None
         self._thread: threading.Thread | None = None
+        self._connections: set[_Connection] = set()
+        self._connections_lock = threading.Lock()
 
     @property
     def url(self) -> str:
@@ -196,15 +209,37 @@ class EndpointServer:
         _register_exit_hook()
         return self
 
-    def close(self) -> None:
-        """Stop listening, disconnect every viewer and wait for the threads. Safe to call twice."""
+    def close(self, flush_timeout: float = 2.0) -> None:
+        """Stop listening, disconnect every viewer and wait for the threads. Safe to call twice.
+
+        First every viewer is sent what it has not been told yet (the end of a run that has just finished,
+        for example), for at most ``flush_timeout`` seconds: a viewer that does not read cannot hold this up.
+        """
         server, thread, self._server = self._server, self._thread, None
         _ACTIVE.discard(self)
         if server is None:
             return
+        self._flush_all(flush_timeout)
         server.shutdown()
         if thread is not None:
             thread.join(5)
+
+    def _flush_all(self, timeout: float) -> None:
+        with self._connections_lock:
+            connections = list(self._connections)
+
+        def flush(connection: _Connection) -> None:
+            try:
+                connection.flush()
+            except Exception:                  # closed, or stuck: nothing more to do for this viewer
+                pass
+
+        threads = [threading.Thread(target=flush, args=(c,), name="orchid-endpoint-flush", daemon=True) for c in connections]
+        for t in threads:
+            t.start()
+        deadline = time.monotonic() + timeout
+        for t in threads:
+            t.join(max(deadline - time.monotonic(), 0))
 
     # ── one connection ────────────────────────────────────────────────
 
@@ -214,6 +249,9 @@ class EndpointServer:
             subscription = self._handshake(connection)
             if subscription is None:
                 return
+            connection.subscription = subscription
+            with self._connections_lock:
+                self._connections.add(connection)
             receiver = threading.Thread(
                 target=self._receive, args=(connection, subscription), name="orchid-endpoint-recv", daemon=True,
             )
@@ -223,6 +261,8 @@ class EndpointServer:
             pass
         finally:
             connection.closed.set()
+            with self._connections_lock:
+                self._connections.discard(connection)
             try:
                 ws.close()
             except Exception:
@@ -261,8 +301,7 @@ class EndpointServer:
             if connection.closed.is_set():
                 return
             time.sleep(self.batch_interval)       # let a burst of points gather into one batch
-            for message in subscription.poll():
-                connection.send(encode_message(message))
+            connection.flush()
 
     def _receive(self, connection: _Connection, subscription: Subscription) -> None:
         try:

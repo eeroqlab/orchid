@@ -1145,11 +1145,13 @@ class ExperimentRunner:
         proc.bench._start_event_log(on_event=_on_event)
 
         interrupted = False
+        stopped = False
         failure: BaseException | None = None
         try:
             while True:
-                # Check stop signal from stop_monitor()
+                # Check stop signal from stop_monitor() (or a viewer's Stop button)
                 if self._monitor_stop.is_set():
+                    stopped = True
                     break
 
                 # Check duration
@@ -1222,7 +1224,7 @@ class ExperimentRunner:
             event_log = proc.bench._stop_event_log()
 
         if failure is None:
-            status = "interrupted" if interrupted else "completed"
+            status = "interrupted" if interrupted else ("stopped" if stopped else "completed")
         else:
             status = "interrupted" if isinstance(failure, asyncio.CancelledError) else "error"
         meta = {**proc.bench.metadata, **proc.metadata, "status": status}
@@ -1250,7 +1252,7 @@ class ExperimentRunner:
             if save_plot and hasattr(plotter, 'save'):
                 plotter.save(data_dir)
 
-        if interrupted:
+        if interrupted or stopped:
             print(f"\nMonitor '{proc.name}' stopped by user after {sample_idx} samples. Data saved to: {data_dir}")
         else:
             print(f"Monitor '{proc.name}' completed. Data saved to: {data_dir}")

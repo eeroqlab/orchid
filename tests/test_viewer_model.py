@@ -233,10 +233,10 @@ class TestFigures:
         fig = figure_for(run, default_panels(run)[0], self.theme)
         assert np.isnan(arr(fig["data"][0]["y"])).all()
 
-    def test_a_trace_figure_before_any_point_is_empty(self):
+    def test_a_trace_figure_before_any_point_has_its_axis_and_no_values(self):
         run = sweep([X], [T])
-        fig = figure_for(run, default_panels(run)[0], self.theme)
-        assert len(arr(fig["data"][0]["x"])) == 0 and len(arr(fig["data"][0]["y"])) == 0
+        fig = figure_for(run, [p for p in default_panels(run) if p.kind == "trace"][0], self.theme)
+        assert len(arr(fig["data"][0]["x"])) == 5 and np.isnan(arr(fig["data"][0]["y"])).all()
 
     def test_monitor_series_is_seconds_since_the_first_sample(self):
         run = LiveRun(run_id="m", kind="monitor", name="mon", readouts=[S], started=100.0)

@@ -376,6 +376,7 @@ class TestFollowingRuns:
         ExperimentRunner(use_experiment_id=False).run_monitor(proc, save_plot=False)
 
         assert time.time() - started < 10 and finished(client)
+        assert client.run.status == "stopped"
         client.close()
 
     def test_a_viewer_that_joins_mid_run_catches_up(self, served):
@@ -529,6 +530,29 @@ class TestShutdown:
 
         assert result.returncode == 0, result.stderr
         assert "ready" in result.stdout and time.time() - started < 40
+
+
+class TestShutdownDelivers:
+    def test_closing_right_after_a_run_still_delivers_the_end_of_it(self, tmp_path):
+        bench = make_bench(tmp_path / "d")
+        bench.serve(port=0, batch_interval=1.0)                 # the sender is slow to wake up
+        client = follow(bench)
+        try:
+            vault = scan(bench)
+            bench.stop_serving()                                 # a script that ends right after its run
+            assert finished(client)
+            assert client.run.status == "completed"
+            assert_same(client.run, vault)
+        finally:
+            client.close()
+
+    def test_closing_while_nothing_is_pending_is_quick(self, served):
+        bench = served()
+        client = follow(bench)
+        began = time.time()
+        bench.stop_serving()
+        assert time.time() - began < 3
+        client.close()
 
 
 class TestSlowViewers:
