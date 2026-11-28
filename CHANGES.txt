@@ -186,4 +186,28 @@ Live endpoint and viewer, step by step (bench.serve() and orchid-viewer work, wi
     test_viewer_rail (progress, rows, schema, formatting, Stop button), event markers in test_viewer_figures,
     hidden readouts and stop requests in test_viewer_layout, the new callbacks in test_viewer_app,
     monitor statuses in test_runner_early_end.
+20. event view for monitor runs (viewer/events.py, events_ui.py, assets/viewer.js; figures.py, app.py extended)
+    From the design handoff. Every monitor plot has a strip above the reading with one marker per controller
+    change (diamond for a setpoint, triangle up/down for ON/OFF, one colour per controller, hover for details);
+    the old dotted line and label for every event is gone. The rail of a monitor run has two tabs, Info and
+    Events (Events is the default). Events: a log, newest first, filter All / Setpoints / Toggles, click to
+    select, Shift-click to select a range (in the filtered order), Esc, the Clear button or a click on empty
+    plot area to clear. Selected events get a guide line through every monitor plot and a label chip above the
+    top monitor plot (placed in rows by pixel width, at most three rows, "+N more selected" beyond that).
+    With two or more selected, a compare panel shows the reading at each event in time order and the change from
+    the one before: "Settled" (median shortly after the event, up to the next event; the default) or "At event".
+    Hovering a marker highlights its row and hovering a row shows the marker's tooltip. The log holds still while
+    the pointer is on it, so a new event does not move the row you are aiming at. Monitor plots follow
+    [now - window, now] on a fixed time axis (no zoom, no modebar) and mark the latest sample.
+21. event unit (endpoint/state.py, publisher.py)
+    Events carry the unit of their controller when it has one (optional field, backward compatible), so the log
+    reads "0.85 V". Selection is kept in the browser, not shared between tabs.
+22. fixes found while building it
+    The active state of the columns switch (and the new tabs and filters) did not show on Dash 4, whose radio
+    labels no longer wrap the input; Shift was read one click late because it was snapshotted by a callback
+    triggered by the click, now it is written to the page's store when the mouse is pressed.
+    examples: the events scenario now also sets Vsd, B and toggles an RF switch.
+23. tests
+    test_viewer_events (records, colours, selection, compare, chips), event strip tests in test_viewer_figures,
+    events/selection/tabs/pause in test_viewer_app, unit in test_endpoint_state and test_endpoint_publisher.
 

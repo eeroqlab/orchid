@@ -245,7 +245,7 @@ class TestFigures:
         fig = figure_for(run, default_panels(run)[0], self.theme)
         np.testing.assert_allclose(arr(fig["data"][0]["x"]), [0.0, 1.0])
         np.testing.assert_allclose(arr(fig["data"][0]["y"]), [1.0, 2.0])
-        assert fig["layout"]["xaxis"]["title"]["text"] == "time (s)"
+        assert fig["layout"]["xaxis2"]["title"]["text"] == "time (s)"
 
     def test_a_monitor_without_samples_gives_an_empty_figure(self):
         run = LiveRun(run_id="m", kind="monitor", name="mon", readouts=[S])

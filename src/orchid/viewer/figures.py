@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import numpy as np
 import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 
 from ..endpoint.state import LiveRun
 from ..plotting._themes import plotly_template
+from .events import EventsView, chip_layout, event_origin, event_records, fmt_t, fmt_value, palette_for
 from .model import PanelSpec, resolve_index, slice_notes, validate
 from .rail import format_value
 
@@ -133,45 +135,86 @@ def _trace_map(run: LiveRun, panel: PanelSpec, theme: dict) -> go.Figure:
     return _titled(fig, notes, theme)
 
 
-MAX_EVENT_LABELS = 30            # beyond this the markers stay but their text would only be clutter
+CHIP_WIDTH, CHIP_ROW, MAX_CHIP_ROWS = 96, 26, 3        # pixels: a label chip, the height of one row of them, rows kept
 
 
-def _event_markers(fig: go.Figure, run: LiveRun, origin: float, lowest: float, theme: dict) -> None:
-    """A dotted vertical line (and a small label) at every controller change at or after ``lowest`` seconds."""
-    with run.lock:
-        events = [(e["time"] - origin, e["param"], e["value"]) for e in run.events]
-    shown = [e for e in events if e[0] >= lowest]
-    for x, _, _ in shown:
-        fig.add_shape(type="line", x0=x, x1=x, y0=0, y1=1, xref="x", yref="paper",
-                      line=dict(color=theme["ink_faint"], width=1, dash="dot"), layer="below")
-    if len(shown) <= MAX_EVENT_LABELS:
-        for x, param, value in shown:
-            number = isinstance(value, (int, float)) and not isinstance(value, bool)
-            fig.add_annotation(x=x, y=1, xref="x", yref="paper", showarrow=False, textangle=-90, xanchor="right",
-                               yanchor="top", text=f"{param} → {format_value(value) if number else value}",
-                               font=dict(size=9, color=theme["ink_mute"]))
+def _chip_text(event, theme: dict) -> str:
+    name = event.param if len(event.param) <= 13 else event.param[:12] + "…"
+    return (f"<span style='font-size:9px;color:{theme['ink_mute']}'>{name.upper()}</span><br>"
+            f"<b>{fmt_value(event, short=True)}</b>  <span style='color:{theme['ink_faint']}'>{event.t:.1f}s</span>")
 
 
-def _monitor(run: LiveRun, panel: PanelSpec, theme: dict) -> go.Figure:
+def _monitor(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsView | None) -> go.Figure:
+    """A monitor plot: the reading against time with, above it, a strip with one marker per controller change.
+    Selected events get a guide through the reading and, on the plot that ``view.chips`` is set for, a label chip."""
+    view = view or EventsView()
     info = run.readouts[panel.readout]
     with run.lock:
         t = np.array(run.time, dtype=np.float64)
         y = np.array(run.data(panel.readout), dtype=np.float64)
-    lowest = 0.0
+    origin = event_origin(run)
+    t = t - origin if t.size else t
+    hi = float(t[-1]) if t.size else 1.0
+    lo = max(hi - panel.window, 0.0) if panel.window is not None else 0.0
+    if hi <= lo:
+        hi = lo + 1.0
+    keep = t >= lo
+    shown = [e for e in event_records(run, palette_for(theme)) if lo <= e.t <= hi]
+    selected = set(view.selected)
+    chosen = [e for e in shown if e.id in selected]
+
+    placements, hidden = ([], [])
+    if view.chips and chosen:
+        placements, hidden = chip_layout([(e.id, e.t) for e in chosen], lo=lo, hi=hi, width=view.width, chip=CHIP_WIDTH,
+                                         max_rows=MAX_CHIP_ROWS, left=64, right=24)
+    rows = max((p.row for p in placements), default=-1) + 1
+
+    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.08, 0.92], vertical_spacing=0.012)
+    template = plotly_template(theme)
+    fig.update_layout(**template)
+    fig.update_layout(uirevision=f"{run.run_id}:{panel.id}", showlegend=False, hovermode="closest", clickmode="event",
+                      dragmode=False, margin=dict(l=64, r=24, t=28 + rows * CHIP_ROW + (6 if hidden else 0), b=46))
+
+    fig.add_scatter(x=t[keep], y=y[keep], mode="lines", name="reading", line=dict(color=theme["traces"][0], width=1.5),
+                    row=2, col=1)
+    fig.add_scatter(
+        x=[e.t for e in shown], y=[0.5] * len(shown), mode="markers", name="events",
+        marker=dict(
+            symbol=["triangle-up" if e.toggle and e.on else "triangle-down" if e.toggle else "diamond" for e in shown],
+            color=[e.color for e in shown], size=[13 if e.id in selected else 10 for e in shown],
+            opacity=[1.0 if e.id in selected else 0.55 for e in shown],
+            line=dict(width=[1.2 if e.id in selected else 0 for e in shown], color=theme["ink"]),
+        ),
+        customdata=[e.id for e in shown],
+        text=[f"<b>{e.param}</b><br>{fmt_value(e)}<br>t = {fmt_t(e.t)}" for e in shown],
+        hovertemplate="%{text}<extra></extra>", row=1, col=1,
+    )
     if t.size:
-        origin = t[0]
-        t_rel = t - origin
-        if panel.window is not None:
-            lowest = t_rel[-1] - panel.window
-            keep = t_rel >= lowest
-            t_rel, y = t_rel[keep], y[keep]
-        t = t_rel
-    fig = _base(theme, panel.id, run.run_id)
-    fig.add_scatter(x=t, y=y, mode="lines", line=dict(color=theme["traces"][0], width=1.5))
-    fig.update_xaxes(title_text="time (s)")
-    fig.update_yaxes(title_text=_label(info.name, info.unit))
-    if t.size:
-        _event_markers(fig, run, origin, max(lowest, 0.0), theme)
+        fig.add_scatter(x=[float(t[-1])], y=[float(y[-1])], mode="markers", name="now",
+                        marker=dict(color=theme["accent"], size=8), hoverinfo="skip", row=2, col=1)
+        fig.add_shape(type="line", xref="x", yref="paper", x0=float(t[-1]), x1=float(t[-1]), y0=0, y1=1,
+                      line=dict(color=theme["accent"], width=1))
+    fig.add_shape(type="line", xref="x domain", yref="y", x0=0, x1=1, y0=0, y1=0, line=dict(color=theme["hairline"], width=1))
+    for e in chosen:
+        fig.add_shape(type="line", xref="x", yref="y2 domain", x0=e.t, x1=e.t, y0=0, y1=1, layer="below", name="event-guide",
+                      line=dict(color=e.color, width=1), opacity=0.45 if len(chosen) > 1 else 0.8)
+    for p in placements:
+        e = next(c for c in chosen if c.id == p.id)
+        fig.add_annotation(
+            x=e.t, y=0.5, xref="x", yref="y", axref="pixel", ayref="pixel", ax=p.dx, ay=-(24 + p.row * CHIP_ROW),
+            showarrow=True, arrowhead=0, arrowwidth=1, arrowcolor=e.color, xanchor="center", yanchor="bottom",
+            text=_chip_text(e, theme), align="left", width=CHIP_WIDTH - 8, bgcolor=theme["panel"], bordercolor=e.color,
+            borderwidth=1.2, borderpad=3, name="event-chip", font=dict(family="ui-monospace, Menlo, monospace", size=10, color=theme["ink"]),
+        )
+    if hidden:
+        fig.add_annotation(x=1, y=1, xref="paper", yref="paper", xanchor="right", yanchor="bottom", showarrow=False,
+                           yshift=rows * CHIP_ROW + 2, text=f"+{len(hidden)} more selected", font=dict(size=10, color=theme["ink_faint"]))
+
+    axis = {k: v for k, v in template["xaxis"].items()}
+    fig.update_xaxes(visible=False, range=[lo, hi], fixedrange=True, row=1, col=1)
+    fig.update_yaxes(visible=False, range=[-0.1, 1.1], fixedrange=True, row=1, col=1)
+    fig.update_xaxes(**axis, range=[lo, hi], fixedrange=True, exponentformat="SI", title_text="time (s)", row=2, col=1)
+    fig.update_yaxes(**template["yaxis"], fixedrange=True, exponentformat="SI", title_text=_label(info.name, info.unit), row=2, col=1)
     return fig
 
 
@@ -181,12 +224,15 @@ def _titled(fig: go.Figure, notes: str | None, theme: dict) -> go.Figure:
     return fig
 
 
-_BUILDERS = {"line": _line, "heatmap": _heatmap, "trace": _trace, "trace_map": _trace_map, "monitor": _monitor}
+_BUILDERS = {"line": _line, "heatmap": _heatmap, "trace": _trace, "trace_map": _trace_map}
 
 
-def figure_for(run: LiveRun, panel: PanelSpec, theme: dict) -> dict:
-    """The figure of one panel for the run as it is now (a message instead if the panel cannot show this run)."""
+def figure_for(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsView | None = None) -> dict:
+    """The figure of one panel for the run as it is now (a message instead if the panel cannot show this run).
+    ``view`` carries the event selection for monitor plots."""
     problem = validate(run, panel)
     if problem:
         return empty_figure(problem, theme)
+    if panel.kind == "monitor":
+        return _monitor(run, panel, theme, view).to_dict()
     return _BUILDERS[panel.kind](run, panel, theme).to_dict()

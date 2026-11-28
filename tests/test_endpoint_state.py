@@ -276,6 +276,30 @@ class TestMonitor:
         assert [e["param"] for e in run.events] == ["Vg", "Vg"]
         assert run.events[0] == {"time": 1.0, "param": "Vg", "value": 0.5}
 
+    def test_an_event_may_carry_the_unit_of_its_controller(self):
+        run = monitor()
+        run.add_event(1.0, "Vg", 0.5, unit="V")
+        run.add_event(2.0, "RF", True)
+        run.add_event(3.0, "Vb", 1.0, unit="")
+        assert run.events[0] == {"time": 1.0, "param": "Vg", "value": 0.5, "unit": "V"}
+        assert "unit" not in run.events[1] and "unit" not in run.events[2]        # no unit, no key
+
+    def test_the_unit_reaches_the_viewer_by_message_and_by_snapshot(self):
+        run = monitor()
+        run.append(1.0, {"s": 1.0, "tr": np.zeros(5)})
+        run.add_event(1.5, "Vg", 0.25, unit="V")
+        message = Message("event", {"run_id": run.run_id, **run.events[0]})
+        assert decode(encode_message(message)).fields["unit"] == "V"
+        late = LiveRun.from_started(run.to_started_message())
+        late.apply(decode(encode_message(run.snapshot_for(run.new_cursor())[0])))
+        assert late.events == run.events and late.events[0]["unit"] == "V"
+
+    @pytest.mark.parametrize("bad", [3, ["V"], {"a": 1}, True])
+    def test_a_unit_that_is_not_text_is_dropped_on_the_viewer_side(self, bad):
+        run = monitor()
+        run.apply(Message("event", {"run_id": run.run_id, "time": 1.0, "param": "Vg", "value": 1.0, "unit": bad}))
+        assert run.events == [{"time": 1.0, "param": "Vg", "value": 1.0}]
+
 
 class TestUpdatesFromTheExperimentToTheViewer:
     def test_a_viewer_rebuilds_exactly_what_was_written(self):

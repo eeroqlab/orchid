@@ -13,7 +13,10 @@ import logging
 import os
 
 from ..plotting._themes import THEMES, build_theme_picker
-from . import builder
+from . import builder, events_ui
+from .events import (
+    EventsView, Selection, compare_rows, event_records, palette_for, select, selected_ids, visible_ids,
+)
 from .figures import empty_figure, figure_for
 from .model import data_dir_parts, display_time, shown_elapsed, slice_notes, summarize
 from .rail import position_rows, progress, readout_rows, recent_events, schema_sections, stop_button
@@ -128,8 +131,8 @@ def _panel_divs(client, state: ViewerState):
                 ]),
             ]),
             html.Div(className="lp-graph", children=[dcc.Graph(
-                id={"type": "lp-graph", "index": p.id}, figure={}, config={"responsive": True, "displaylogo": False},
-                style={"height": "100%"},
+                id={"type": "lp-graph", "index": p.id}, figure={}, style={"height": "100%"},
+                config={"responsive": True, "displaylogo": False, **({"displayModeBar": False} if p.kind == "monitor" else {})},
             )]),
             *_slice_controls(run, p),
         ])
@@ -174,6 +177,18 @@ def _builder_children(run, draft):
 
 def _stop_class(done: bool) -> str:
     return "lp-btn lp-btn-stop" + (" lp-btn-stop-done" if done else "")
+
+
+def _rail_views(run, tab: str) -> tuple[str, str, str]:
+    """Class names for the rail's tab switch, Info part and Events part: sweeps show Info only; monitors have both."""
+    if run is None or run.kind != "monitor":
+        return "lp-rail-tabs vev-hidden", "lp-rail-info", "vev-panel vev-hidden"
+    return ("lp-rail-tabs", "lp-rail-info" + (" vev-hidden" if tab == "events" else ""),
+            "vev-panel" + ("" if tab == "events" else " vev-hidden"))
+
+
+def _default_tab(run) -> str:
+    return "events" if run is not None and run.kind == "monitor" else "info"
 
 
 def _kv(key: str, value: str):
@@ -266,8 +281,18 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
                     html.Div(id="lp-plots", className=f"lp-plots-grid lp-cols-{state.columns}",
                              children=_panel_divs(client, state)),
                     html.Div(id="lp-rail", className="lp-rail" if client.run is not None else "", children=[
-                        html.Div(id="lp-rail-live", className="lp-rail-live", children=_rail_live(client, state)),
-                        html.Div(id="lp-rail-static", className="lp-rail-static", children=_rail_static(client, state)),
+                        html.Div(id="lp-rail-tabs", className=_rail_views(client.run, _default_tab(client.run))[0], children=[
+                            dcc.RadioItems(
+                                id="lp-rail-tab", value=_default_tab(client.run), className="lp-columns",
+                                options=[{"label": "Info", "value": "info"}, {"label": "Events", "value": "events"}],
+                                labelClassName="lp-columns-label", inputStyle={"display": "none"},
+                            ),
+                        ]),
+                        html.Div(id="lp-rail-info", className=_rail_views(client.run, _default_tab(client.run))[1], children=[
+                            html.Div(id="lp-rail-live", className="lp-rail-live", children=_rail_live(client, state)),
+                            html.Div(id="lp-rail-static", className="lp-rail-static", children=_rail_static(client, state)),
+                        ]),
+                        events_ui.events_panel(),
                     ]),
                 ]),
             ]),
@@ -275,6 +300,13 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
             dcc.Store(id="lp-structure", data=_signature(client, state)),
             dcc.Store(id="lp-seen", data=None),
             dcc.Store(id="lp-rail-seen", data=None),
+            dcc.Store(id="vev-selection", data=None),
+            dcc.Store(id="vev-mods", data={"shift": False}),
+            dcc.Store(id="vev-seen", data=None),
+            dcc.Store(id="vev-paused", data=False),
+            dcc.Store(id="lp-plot-width", data=None),
+            dcc.Store(id="vev-init", data=""),
+            dcc.Store(id="vev-bind", data=""),
             dcc.Store(id="lp-draft", data=None),
             dcc.Store(id="lp-tick", data=0),
         ])
@@ -338,15 +370,23 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
     @app.callback(
         Output("lp-plots", "children"), Output("lp-plots", "className"), Output("lp-structure", "data"),
         Output("lp-columns", "value"), Output("lp-rail", "className"), Output("lp-rail-static", "children"),
+        Output("lp-rail-tab", "value"),
         Input("lp-poll", "n_intervals"), Input("lp-tick", "data"), State("lp-structure", "data"),
     )
     def refresh_structure(_, __, shown):
         state.sync()
         signature = _signature(client, state)
         if signature == shown:
-            return (no_update,) * 6
+            return (no_update,) * 7
         return (_panel_divs(client, state), f"lp-plots-grid lp-cols-{state.columns}", signature, state.columns,
-                "lp-rail" if client.run is not None else "", _rail_static(client, state))
+                "lp-rail" if client.run is not None else "", _rail_static(client, state), _default_tab(client.run))
+
+    @app.callback(
+        Output("lp-rail-tabs", "className"), Output("lp-rail-info", "className"), Output("lp-rail-events", "className"),
+        Input("lp-rail-tab", "value"), Input("lp-structure", "data"),
+    )
+    def show_rail_tab(tab, _):
+        return _rail_views(client.run, tab)
 
     @app.callback(
         Output("lp-rail-live", "children"), Output("lp-rail-seen", "data"),
@@ -375,12 +415,14 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
     @app.callback(
         Output({"type": "lp-graph", "index": ALL}, "figure"), Output("lp-seen", "data"),
         Input("lp-poll", "n_intervals"), Input("lp-structure", "data"), Input("lp-theme-radio", "value"),
+        Input("vev-selection", "data"), Input("lp-plot-width", "data"),
         State("lp-seen", "data"),
     )
-    def refresh_figures(_, structure, theme_name, seen):
+    def refresh_figures(_, structure, theme_name, selection, width, seen):
         state.sync()
         run = client.run
-        stamp = [client.version, structure, theme_name, state.version]
+        chosen = selected_ids(Selection.from_dict(selection), run.run_id if run is not None else None)
+        stamp = [client.version, structure, theme_name, state.version, chosen, width]
         graphs = ctx.outputs_list[0]
         if stamp == seen:
             return [no_update] * len(graphs), no_update
@@ -388,11 +430,89 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
             return [], no_update
         colours = THEMES.get(theme_name, THEMES[theme])
         panels = {p.id: p for p in state.panels}
+        top = next((p.id for p in state.panels if p.kind == "monitor"), None)      # only this plot carries the chips
         figures = []
         for graph in graphs:
             panel = panels.get(graph["id"]["index"])
-            figures.append(empty_figure("", colours) if panel is None or run is None else figure_for(run, panel, colours))
+            if panel is None or run is None:
+                figures.append(empty_figure("", colours))
+                continue
+            view = EventsView(tuple(chosen), panel.id == top, width) if panel.kind == "monitor" else None
+            figures.append(figure_for(run, panel, colours, view))
         return figures, stamp
+
+    # ── events: selection and the log ─────────────────────────────────
+
+    @app.callback(
+        Output("vev-selection", "data"),
+        Input({"type": "lp-graph", "index": ALL}, "clickData"), Input({"type": "vev-row", "id": ALL}, "n_clicks"),
+        Input("vev-clear", "n_clicks"),
+        State("vev-selection", "data"), State("vev-mods", "data"), State("vev-filter", "value"),
+        prevent_initial_call=True,
+    )
+    def update_selection(_clicks, _rows, _clear, selection, mods, filter_key):
+        trigger = ctx.triggered_id
+        run = client.run
+        if trigger is None or run is None:
+            return no_update
+        run_id = run.run_id
+        if trigger == "vev-clear":
+            return Selection(run_id).to_dict()
+        value = ctx.triggered[0]["value"]
+        clicked = None
+        if isinstance(trigger, dict) and trigger.get("type") == "vev-row":
+            clicked = trigger["id"] if value else None               # a row that was just created reports no click
+        elif isinstance(trigger, dict) and trigger.get("type") == "lp-graph" and isinstance(value, dict):
+            for point in value.get("points", []):
+                data = point.get("customdata")
+                if isinstance(data, int) and not isinstance(data, bool):    # only the strip's markers carry an event id
+                    clicked = data
+                    break
+        if clicked is None:
+            return no_update
+        records = event_records(run, palette_for({}))
+        if clicked not in {e.id for e in records}:
+            return no_update
+        shift = bool((mods or {}).get("shift"))
+        return select(Selection.from_dict(selection, run_id), run_id, clicked, shift=shift,
+                      visible=visible_ids(records, filter_key or "all")).to_dict()
+
+    @app.callback(
+        Output("vev-count", "children"), Output("vev-selbar", "className"), Output("vev-selnum", "children"),
+        Output("vev-compare", "className"), Output("vev-cmp-title", "children"), Output("vev-cmp-rows", "children"),
+        Output("vev-rows", "children"), Output("vev-seen", "data"),
+        Input("lp-poll", "n_intervals"), Input("vev-selection", "data"), Input("vev-filter", "value"),
+        Input("vev-mode", "value"), Input("lp-theme-radio", "value"), State("vev-seen", "data"), State("vev-paused", "data"),
+    )
+    def refresh_events(_, selection, filter_key, mode, theme_name, seen, paused):
+        state.sync()
+        run = client.run
+        run_id = run.run_id if run is not None else None
+        colours = THEMES.get(theme_name, THEMES[theme])
+        records = event_records(run, palette_for(colours))
+        by_id = {e.id: e for e in records}
+        chosen = [i for i in selected_ids(Selection.from_dict(selection), run_id) if i in by_id]
+        top = next((p for p in state.panels if p.kind == "monitor"), None)
+        readout = top.readout if top is not None else next(
+            (n for n, info in run.readouts.items() if info.kind == "scalar"), None) if run is not None else None
+        user = [run_id, chosen, filter_key, mode, theme_name, readout]                       # what the user changed
+        live = [len(records), run.version if run is not None and len(chosen) >= 2 else 0]    # what the run changed
+        stamp = {"user": user, "live": live}
+        if stamp == seen:
+            return (no_update,) * 8
+        if paused and isinstance(seen, dict) and seen.get("user") == user:
+            return (no_update,) * 8          # the pointer is on the log: do not move the rows under it
+        visible = visible_ids(records, filter_key or "all")
+        compare = []
+        if len(chosen) >= 2 and readout is not None:
+            compare = events_ui.compare_children(compare_rows(run, readout, [by_id[i] for i in chosen], mode or "settled"))
+        shown = len(visible)
+        return (
+            f"{shown} {'entry' if shown == 1 else 'entries'}",
+            "vev-selbar" + ("" if chosen else " vev-hidden"), str(len(chosen)),
+            "vev-cmp" + ("" if compare else " vev-hidden"), f"Reading · {readout}" if readout else "Reading at selection",
+            compare, events_ui.rows_children(records, set(chosen), visible), stamp,
+        )
 
     # ── the builder and the toolbar ───────────────────────────────────
 
@@ -498,5 +618,23 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
         except (KeyError, ValueError):
             pass
         return no_update
+
+    # ── clientside: Shift (written to vev-mods by the script), Esc, plot width, hover links (assets/viewer.js) ──
+    app.clientside_callback(
+        "function(_) { return window.orchidViewer ? window.orchidViewer.init() : ''; }",
+        Output("vev-init", "data"), Input("vev-init", "data"),
+    )
+    app.clientside_callback(
+        "function(_) { return window.orchidViewer ? window.orchidViewer.plotWidth() : window.dash_clientside.no_update; }",
+        Output("lp-plot-width", "data"), Input("lp-poll", "n_intervals"),
+    )
+    app.clientside_callback(
+        "function(_) { return window.orchidViewer ? window.orchidViewer.paused() : window.dash_clientside.no_update; }",
+        Output("vev-paused", "data"), Input("lp-poll", "n_intervals"),
+    )
+    app.clientside_callback(
+        "function(_) { if (window.orchidViewer) window.orchidViewer.bind(); return window.dash_clientside.no_update; }",
+        Output("vev-bind", "data"), Input("lp-poll", "n_intervals"),
+    )
 
     return app

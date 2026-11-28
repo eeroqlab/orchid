@@ -27,7 +27,7 @@ What to look at
     parametric   gate + back gate move together, B outer  -> 2 axes share one dimension (one slider, no clash)
     images       scalar + image readouts                  -> image readouts are skipped (not plottable yet)
     monitor      endless-style time series                -> time series (window choices in "Edit"); Stop ends it as "Stopped"
-    events       monitor that steps a controller          -> dotted markers on the time series + "Recent events" in the rail
+    events       monitor that sets controllers and an RF switch -> event strip above the plot, Events tab: select, compare
     long         slow 1D sweep (~75 s)                    -> progress/ETA and the Stop button (one click); Ctrl+C or --stop-after also end it
     error        readout fails after 80 points            -> run ends as "Failed", data kept
     big          2D 150 x 150 as fast as possible         -> how the viewer copes with a lot of points
@@ -60,7 +60,7 @@ class Sim:
     """Four controllers and four readouts whose values depend on them. ``delay`` is the time one point takes."""
 
     def __init__(self, delay: float = 0.02):
-        self.v = {"Vgt": 0.0, "Vbg": 0.0, "B": 0.0, "Vsd": 0.0}
+        self.v = {"Vgt": 0.0, "Vbg": 0.0, "B": 0.0, "Vsd": 0.0, "RF": False}
         self.delay = delay
         self.speed = 1.0
         self.reads = 0
@@ -76,7 +76,8 @@ class Sim:
         peak = 1.0 / (1.0 + ((g - 0.3 * (1 + b)) / 0.15) ** 2)
         diamonds = np.sign(s) * max(abs(s) - 2.0 * abs(np.sin(np.pi * g * 2.0)), 0.0) * 0.3
         drift = 0.2 * np.sin((time.time() - self.t0) / 7.0)
-        return float(peak * (1 + 0.5 * np.tanh(s)) + diamonds + drift + RNG.normal(0, 0.02))
+        value = peak * (1 + 0.5 * np.tanh(s)) + diamonds + drift + RNG.normal(0, 0.02)
+        return float(value * 1.3 if self.v["RF"] else value)
 
     def phase(self) -> float:
         return float(40 * np.arctan((self.v["Vgt"] - 0.3) / 0.15) + RNG.normal(0, 1.0))
@@ -95,6 +96,7 @@ def make_bench(root: Path, sim: Sim) -> Bench:
     units = {"Vgt": "V", "Vbg": "V", "B": "T", "Vsd": "mV"}
     for name, unit in units.items():
         bench.add_controller(name, get_func=lambda n=name: sim.v[n], set_func=lambda value, n=name: sim.v.__setitem__(n, value), unit=unit)
+    bench.add_controller("RF", get_func=lambda: sim.v["RF"], set_func=lambda value: sim.v.__setitem__("RF", bool(value)))   # on/off, no unit
     bench.add_readout("current", kind="scalar", unit="nA", get_func=sim.current)
     bench.add_readout("phase", kind="scalar", unit="deg", get_func=sim.phase)
     bench.add_readout("spectrum", kind="trace", shape=(FREQ.size,), unit="dB",
@@ -148,11 +150,13 @@ def monitor(bench, sim, quick):
 
 
 def events(bench, sim, quick):
-    levels = [0.0, 0.25, 0.5, 0.75, -0.5]
+    actions = [("Vgt", 0.25), ("RF", True), ("Vsd", 2.0), ("Vgt", 0.5), ("RF", False), ("B", 0.3), ("Vsd", -2.0), ("Vgt", -0.5)]
+    every = 5 if quick else 20
 
     def step(sample_index, data):
-        if sample_index and sample_index % (5 if quick else 20) == 0:
-            bench["Vgt"] = levels[(sample_index // (5 if quick else 20)) % len(levels)]    # logged as an event
+        if sample_index and sample_index % every == 0:
+            param, value = actions[(sample_index // every - 1) % len(actions)]
+            bench[param] = value                                    # logged as an event
 
     return MonitorProcedure(name="events", bench=bench, readouts=["current", "phase"], interval=0.1 * sim.speed,
                             duration=1.5 if quick else 40, after_point=step)
@@ -185,7 +189,7 @@ SCENARIOS = {
     "parametric": (parametric, "two controllers on one axis, plus an outer axis"),
     "images": (images, "scalar + image readouts (images are not plottable yet)"),
     "monitor": (monitor, "time series of a scalar and a trace"),
-    "events": (events, "monitor that steps a controller (events)"),
+    "events": (events, "monitor that sets controllers and toggles an RF switch (events)"),
     "long": (long, "slow 1D sweep to try the builder and stopping"),
     "error": (error, "a readout fails part-way: the run ends as Failed"),
     "big": (big, "2D 150 x 150 as fast as possible"),

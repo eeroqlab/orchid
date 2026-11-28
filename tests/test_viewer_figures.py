@@ -7,6 +7,7 @@ import pytest
 
 from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
 from orchid.plotting._themes import THEMES
+from orchid.viewer.events import DARK_PALETTE, EventsView
 from orchid.viewer.figures import figure_for
 from orchid.viewer.model import PanelSpec
 
@@ -173,54 +174,142 @@ class TestInvalidPanels:
         assert fig["layout"]["annotations"][0]["text"] == "readout 'ghost' is not in this run"
 
 
-class TestEventMarkers:
+class TestEventStrip:
+    """Monitor plots: a strip of markers above the trace, guides and chips for the selected events, a now marker."""
+
     @staticmethod
-    def monitor(events):
+    def monitor(events, samples=101):
         run = LiveRun(run_id="m", kind="monitor", name="mon", readouts=[S], started=1000.0)
-        for i in range(101):
+        for i in range(samples):
             run.append(1000.0 + i, {"s": float(i)})
-        for t, param, value in events:
-            run.add_event(t, param, value)
+        for t, param, value, *unit in events:
+            run.add_event(1000.0 + t, param, value, unit=unit[0] if unit else None)
         return run
 
     @staticmethod
-    def lines(fig):
-        return sorted(shape["x0"] for shape in fig["layout"].get("shapes", []) if shape["type"] == "line")
+    def strip(fig):
+        (trace,) = [t for t in fig["data"] if t.get("name") == "events"]
+        return trace
 
-    def test_a_controller_change_is_a_vertical_marker_at_its_time(self):
-        run = self.monitor([(1010.0, "Vgt", 0.25), (1050.0, "Vgt", 0.5)])
-        fig = figure_for(run, panel("monitor", "s"), THEME)
-        assert self.lines(fig) == [10.0, 50.0]
-        assert [a["text"] for a in fig["layout"]["annotations"]] == ["Vgt → 0.25", "Vgt → 0.5"]
-        assert all(a["x"] in (10.0, 50.0) for a in fig["layout"]["annotations"])
+    @staticmethod
+    def guides(fig):
+        return [s for s in fig["layout"].get("shapes", []) if s.get("name") == "event-guide"]
 
-    def test_events_before_the_first_sample_are_not_shown(self):
-        fig = figure_for(self.monitor([(990.0, "Vgt", 0.0), (1005.0, "Vgt", 1.0)]), panel("monitor", "s"), THEME)
-        assert self.lines(fig) == [5.0]
+    @staticmethod
+    def chips(fig):
+        return [a for a in fig["layout"].get("annotations", []) if a.get("name") == "event-chip"]
 
-    def test_a_window_hides_older_markers(self):
-        run = self.monitor([(1010.0, "Vgt", 0.25), (1090.0, "Vgt", 0.5)])
-        fig = figure_for(run, panel("monitor", "s", window=30.0), THEME)
-        assert self.lines(fig) == [90.0]
+    def figure(self, events, view=None, **panel_options):
+        run = self.monitor(events)
+        return figure_for(run, panel("monitor", "s", **panel_options), THEME, view)
 
-    def test_values_that_are_not_numbers_are_shown_as_text(self):
-        fig = figure_for(self.monitor([(1010.0, "RF", True), (1020.0, "mode", "fast")]), panel("monitor", "s"), THEME)
-        assert [a["text"] for a in fig["layout"]["annotations"]] == ["RF → True", "mode → fast"]
+    def test_the_strip_has_a_marker_per_event_at_its_time_with_its_id(self):
+        fig = self.figure([(10.0, "Vgt", 0.25, "V"), (50.0, "RF", True), (60.0, "RF", False)])
+        strip = self.strip(fig)
+        np.testing.assert_allclose(arr(strip["x"]), [10.0, 50.0, 60.0])
+        assert list(strip["customdata"]) == [0, 1, 2]
+        assert list(strip["marker"]["symbol"]) == ["diamond", "triangle-up", "triangle-down"]
 
-    def test_with_very_many_events_the_lines_stay_but_the_labels_go(self):
-        run = self.monitor([(1000.0 + i * 0.5, "Vgt", float(i)) for i in range(100)])
-        fig = figure_for(run, panel("monitor", "s"), THEME)
-        assert len(self.lines(fig)) == 100 and not fig["layout"].get("annotations")
+    def test_markers_of_one_controller_share_a_colour_and_rest_a_bit_faded(self):
+        fig = self.figure([(10.0, "Vgt", 0.25), (20.0, "RF", True), (30.0, "Vgt", 0.5)])
+        marker = self.strip(fig)["marker"]
+        assert marker["color"][0] == marker["color"][2] != marker["color"][1]
+        assert set(marker["opacity"]) == {0.55} and set(marker["size"]) == {10}
 
-    def test_no_events_no_markers(self):
-        fig = figure_for(self.monitor([]), panel("monitor", "s"), THEME)
-        assert not fig["layout"].get("shapes") and not fig["layout"].get("annotations")
+    def test_selected_markers_are_bigger_opaque_and_outlined(self):
+        fig = self.figure([(10.0, "Vgt", 0.25), (20.0, "RF", True)], view=EventsView(selected=(1,)))
+        marker = self.strip(fig)["marker"]
+        assert list(marker["size"]) == [10, 13] and list(marker["opacity"]) == [0.55, 1.0]
+        assert list(marker["line"]["width"]) == [0, 1.2]
 
-    def test_a_monitor_without_samples_has_no_markers(self):
-        run = LiveRun(run_id="m", kind="monitor", name="mon", readouts=[S], started=1000.0)
-        run.add_event(1005.0, "Vgt", 1.0)
-        assert not figure_for(run, panel("monitor", "s"), THEME)["layout"].get("shapes")
+    def test_the_hover_text_names_the_controller_value_and_time(self):
+        fig = self.figure([(18.7, "Vgt", 0.85, "V")])
+        text = self.strip(fig)["text"][0]
+        assert "Vgt" in text and "0.85 V" in text and "00:18.7" in text
 
-    def test_sweeps_have_no_event_markers(self):
+    def test_events_outside_the_shown_range_are_left_out(self):
+        fig = self.figure([(-3.0, "a", 1.0), (10.0, "a", 2.0), (90.0, "a", 3.0)], window=30.0)
+        np.testing.assert_allclose(arr(self.strip(fig)["x"]), [90.0])
+        assert list(self.strip(fig)["customdata"]) == [2]               # ids stay the position in the run
+
+    def test_no_events_an_empty_strip_and_no_guides(self):
+        fig = self.figure([])
+        assert len(arr(self.strip(fig)["x"])) == 0 and self.guides(fig) == [] and self.chips(fig) == []
+
+    def test_selected_events_get_a_guide_in_their_colour_under_the_trace(self):
+        fig = self.figure([(10.0, "Vgt", 0.25), (20.0, "RF", True)], view=EventsView(selected=(0,)))
+        (guide,) = self.guides(fig)
+        assert guide["x0"] == guide["x1"] == 10.0 and guide["layer"] == "below"
+        assert guide["line"]["color"] == self.strip(fig)["marker"]["color"][0] and guide["opacity"] == 0.8
+
+    def test_with_several_selected_the_guides_are_fainter(self):
+        fig = self.figure([(10.0, "a", 1.0), (20.0, "b", 2.0)], view=EventsView(selected=(0, 1)))
+        assert [g["opacity"] for g in self.guides(fig)] == [0.45, 0.45]
+
+    def test_guides_run_over_the_reading_not_the_strip(self):
+        fig = self.figure([(10.0, "a", 1.0)], view=EventsView(selected=(0,)))
+        (guide,) = self.guides(fig)
+        assert guide["yref"] == "y2 domain" and (guide["y0"], guide["y1"]) == (0, 1)
+
+    def test_chips_label_the_selected_events_when_asked_to(self):
+        events = [(10.0, "Vgt", 0.85, "V"), (50.0, "RF", True)]
+        fig = self.figure(events, view=EventsView(selected=(0, 1), chips=True, width=964))
+        texts = [c["text"] for c in self.chips(fig)]
+        assert len(texts) == 2 and "VGT" in texts[0] and "0.85V" in texts[0] and "10.0s" in texts[0]
+        assert "RF" in texts[1] and "ON" in texts[1]
+        first = self.chips(fig)[0]
+        assert first["showarrow"] is True and first["bordercolor"] == self.strip(fig)["marker"]["color"][0]
+        assert first["x"] == 10.0 and first["axref"] == "pixel" and first["ay"] < 0
+
+    def test_without_the_chips_flag_there_are_no_chips(self):
+        fig = self.figure([(10.0, "a", 1.0)], view=EventsView(selected=(0,), chips=False))
+        assert self.chips(fig) == [] and len(self.guides(fig)) == 1
+
+    def test_chips_that_would_touch_are_stacked_and_the_overflow_is_counted(self):
+        events = [(10.0 + 0.2 * i, "a", float(i)) for i in range(5)]
+        fig = self.figure(events, view=EventsView(selected=tuple(range(5)), chips=True, width=964))
+        rises = sorted({c["ay"] for c in self.chips(fig)})
+        assert len(self.chips(fig)) == 3 and len(rises) == 3 and rises[1] - rises[0] == rises[2] - rises[1] == 26
+        notes = [a["text"] for a in fig["layout"]["annotations"] if a.get("name") != "event-chip"]
+        assert any("+2" in t for t in notes)
+
+    def test_the_top_margin_grows_with_the_rows_of_chips(self):
+        plain = self.figure([(10.0, "a", 1.0)])["layout"]["margin"]["t"]
+        one = self.figure([(10.0, "a", 1.0)], view=EventsView(selected=(0,), chips=True, width=964))["layout"]["margin"]["t"]
+        events = [(10.0 + 0.2 * i, "a", float(i)) for i in range(3)]
+        three = self.figure(events, view=EventsView(selected=(0, 1, 2), chips=True, width=964))["layout"]["margin"]["t"]
+        assert plain < one < three
+
+    def test_the_now_marker_sits_at_the_last_sample(self):
+        fig = self.figure([])
+        now = [t for t in fig["data"] if t.get("name") == "now"][0]
+        assert arr(now["x"])[0] == 100.0 and arr(now["y"])[0] == 100.0
+        assert any(s.get("x0") == 100.0 and s["line"]["color"] == THEME["accent"] for s in fig["layout"]["shapes"])
+
+    def test_the_time_axis_follows_the_window_and_cannot_be_zoomed(self):
+        fig = self.figure([], window=30.0)
+        assert list(fig["layout"]["xaxis2"]["range"]) == [70.0, 100.0] and fig["layout"]["xaxis2"]["fixedrange"] is True
+        assert list(self.figure([])["layout"]["xaxis2"]["range"]) == [0.0, 100.0]
+
+    def test_the_strip_and_the_reading_share_the_time_axis(self):
+        fig = self.figure([(10.0, "a", 1.0)])
+        assert fig["layout"]["xaxis"]["matches"] == "x2"
+
+    def test_the_reading_is_still_the_first_trace(self):
+        fig = self.figure([(10.0, "a", 1.0)])
+        assert fig["data"][0].get("name") != "events" and len(arr(fig["data"][0]["x"])) == 101
+
+    def test_sweeps_have_no_strip(self):
         run = LiveRun(run_id="r", kind="sweep", name="n", axes=[AxisInfo("x", 0, "V", np.arange(3.0))], readouts=[S])
-        assert not figure_for(run, panel("line", "s", ["x"]), THEME)["layout"].get("shapes")
+        fig = figure_for(run, panel("line", "s", ["x"]), THEME)
+        assert not [t for t in fig["data"] if t.get("name") == "events"]
+
+    def test_a_dark_theme_uses_the_lighter_colours(self):
+        fig = figure_for(self.monitor([(10.0, "a", 1.0)]), panel("monitor", "s"), THEMES["console"])
+        assert self.strip(fig)["marker"]["color"][0] in DARK_PALETTE
+
+    def test_a_monitor_without_samples_still_draws(self):
+        run = LiveRun(run_id="m", kind="monitor", name="mon", readouts=[S], started=1000.0)
+        run.add_event(1005.0, "a", 1.0)
+        fig = figure_for(run, panel("monitor", "s"), THEME, EventsView(selected=(0,), chips=True, width=900))
+        assert len(arr(fig["data"][0]["x"])) == 0

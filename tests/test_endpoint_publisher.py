@@ -262,6 +262,26 @@ class TestMonitorRuns:
         assert [e["param"] for e in live.events] == ["g"] * len(live.events) and live.events
         assert viewer.started[0].fields["estimated_duration"] == 0.1
 
+    def test_events_carry_the_unit_of_their_controller(self, tmp_path):
+        publisher = Publisher()
+        viewer = Viewer(publisher)
+        bench = make_bench(tmp_path, publisher)
+        bench.add_controller("rf", get_func=lambda: 0, set_func=lambda v: None)          # a controller without a unit
+
+        def hook(sample_idx, data):
+            if sample_idx == 1:
+                bench["g"] = 0.5
+                bench["rf"] = True
+            if sample_idx == 2:
+                viewer.poll()
+
+        proc = MonitorProcedure(name="p", bench=bench, readouts=["s"], interval=0.005, duration=0.1, after_point=hook)
+        ExperimentRunner(use_experiment_id=False).run_monitor(proc, save_plot=False)
+        viewer.poll()
+        events = {e["param"]: e for e in viewer.run.events}
+        assert events["g"]["unit"] == "V" and events["g"]["value"] == 0.5
+        assert events["rf"]["value"] is True and "unit" not in events["rf"]
+
     def test_a_failing_hook_is_reported_as_an_error(self, tmp_path):
         publisher = Publisher()
         viewer = Viewer(publisher)

@@ -298,10 +298,13 @@ class LiveRun:
             new[: self._n] = old[: self._n]
             self._buffers[name] = new
 
-    def add_event(self, timestamp: float, param: str, value) -> None:
-        """Record a controller change (shown as a marker on monitor plots)."""
+    def add_event(self, timestamp: float, param: str, value, unit: str | None = None) -> None:
+        """Record a controller change (shown as a marker on monitor plots). ``unit`` is the controller's unit, if it has one."""
+        event = {"time": float(timestamp), "param": str(param), "value": value}
+        if isinstance(unit, str) and unit:
+            event["unit"] = unit
         with self.lock:
-            self.events.append({"time": float(timestamp), "param": str(param), "value": value})
+            self.events.append(event)
             self.version += 1
 
     def finish(self, status: str, finished: float | None = None) -> None:
@@ -546,7 +549,10 @@ class LiveRun:
 
     def _apply_event(self, message: Message) -> None:
         f = message.fields
-        self.events.append({"time": f["time"], "param": f["param"], "value": f["value"]})
+        event = {"time": f["time"], "param": f["param"], "value": f["value"]}
+        if isinstance(f.get("unit"), str) and f["unit"]:
+            event["unit"] = f["unit"]
+        self.events.append(event)
 
     def _apply_finished(self, message: Message) -> None:
         self.status = message.fields["status"]

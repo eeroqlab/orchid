@@ -106,7 +106,8 @@ def test_figures_are_sent_when_the_data_changed_and_skipped_when_it_did_not():
     def ask(seen):
         return post(
             app, key, [[{"id": graph, "property": "figure"}], {"id": "lp-seen", "property": "data"}],
-            [("lp-poll", "n_intervals", 1), ("lp-structure", "data", "r1|heatmap:s"), ("lp-theme-radio", "value", "orchid")],
+            [("lp-poll", "n_intervals", 1), ("lp-structure", "data", "r1|heatmap:s"), ("lp-theme-radio", "value", "orchid"),
+             ("vev-selection", "data", None), ("lp-plot-width", "data", None)],
             [("lp-seen", "data", seen)],
         )
 
@@ -122,7 +123,8 @@ def test_an_idle_page_with_no_panels_gets_no_figures_and_no_error():
     app = create_app(FakeClient("disconnected"))
     key = next(k for k in app.callback_map if "lp-seen" in k and "lp-graph" in k)
     response = post(app, key, [[], {"id": "lp-seen", "property": "data"}],
-                    [("lp-poll", "n_intervals", 1), ("lp-structure", "data", "idle"), ("lp-theme-radio", "value", "orchid")],
+                    [("lp-poll", "n_intervals", 1), ("lp-structure", "data", "idle"), ("lp-theme-radio", "value", "orchid"),
+                     ("vev-selection", "data", None), ("lp-plot-width", "data", None)],
                     [("lp-seen", "data", None)])
     assert response == {}
 
@@ -371,3 +373,228 @@ def test_choosing_readouts_hides_the_others_from_the_rail_and_remembers_it():
 def test_without_a_run_the_rail_is_not_shown():
     layout = json.dumps(create_app(FakeClient("disconnected")).server.test_client().get("/_dash-layout").get_json())
     assert '"id": "lp-rail", "className": ""' in layout or '"className": "", "id": "lp-rail"' in layout
+
+
+# ── events: selection, the log, the compare panel, the tabs, the chips ─
+
+def make_monitor():
+    run = LiveRun(run_id="m1", kind="monitor", name="mon", started=1000.0, readouts=[ReadoutInfo("s", "scalar", unit="A"), ReadoutInfo("u", "scalar")])
+    for i in range(20):
+        run.append(1000.0 + i, {"s": float(i), "u": -float(i)})
+    run.add_event(1003.0, "Vg", 0.5, unit="V")
+    run.add_event(1008.0, "RF", True)
+    run.add_event(1012.0, "Vg", 0.9, unit="V")
+    return run
+
+
+def monitor_app():
+    client = FakeClient("connected", make_monitor())
+    app = create_app(client)
+    app.orchid_state.sync()
+    return app, client
+
+
+def select_post(app, trigger, value, selection=None, mods=None, filter_key="all"):
+    """One update_selection request; ``trigger`` is a component id (dict or str), ``value`` its new value."""
+    run = app.orchid_state.client.run
+    graphs = [{"id": {"type": "lp-graph", "index": p.id}, "property": "clickData", "value": None} for p in app.orchid_state.panels]
+    rows = [{"id": {"type": "vev-row", "id": i}, "property": "n_clicks", "value": 0} for i in range(len(run.events))]
+    clear = {"id": "vev-clear", "property": "n_clicks", "value": 0}
+    for entry in graphs + rows + [clear]:
+        if entry["id"] == trigger:
+            entry["value"] = value
+    prop = clear["property"] if trigger == "vev-clear" else next(e for e in graphs + rows if e["id"] == trigger)["property"]
+    component = json.dumps(trigger, sort_keys=True, separators=(",", ":")) if isinstance(trigger, dict) else trigger
+    key = next(k for k in app.callback_map if k.startswith("vev-selection."))
+    body = {
+        "output": key, "outputs": {"id": "vev-selection", "property": "data"},
+        "inputs": [graphs, rows, clear],
+        "state": [{"id": "vev-selection", "property": "data", "value": selection},
+                  {"id": "vev-mods", "property": "data", "value": mods or {"shift": False}},
+                  {"id": "vev-filter", "property": "value", "value": filter_key}],
+        "changedPropIds": [f"{component}.{prop}"],
+    }
+    reply = app.server.test_client().post("/_dash-update-component", json=body)
+    assert reply.status_code == 200, reply.get_data(as_text=True)
+    return reply.get_json()["response"].get("vev-selection", {}).get("data", "unchanged")
+
+
+def strip_click(event_id, panel_id="monitor:s"):
+    return {"points": [{"curveNumber": 1, "pointNumber": event_id, "customdata": event_id}]}
+
+
+def panel_graph(app, index=0):
+    return {"type": "lp-graph", "index": app.orchid_state.panels[index].id}
+
+
+def test_clicking_a_marker_selects_that_event():
+    app, _ = monitor_app()
+    result = select_post(app, panel_graph(app), strip_click(1))
+    assert result == {"run": "m1", "ids": [1], "anchor": 1}
+
+
+def test_clicking_the_reading_itself_changes_nothing():
+    app, _ = monitor_app()
+    assert select_post(app, panel_graph(app), {"points": [{"x": 5.0, "y": 5.0}]}, {"run": "m1", "ids": [1], "anchor": 1}) == "unchanged"
+
+
+def test_clicking_a_marker_again_deselects_it_and_id_zero_works():
+    app, _ = monitor_app()
+    first = select_post(app, panel_graph(app), strip_click(0))
+    assert first["ids"] == [0]
+    assert select_post(app, panel_graph(app), strip_click(0), first)["ids"] == []
+
+
+def test_a_click_on_a_log_row_toggles_and_a_phantom_click_does_not():
+    app, _ = monitor_app()
+    assert select_post(app, {"type": "vev-row", "id": 2}, 1)["ids"] == [2]
+    assert select_post(app, {"type": "vev-row", "id": 2}, 0) == "unchanged"
+
+
+def test_shift_click_on_a_row_selects_the_range_from_the_anchor():
+    app, _ = monitor_app()
+    anchor = {"run": "m1", "ids": [0], "anchor": 0}
+    result = select_post(app, {"type": "vev-row", "id": 2}, 1, anchor, {"shift": True})
+    assert sorted(result["ids"]) == [0, 1, 2] and result["anchor"] == 2
+
+
+def test_the_filter_decides_what_a_shift_range_covers():
+    app, _ = monitor_app()
+    anchor = {"run": "m1", "ids": [0], "anchor": 0}
+    result = select_post(app, {"type": "vev-row", "id": 2}, 1, anchor, {"shift": True}, "num")        # events 0 and 2 are setpoints
+    assert sorted(result["ids"]) == [0, 2]
+
+
+def test_clear_and_a_selection_from_an_earlier_run():
+    app, _ = monitor_app()
+    assert select_post(app, "vev-clear", 1, {"run": "m1", "ids": [0, 1], "anchor": 1}) == {"run": "m1", "ids": [], "anchor": None}
+    result = select_post(app, {"type": "vev-row", "id": 1}, 1, {"run": "old", "ids": [0, 2], "anchor": 2})
+    assert result == {"run": "m1", "ids": [1], "anchor": 1}
+
+
+def events_post(app, selection=None, filter_key="all", mode="settled", seen=None, theme="orchid", paused=False):
+    return call(
+        app, "vev-count",
+        [("lp-poll", "n_intervals", 1), ("vev-selection", "data", selection), ("vev-filter", "value", filter_key),
+         ("vev-mode", "value", mode), ("lp-theme-radio", "value", theme)],
+        [("vev-seen", "data", seen), ("vev-paused", "data", paused)],
+    )
+
+
+def text_of(component):
+    return json.dumps(component, ensure_ascii=False)
+
+
+def test_the_log_lists_the_events_newest_first_with_units_and_kinds():
+    app, _ = monitor_app()
+    response = events_post(app)
+    assert response["vev-count"]["children"] == "3 entries"
+    rows = text_of(response["vev-rows"]["children"])
+    assert rows.index("0.9 V") < rows.index("ON") < rows.index("0.5 V")                    # newest first
+    assert "setpoint" in rows and "enabled" in rows and "00:12.0" in rows
+    assert response["vev-selbar"]["className"] == "vev-selbar vev-hidden" and response["vev-compare"]["className"] == "vev-cmp vev-hidden"
+
+
+def test_the_filter_limits_the_log_but_not_the_selection():
+    app, _ = monitor_app()
+    selection = {"run": "m1", "ids": [1], "anchor": 1}                                      # the RF toggle
+    response = events_post(app, selection, "num")
+    assert response["vev-count"]["children"] == "2 entries"
+    assert "ON" not in text_of(response["vev-rows"]["children"])
+    assert response["vev-selnum"]["children"] == "1" and response["vev-selbar"]["className"] == "vev-selbar"
+
+
+def test_selected_rows_are_marked_and_the_bar_counts_them():
+    app, _ = monitor_app()
+    response = events_post(app, {"run": "m1", "ids": [0, 2], "anchor": 2})
+    assert text_of(response["vev-rows"]["children"]).count("vev-row-selected") == 2
+    assert response["vev-selnum"]["children"] == "2"
+
+
+def test_the_compare_panel_appears_with_two_selected_and_follows_the_mode():
+    app, _ = monitor_app()
+    one = events_post(app, {"run": "m1", "ids": [0], "anchor": 0})
+    assert one["vev-compare"]["className"] == "vev-cmp vev-hidden"
+    two = events_post(app, {"run": "m1", "ids": [2, 0], "anchor": 0})
+    assert two["vev-compare"]["className"] == "vev-cmp" and two["vev-cmp-title"]["children"] == "Reading · s"
+    text = text_of(two["vev-cmp-rows"]["children"])
+    assert text.index("3.0s") < text.index("12.0s") and "+" in text                      # time order; the reading rises
+    event_mode = events_post(app, {"run": "m1", "ids": [2, 0], "anchor": 0}, mode="event")
+    assert text_of(event_mode["vev-cmp-rows"]["children"]) != text
+
+
+def test_nothing_is_rebuilt_while_nothing_changed():
+    app, _ = monitor_app()
+    first = events_post(app)
+    assert events_post(app, seen=first["vev-seen"]["data"]) == {}
+
+
+def test_a_sweep_has_an_empty_log():
+    app, _ = app_with_run()
+    response = events_post(app)
+    assert response["vev-count"]["children"] == "0 entries"
+
+
+def test_the_rail_has_tabs_only_for_monitors_and_opens_on_events():
+    app, _ = monitor_app()
+    assert call(app, "lp-rail-tabs", [("lp-rail-tab", "value", "events"), ("lp-structure", "data", "x")]) == {
+        "lp-rail-tabs": {"className": "lp-rail-tabs"}, "lp-rail-info": {"className": "lp-rail-info vev-hidden"},
+        "lp-rail-events": {"className": "vev-panel"}}
+    info = call(app, "lp-rail-tabs", [("lp-rail-tab", "value", "info"), ("lp-structure", "data", "x")])
+    assert info["lp-rail-info"]["className"] == "lp-rail-info" and info["lp-rail-events"]["className"] == "vev-panel vev-hidden"
+    structure = call(app, "lp-plots", [("lp-poll", "n_intervals", 1), ("lp-tick", "data", 0)], [("lp-structure", "data", "idle")])
+    assert structure["lp-rail-tab"]["value"] == "events"
+    sweep, _ = app_with_run()
+    plain = call(sweep, "lp-rail-tabs", [("lp-rail-tab", "value", "events"), ("lp-structure", "data", "x")])
+    assert plain["lp-rail-tabs"]["className"] == "lp-rail-tabs vev-hidden" and plain["lp-rail-events"]["className"] == "vev-panel vev-hidden"
+    assert call(sweep, "lp-plots", [("lp-poll", "n_intervals", 1), ("lp-tick", "data", 0)], [("lp-structure", "data", "idle")])["lp-rail-tab"]["value"] == "info"
+
+
+def figures_post(app, selection=None, width=900):
+    state = app.orchid_state
+    graphs = [{"type": "lp-graph", "index": p.id} for p in state.panels]
+    key = next(k for k in app.callback_map if "lp-seen" in k and "lp-graph" in k)
+    structure = f"m1|{state.structure_version}"
+    response = post(
+        app, key, [[{"id": g, "property": "figure"} for g in graphs], {"id": "lp-seen", "property": "data"}],
+        [("lp-poll", "n_intervals", 1), ("lp-structure", "data", structure), ("lp-theme-radio", "value", "orchid"),
+         ("vev-selection", "data", selection), ("lp-plot-width", "data", width)],
+        [("lp-seen", "data", None)],
+    )
+    return {g["index"]: response[json.dumps(g, sort_keys=True, separators=(",", ":"))]["figure"] for g in graphs}
+
+
+def test_selected_events_get_guides_on_every_monitor_plot_and_chips_on_the_top_one_only():
+    app, _ = monitor_app()
+    figures = figures_post(app, {"run": "m1", "ids": [0, 2], "anchor": 2})
+    assert list(figures) == ["monitor:s", "monitor:u"]
+    for figure in figures.values():
+        assert len([s for s in figure["layout"]["shapes"] if s.get("name") == "event-guide"]) == 2
+    chips = {k: [a for a in f["layout"].get("annotations", []) if a.get("name") == "event-chip"] for k, f in figures.items()}
+    assert len(chips["monitor:s"]) == 2 and chips["monitor:u"] == []
+
+
+def test_a_selection_from_another_run_draws_nothing():
+    app, _ = monitor_app()
+    figures = figures_post(app, {"run": "other", "ids": [0, 2], "anchor": 2})
+    assert all(not [s for s in f["layout"]["shapes"] if s.get("name") == "event-guide"] for f in figures.values())
+
+
+def test_the_log_holds_still_while_the_pointer_is_on_it_but_a_click_shows_at_once():
+    app, client = monitor_app()
+    stamp = events_post(app)["vev-seen"]["data"]
+    client.run.add_event(1015.0, "Vg", 1.0, unit="V")
+    assert events_post(app, seen=stamp, paused=True) == {}                   # a new event does not move the rows
+    assert events_post(app, seen=stamp, paused=False)["vev-count"]["children"] == "4 entries"
+    clicked = events_post(app, {"run": "m1", "ids": [0], "anchor": 0}, seen=stamp, paused=True)
+    assert clicked["vev-selnum"]["children"] == "1"
+    filtered = events_post(app, None, "num", seen=stamp, paused=True)
+    assert filtered["vev-count"]["children"] == "3 entries"                  # and the new event is there once the list is rebuilt
+
+
+def test_monitor_plots_hide_the_modebar_because_they_cannot_be_zoomed():
+    app, _ = monitor_app()
+    layout = json.dumps(app.server.test_client().get("/_dash-layout").get_json())
+    assert '"displayModeBar": false' in layout
+    sweep, _ = app_with_run()
+    assert '"displayModeBar"' not in json.dumps(sweep.server.test_client().get("/_dash-layout").get_json())

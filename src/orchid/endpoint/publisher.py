@@ -70,6 +70,7 @@ class Publisher:
         self.tick = 0                # counts changes; wakes the waiting subscriptions
         self.error: Exception | None = None
         self._pending: LiveRun | None = None
+        self._units: dict[str, str] = {}          # controller name -> unit, for the events of the run
         self._stop_callback: Callable[[], None] | None = None
 
     # ── the plotter interface the runner drives ───────────────────────
@@ -77,6 +78,8 @@ class Publisher:
     def setup(self, proc) -> None:
         self.error = None
         self._pending = None
+        self._units = {name: controller.unit for name, controller in proc.bench.controllers.items()
+                       if isinstance(getattr(controller, "unit", None), str)}
         try:
             self._pending = live_run_from_procedure(proc)
         except Exception as exc:
@@ -112,7 +115,8 @@ class Publisher:
         self._write(lambda run: run.append(timestamp, data))
 
     def notify_event(self, timestamp, param, value) -> None:
-        self._write(lambda run: run.add_event(timestamp, param, value))
+        unit = self._units.get(param)
+        self._write(lambda run: run.add_event(timestamp, param, value, unit=unit))
 
     def end(self, status: str) -> None:
         """The run is over (``completed``, ``stopped``, ``error`` or ``interrupted``)."""
