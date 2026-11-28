@@ -99,7 +99,7 @@ Data kept when a run ends early
     Add test_runner_early_end.py (26 cases: Stop, error and Ctrl+C in all write modes, snake, 3D,
     monitor). The stop case of test_endpoint_equivalence.py now expects the vault to equal the live view.
 
-Live endpoint, step by step (bench.serve() works now; the viewer app comes next)
+Live endpoint and viewer, step by step (bench.serve() and orchid-viewer work; plot builder comes next)
 
 1. endpoint/protocol.py
     The wire format: JSON text frames, and binary frames [header length][JSON header][array bytes];
@@ -132,3 +132,16 @@ Live endpoint, step by step (bench.serve() works now; the viewer app comes next)
 8. tests/test_endpoint_network.py
     Token and handshake, replay for late viewers, reconnect, several viewers, Stop from a viewer,
     second serve(), slow and stuck viewers, shutdown, exit without stop_serving().
+9. viewer/ (model.py, figures.py, app.py, cli.py) and assets/viewer.css
+    orchid-viewer (or python -m orchid.viewer): a Dash page on http://127.0.0.1:8054 (--port) that connects
+    to the endpoint by itself, now or later, and follows runs. Header: run name, data folder, elapsed
+    (frozen at the end of a run or when the connection is lost), status; the 5 existing themes. Default
+    panels per run: a line (1 sweep axis) or a heatmap (2+ axes, the plane of the latest point) per scalar
+    readout, the current trace of a trace readout, a time series per scalar of a monitor (at most 6).
+    The last run stays on screen until the next one starts; a viewer started mid-run gets the whole run.
+    Needs `pip install -e . --no-deps` once to create the orchid-viewer command.
+10. runner.py
+    The first run of a process without bench.serve() prints a one-line hint about the live viewer.
+11. tests
+    test_viewer_model (summary, header texts, default panels, figures), test_viewer_app (the page through
+    Flask's test client), test_viewer_hint.

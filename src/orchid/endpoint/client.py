@@ -9,6 +9,7 @@ stays in ``client.run`` while disconnected and until the next run starts. Read t
 from __future__ import annotations
 
 import threading
+import time
 
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import connect
@@ -48,6 +49,8 @@ class LiveClient:
         self.info: dict = {}
         self.error: str | None = None
         self.version = 0
+        self.last_update: float | None = None     # when something last arrived
+        self._out_of_sync = False
         self.changed = threading.Condition()
         self._stop = threading.Event()
         self._ws = None
@@ -150,14 +153,14 @@ class LiveClient:
                     self._handle(message)
                 except (ProtocolError, StateError):
                     self._out_of_sync = True
-                if self._out_of_sync_now() and not resync_sent:
+                self.last_update = time.time()
+                lost = self._out_of_sync_now()
+                if lost and not resync_sent:
                     resync_sent = self._send(encode("resync"))
-                elif not self._out_of_sync_now():
+                elif not lost:
                     resync_sent = False
                 self._set()
         return True
-
-    _out_of_sync = False
 
     def _out_of_sync_now(self) -> bool:
         return self._out_of_sync or (self.run is not None and self.run.out_of_sync)

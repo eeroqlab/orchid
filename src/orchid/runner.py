@@ -209,10 +209,17 @@ class _Fanout:
     def stop(self, _silent=False): self._each("stop", _silent=_silent)
 
 
+_hint_shown = False
+
+
 def _plotters(plotter, proc):
     """The plotter(s) to drive for this run: the user's plotter, plus the bench's publisher if it has one."""
+    global _hint_shown
     publisher = getattr(proc.bench, "_publisher", None)
     if publisher is None:
+        if not _hint_shown:
+            _hint_shown = True
+            print("orchid: to follow runs in the live viewer, call bench.serve() and start `orchid-viewer`.")
         return plotter
     return _Fanout([publisher] if plotter is None else [plotter, publisher])
 

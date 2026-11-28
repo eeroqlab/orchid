@@ -28,6 +28,9 @@ dependencies = [
     "zarr>=3.2.1",
 ]
 
+[project.scripts]
+orchid-viewer = "orchid.viewer.cli:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
