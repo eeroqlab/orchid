@@ -151,6 +151,7 @@ def act(app, trigger, draft=None, tick=0, values=None, panels=()):
         {"id": "lp-add", "property": "n_clicks", "value": 0}, pattern("lp-edit", "n_clicks"), pattern("lp-remove", "n_clicks"),
         fields, buttons, {"id": "lp-columns", "property": "value", "value": state.columns},
         {"id": "lp-reset", "property": "n_clicks", "value": 0},
+        {"id": "lp-add-mini", "property": "n_clicks", "value": 0}, pattern("lp-edit-l", "n_clicks"), pattern("lp-remove-l", "n_clicks"),
     ]
     component = json.dumps(trigger[0], sort_keys=True, separators=(",", ":")) if isinstance(trigger[0], dict) else trigger[0]
     changed = f"{component}.{trigger[1]}"
@@ -598,3 +599,121 @@ def test_monitor_plots_hide_the_modebar_because_they_cannot_be_zoomed():
     assert '"displayModeBar": false' in layout
     sweep, _ = app_with_run()
     assert '"displayModeBar"' not in json.dumps(sweep.server.test_client().get("/_dash-layout").get_json())
+
+
+# ── the left rail ─────────────────────────────────────────────────────
+
+def left_post(app, preference=None, width=1600, draft=None):
+    return call(app, "lp-left", [("lp-left-pref", "data", preference), ("lp-win-width", "data", width), ("lp-draft", "data", draft)])
+
+
+def test_the_layout_has_the_left_rail_with_the_controls_and_no_bar_above_the_plots():
+    app, _ = app_with_run()
+    layout = json.dumps(app.server.test_client().get("/_dash-layout").get_json())
+    for expected in ("lp-left", "lp-add", "lp-reset", "lp-columns", "lp-builder", "lp-plot-list", "lp-left-toggle"):
+        assert f'"id": "{expected}"' in layout, expected
+    assert "lp-toolbar" not in layout
+    assert layout.index('"id": "lp-left"') < layout.index('"id": "lp-plots"') < layout.index('"id": "lp-rail"')
+
+
+def test_the_left_rail_is_open_on_a_wide_window_and_collapsed_on_a_narrow_one():
+    app, _ = app_with_run()
+    assert left_post(app, width=1600) == {"lp-left": {"className": "lp-left"}, "lp-left-toggle": {"children": "«"}}
+    assert left_post(app, width=900) == {"lp-left": {"className": "lp-left lp-left-collapsed"}, "lp-left-toggle": {"children": "»"}}
+
+
+def test_the_users_choice_beats_the_width_and_editing_opens_it():
+    app, _ = app_with_run()
+    assert left_post(app, "open", 900)["lp-left"]["className"] == "lp-left"
+    assert left_post(app, "collapsed", 1600)["lp-left"]["className"] == "lp-left lp-left-collapsed"
+    form = {"target": "new", "kind": "line", "readout": "s", "x": "x", "y": None, "window": 0}
+    assert left_post(app, "collapsed", 900, form)["lp-left"]["className"] == "lp-left"
+
+
+def toggle_post(app, clicks, preference=None, width=1600, draft=None):
+    return call(app, "lp-left-pref", [("lp-left-toggle", "n_clicks", clicks)],
+                [("lp-left-pref", "data", preference), ("lp-win-width", "data", width), ("lp-draft", "data", draft)])
+
+
+def test_the_toggle_flips_what_is_shown_and_remembers_it():
+    app, _ = app_with_run()
+    assert toggle_post(app, 1, None, 1600) == {"lp-left-pref": {"data": "collapsed"}}      # open because wide: collapse
+    assert toggle_post(app, 1, None, 900) == {"lp-left-pref": {"data": "open"}}            # collapsed because narrow: open
+    assert toggle_post(app, 1, "collapsed", 1600) == {"lp-left-pref": {"data": "open"}}
+    assert toggle_post(app, 1, "open", 900) == {"lp-left-pref": {"data": "collapsed"}}
+    assert toggle_post(app, 0) == {}
+
+
+def test_the_plot_list_names_each_plot_and_says_what_it_is():
+    app, _ = app_with_run()
+    app.orchid_state.add("line", "s", ["x"])
+    response = call(app, "lp-plots", [("lp-poll", "n_intervals", 1), ("lp-tick", "data", 0)], [("lp-structure", "data", "idle")])
+    text = text_of(response["lp-plot-list"]["children"])
+    assert "s (A)" in text and "Heatmap · y × x" in text and "Line · x" in text
+    assert text.count("lp-edit-l") == 2 and text.count("lp-remove-l") == 2
+
+
+def test_an_empty_plot_list_says_so():
+    app, _ = app_with_run()
+    state = app.orchid_state
+    for panel in state.panels:
+        state.remove(panel.id)
+    response = call(app, "lp-plots", [("lp-poll", "n_intervals", 1), ("lp-tick", "data", 0)], [("lp-structure", "data", "idle")])
+    assert "No plots yet." in text_of(response["lp-plot-list"]["children"])
+
+
+def test_the_list_buttons_edit_and_remove_like_the_buttons_on_the_plots():
+    app, _ = app_with_run()
+    state = app.orchid_state
+    target = state.panels[0].id
+    draft, _ = act(app, ({"type": "lp-edit-l", "index": target}, "n_clicks"), values=1)
+    assert draft["target"] == target and draft["kind"] == "heatmap"
+    _, tick = act(app, ({"type": "lp-remove-l", "index": target}, "n_clicks"), values=1)
+    assert state.panels == [] and tick == 1
+
+
+def test_the_small_plus_of_the_collapsed_rail_adds_a_plot():
+    app, _ = app_with_run()
+    draft, _ = act(app, ("lp-add-mini", "n_clicks"), values=1)
+    assert draft["target"] == "new" and draft["kind"] == "line"
+    assert act(app, ("lp-add-mini", "n_clicks"), values=0)[0] == "unchanged"
+
+
+def find_component(node, component_id):
+    """The first component with this id in a Dash layout (as JSON)."""
+    if isinstance(node, dict):
+        if node.get("props", {}).get("id") == component_id:
+            return node["props"]
+        for value in node.values():
+            found = find_component(value, component_id)
+            if found is not None:
+                return found
+    elif isinstance(node, list):
+        for value in node:
+            found = find_component(value, component_id)
+            if found is not None:
+                return found
+    return None
+
+
+def layout_of(app):
+    return app.server.test_client().get("/_dash-layout").get_json()
+
+
+def test_the_first_page_already_shows_the_right_parts_of_the_rail():
+    sweep, _ = app_with_run()
+    layout = layout_of(sweep)
+    assert find_component(layout, "lp-rail-events")["className"] == "vev-panel vev-hidden"
+    assert find_component(layout, "lp-rail-tabs")["className"] == "lp-rail-tabs vev-hidden"
+    assert find_component(layout, "lp-rail-info")["className"] == "lp-rail-info"
+    monitor, _ = monitor_app()
+    layout = layout_of(monitor)
+    assert find_component(layout, "lp-rail-events")["className"] == "vev-panel"
+    assert find_component(layout, "lp-rail-info")["className"] == "lp-rail-info vev-hidden"
+    assert find_component(layout, "lp-rail-tab")["value"] == "events"
+
+
+def test_the_first_page_without_a_run_has_no_rail():
+    layout = layout_of(create_app(FakeClient("disconnected")))
+    assert find_component(layout, "lp-rail")["className"] == ""
+    assert find_component(layout, "lp-rail-events")["className"] == "vev-panel vev-hidden"

@@ -14,7 +14,7 @@ from ..endpoint.state import LiveRun
 
 __all__ = [
     "KIND_LABELS", "MAX_DEFAULT_PANELS", "PanelSpec", "Summary", "data_dir_parts", "default_panels", "display_time", "elapsed_text",
-    "free_axes", "grid_axes", "kinds_for", "make_spec", "panel_title", "readouts_for", "resolve_index", "shown_elapsed",
+    "free_axes", "grid_axes", "kinds_for", "make_spec", "panel_summary", "panel_title", "readouts_for", "resolve_index", "shown_elapsed",
     "slice_notes", "summarize", "validate",
 ]
 
@@ -228,6 +228,23 @@ def panel_title(run: LiveRun, panel: PanelSpec) -> str:
     info = run.readouts.get(panel.readout)
     title = panel.readout + (_unit_suffix(info.unit) if info is not None else "")
     return f"{title} vs {panel.axes[0]}" if panel.kind == "trace_map" and panel.axes else title
+
+
+def _window_text(seconds: float) -> str:
+    seconds = int(round(seconds))
+    return f"{seconds // 60} min" if seconds >= 60 and seconds % 60 == 0 else f"{seconds} s"
+
+
+def panel_summary(panel: PanelSpec) -> str:
+    """One line saying what a plot is, for the plot list: ``Line · x``, ``Heatmap · y × x``, ``Time series · last 30 s``."""
+    label = KIND_LABELS.get(panel.kind, panel.kind)
+    if panel.kind in ("line", "trace_map") and panel.axes:
+        return f"{label} · {panel.axes[0]}"
+    if panel.kind == "heatmap" and len(panel.axes) == 2:
+        return f"{label} · {panel.axes[0]} × {panel.axes[1]}"
+    if panel.kind == "monitor" and panel.window:
+        return f"{label} · last {_window_text(panel.window)}"
+    return label
 
 
 def make_spec(

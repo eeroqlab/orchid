@@ -183,3 +183,44 @@
 
 /* the strip's markers are clickable */
 .lp-graph .scatterlayer .points path { cursor: pointer; }
+
+/* ───────────────────── Left rail: plots, the builder form, layout ───────────────────── */
+.lp-main .lp-body { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+.lp-main .lp-body:has(.lp-rail) { grid-template-columns: auto minmax(0, 1fr) var(--d-rail); }
+#lp-rail:not(.lp-rail) { display: none; }
+
+.lp-left {
+  width: 250px; min-height: 0; min-width: 0; position: relative;
+  background: var(--panel); border: 1px solid var(--panel-border); border-radius: var(--radius);
+  padding: 12px; display: flex; flex-direction: column; gap: 16px; overflow-x: hidden; overflow-y: auto;
+}
+.theme-vitsoe .lp-left { border: none; border-right: 1px solid var(--hairline); padding: 0 20px 0 0; }
+.lp-left-body { display: flex; flex-direction: column; gap: 18px; padding-top: 4px; }
+.lp-left-toggle, .lp-left-mini {
+  appearance: none; cursor: pointer; border: 1px solid var(--hairline); background: transparent; color: var(--ink-mute);
+  border-radius: var(--radius); font-size: 13px; line-height: 1; padding: 4px 8px;
+}
+.lp-left-toggle:hover, .lp-left-mini:hover { border-color: var(--ink-mute); color: var(--ink); }
+.lp-left-toggle { align-self: flex-end; }
+.lp-left-mini { display: none; font-size: 16px; padding: 4px 0; width: 100%; }
+.lp-left-collapsed { width: 44px; padding: 8px 6px; align-items: stretch; overflow: hidden; gap: 8px; }
+.lp-left-collapsed .lp-left-body { display: none; }
+.lp-left-collapsed .lp-left-mini { display: block; }
+.lp-left-collapsed .lp-left-toggle { align-self: stretch; padding: 4px 0; }
+
+.lp-left-section { display: flex; flex-direction: column; gap: 10px; }
+.lp-left-section .lp-group-head { margin-bottom: 0; }
+.lp-left-add, .lp-left-reset { width: 100%; }
+.lp-plot-list { display: flex; flex-direction: column; }
+.lp-plotlist-item { display: flex; align-items: center; gap: 6px; padding: 7px 0; border-bottom: 1px solid var(--hairline); }
+.lp-plotlist-text { flex: 1 1 auto; min-width: 0; }
+.lp-plotlist-title { font-size: 12px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lp-plotlist-sub { font-family: var(--mono); font-size: 10px; color: var(--ink-faint); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* the add / edit form is a column in the rail */
+.lp-left .lp-builder, .lp-left .lp-builder:empty { margin: 0; }
+.lp-left .lp-builder-card { padding: 10px 12px; }
+.lp-left .lp-builder-fields { flex-direction: column; gap: 10px; }
+.lp-left .lp-builder-field { min-width: 0; flex: 0 0 auto; }
+.lp-left .lp-builder-buttons { margin-top: 10px; }
+.lp-left .lp-columns { align-self: flex-start; }

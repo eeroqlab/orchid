@@ -3,7 +3,7 @@
    reports the plot width (for chip placement), and links hovering a marker with its row in the event log. */
 (function () {
   if (window.orchidViewer) return;
-  var shift = false, inited = false, overLog = false, lastPaused = null, lastWidth = null, lastPointClick = 0, bound = new WeakSet(), hoverRow = null;
+  var shift = false, inited = false, overLog = false, lastPaused = null, lastWidth = null, lastWindow = null, lastPointClick = 0, bound = new WeakSet(), hoverRow = null;
 
   function isTextField(el) {
     if (!el) return false;
@@ -116,6 +116,12 @@
       if (overLog === lastPaused) return window.dash_clientside.no_update;
       lastPaused = overLog;
       return overLog;
+    },
+    windowWidth: function () {
+      var width = window.innerWidth;
+      if (width === lastWindow) return window.dash_clientside.no_update;
+      lastWindow = width;
+      return width;
     },
     plotWidth: function () {
       var graph = document.querySelector('.lp-graph');

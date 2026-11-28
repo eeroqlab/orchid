@@ -210,4 +210,18 @@ Live endpoint and viewer, step by step (bench.serve() and orchid-viewer work, wi
 23. tests
     test_viewer_events (records, colours, selection, compare, chips), event strip tests in test_viewer_figures,
     events/selection/tabs/pause in test_viewer_app, unit in test_endpoint_state and test_endpoint_publisher.
+24. viewer: left rail (app.py, rail.py, model.py, assets/viewer.css, viewer.js)
+    The bar above the plots is gone. A left rail holds what is on screen: the plot list (name and kind of every
+    plot, with Edit and remove), the "Add plot" button and, below the list, the add / edit form as a column, and a
+    Layout section (1 or 2 columns, Reset layout). Edit and remove on each plot's own header still work and open
+    the same form. The rail is open on windows from 1300 px wide and collapsed to a thin strip (a button that opens
+    it and a "+" that adds a plot) below that; the choice made with its « / » button is remembered in the browser,
+    and it opens by itself while a plot is being added or edited. Layout is now three columns: left rail, plots,
+    right rail (Info / Events).
+25. fix
+    A page for a sweep showed the empty Events panel in the right rail until something changed; the events panel now
+    starts with the right class instead of waiting for a callback to hide it.
+26. tests
+    left rail open / collapsed rule and plot summaries (test_viewer_rail, test_viewer_panels); the rail, its toggle,
+    plot list, list buttons and the first-page layout in test_viewer_app.
 

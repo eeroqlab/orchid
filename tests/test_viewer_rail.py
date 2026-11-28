@@ -8,6 +8,7 @@ import pytest
 
 from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
 from orchid.viewer.rail import (
+    LEFT_RAIL_MIN_WIDTH, left_rail_open,
     Progress, format_duration, format_value, position_rows, progress, readout_rows, recent_events, schema_sections,
     stop_button,
 )
@@ -251,3 +252,26 @@ class TestStopButton:
         run = sweep()
         run.finish(status)
         assert stop_button(self.Client(run), None) == ("⏹ Stop", True, False)
+
+
+class TestLeftRail:
+    def test_the_user_choice_wins_over_the_window_width(self):
+        assert left_rail_open("open", 800, False) is True and left_rail_open("collapsed", 2000, False) is False
+
+    def test_without_a_choice_it_follows_the_width(self):
+        wide = LEFT_RAIL_MIN_WIDTH
+        assert left_rail_open(None, wide, False) is True and left_rail_open(None, wide - 1, False) is False
+        assert left_rail_open(None, 800, False) is False
+
+    def test_before_the_width_is_known_it_is_open(self):
+        assert left_rail_open(None, None, False) is True
+
+    def test_while_a_plot_is_being_added_or_edited_it_is_open_whatever_the_choice(self):
+        assert left_rail_open("collapsed", 800, True) is True and left_rail_open(None, 800, True) is True
+
+    def test_nonsense_preferences_count_as_no_choice(self):
+        wide = LEFT_RAIL_MIN_WIDTH
+        assert left_rail_open("sideways", wide - 1, False) is False and left_rail_open(3, wide, False) is True
+
+    def test_the_wide_threshold_is_sensible(self):
+        assert 1100 <= LEFT_RAIL_MIN_WIDTH <= 1500

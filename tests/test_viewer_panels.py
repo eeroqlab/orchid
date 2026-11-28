@@ -7,7 +7,7 @@ import pytest
 from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
 from orchid.viewer.model import (
     PanelSpec, default_panels, free_axes, grid_axes, kinds_for, make_spec, panel_title, readouts_for,
-    resolve_index, slice_notes, validate,
+    panel_summary, resolve_index, slice_notes, validate,
 )
 
 Z = AxisInfo("z", 0, "T", np.arange(3.0))
@@ -193,3 +193,20 @@ class TestDefaultsStillWork:
             for panel in default_panels(run):
                 assert validate(run, panel) is None, panel
                 assert panel.title == panel_title(run, panel)
+
+
+class TestPanelSummary:
+    @pytest.mark.parametrize("panel,text", [
+        (spec("line", "s", ["x"]), "Line · x"),
+        (spec("heatmap", "s", ["y", "x"]), "Heatmap · y × x"),
+        (spec("trace", "tr"), "Current trace"),
+        (spec("trace_map", "tr", ["z"]), "Trace map · z"),
+        (spec("monitor", "s"), "Time series"),
+        (spec("monitor", "s", window=30.0), "Time series · last 30 s"),
+        (spec("monitor", "s", window=60.0), "Time series · last 1 min"),
+        (spec("monitor", "s", window=1800.0), "Time series · last 30 min"),
+        (spec("monitor", "s", window=90.0), "Time series · last 90 s"),
+        (spec("sparkle", "s"), "sparkle"),
+    ])
+    def test_one_line_per_kind(self, panel, text):
+        assert panel_summary(panel) == text

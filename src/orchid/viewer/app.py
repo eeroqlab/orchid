@@ -18,8 +18,8 @@ from .events import (
     EventsView, Selection, compare_rows, event_records, palette_for, select, selected_ids, visible_ids,
 )
 from .figures import empty_figure, figure_for
-from .model import data_dir_parts, display_time, shown_elapsed, slice_notes, summarize
-from .rail import position_rows, progress, readout_rows, recent_events, schema_sections, stop_button
+from .model import data_dir_parts, display_time, panel_summary, shown_elapsed, slice_notes, summarize
+from .rail import left_rail_open, position_rows, progress, readout_rows, recent_events, schema_sections, stop_button
 from .state import ViewerState
 
 __all__ = ["create_app"]
@@ -77,18 +77,56 @@ def _header(theme_name: str):
     ])
 
 
-def _toolbar(columns: int):
+def _plot_list(client, state: ViewerState):
+    """The plots on screen, one line each with Edit and remove (the same actions as on the plots' own headers)."""
+    from dash import html
+
+    panels = state.panels
+    if not panels:
+        return [html.Div("No plots yet." if client.run is not None else "Waiting for a run…", className="lp-rail-note")]
+    return [
+        html.Div(className="lp-plotlist-item", children=[
+            html.Div(className="lp-plotlist-text", children=[
+                html.Div(p.title, className="lp-plotlist-title", title=p.title),
+                html.Div(panel_summary(p), className="lp-plotlist-sub"),
+            ]),
+            html.Button("Edit", id={"type": "lp-edit-l", "index": p.id}, n_clicks=0, className="lp-btn lp-btn-sm lp-btn-ghost"),
+            html.Button("✕", id={"type": "lp-remove-l", "index": p.id}, n_clicks=0, title="Remove this plot",
+                        className="lp-btn lp-btn-sm lp-btn-ghost"),
+        ])
+        for p in panels
+    ]
+
+
+def _left_rail(client, state: ViewerState, is_open: bool):
+    """The left rail: what is on screen (the plot list and the form that adds or edits a plot) and how it is laid out.
+    Collapsed it is a narrow strip with a button that opens it and one that adds a plot."""
     from dash import dcc, html
 
-    return html.Div(className="lp-toolbar", children=[
-        html.Button("＋ Add plot", id="lp-add", className="lp-btn lp-btn-primary", n_clicks=0),
-        html.Div(className="lp-spacer"),
-        dcc.RadioItems(
-            id="lp-columns", value=columns, inline=True, className="lp-columns",
-            options=[{"label": "1 column", "value": 1}, {"label": "2 columns", "value": 2}],
-            labelClassName="lp-columns-label", inputStyle={"display": "none"},
-        ),
-        html.Button("Reset layout", id="lp-reset", className="lp-btn lp-btn-ghost", n_clicks=0),
+    def head(title):
+        return html.Div(className="lp-group-head", children=[html.Span(title, className="lp-group-title")])
+
+    return html.Div(id="lp-left", className="lp-left" + ("" if is_open else " lp-left-collapsed"), children=[
+        html.Button("«" if is_open else "»", id="lp-left-toggle", className="lp-left-toggle", n_clicks=0,
+                    title="Show or hide the plot controls"),
+        html.Button("＋", id="lp-add-mini", className="lp-left-mini", n_clicks=0, title="Add a plot"),
+        html.Div(className="lp-left-body", children=[
+            html.Div(className="lp-left-section", children=[
+                head("Plots"),
+                html.Button("＋ Add plot", id="lp-add", className="lp-btn lp-btn-primary lp-left-add", n_clicks=0),
+                html.Div(id="lp-plot-list", className="lp-plot-list", children=_plot_list(client, state)),
+            ]),
+            html.Div(id="lp-builder", className="lp-builder", children=[]),
+            html.Div(className="lp-left-section", children=[
+                head("Layout"),
+                dcc.RadioItems(
+                    id="lp-columns", value=state.columns, inline=True, className="lp-columns",
+                    options=[{"label": "1 column", "value": 1}, {"label": "2 columns", "value": 2}],
+                    labelClassName="lp-columns-label", inputStyle={"display": "none"},
+                ),
+                html.Button("Reset layout", id="lp-reset", className="lp-btn lp-btn-ghost lp-left-reset", n_clicks=0),
+            ]),
+        ]),
     ])
 
 
@@ -275,9 +313,8 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
             html.Div(className="lp-main", children=[
                 html.Div(className="lp-progress", children=[html.Div(id="lp-progress-fill", className="lp-progress-fill")]),
                 html.Div(id="lp-notice-slot"),
-                _toolbar(state.columns),
-                html.Div(id="lp-builder", className="lp-builder", children=[]),
                 html.Div(className="lp-body", children=[
+                    _left_rail(client, state, left_rail_open(None, None, False)),
                     html.Div(id="lp-plots", className=f"lp-plots-grid lp-cols-{state.columns}",
                              children=_panel_divs(client, state)),
                     html.Div(id="lp-rail", className="lp-rail" if client.run is not None else "", children=[
@@ -292,7 +329,7 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
                             html.Div(id="lp-rail-live", className="lp-rail-live", children=_rail_live(client, state)),
                             html.Div(id="lp-rail-static", className="lp-rail-static", children=_rail_static(client, state)),
                         ]),
-                        events_ui.events_panel(),
+                        events_ui.events_panel(_rail_views(client.run, _default_tab(client.run))[2]),
                     ]),
                 ]),
             ]),
@@ -308,6 +345,8 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
             dcc.Store(id="vev-init", data=""),
             dcc.Store(id="vev-bind", data=""),
             dcc.Store(id="lp-draft", data=None),
+            dcc.Store(id="lp-left-pref", data=None, storage_type="local"),        # "open" / "collapsed": the user's choice
+            dcc.Store(id="lp-win-width", data=None),
             dcc.Store(id="lp-tick", data=0),
         ])
 
@@ -370,16 +409,35 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
     @app.callback(
         Output("lp-plots", "children"), Output("lp-plots", "className"), Output("lp-structure", "data"),
         Output("lp-columns", "value"), Output("lp-rail", "className"), Output("lp-rail-static", "children"),
-        Output("lp-rail-tab", "value"),
+        Output("lp-rail-tab", "value"), Output("lp-plot-list", "children"),
         Input("lp-poll", "n_intervals"), Input("lp-tick", "data"), State("lp-structure", "data"),
     )
     def refresh_structure(_, __, shown):
         state.sync()
         signature = _signature(client, state)
         if signature == shown:
-            return (no_update,) * 7
+            return (no_update,) * 8
         return (_panel_divs(client, state), f"lp-plots-grid lp-cols-{state.columns}", signature, state.columns,
-                "lp-rail" if client.run is not None else "", _rail_static(client, state), _default_tab(client.run))
+                "lp-rail" if client.run is not None else "", _rail_static(client, state), _default_tab(client.run),
+                _plot_list(client, state))
+
+    @app.callback(
+        Output("lp-left", "className"), Output("lp-left-toggle", "children"),
+        Input("lp-left-pref", "data"), Input("lp-win-width", "data"), Input("lp-draft", "data"),
+    )
+    def show_left_rail(preference, width, draft):
+        is_open = left_rail_open(preference, width, draft is not None)
+        return "lp-left" + ("" if is_open else " lp-left-collapsed"), "«" if is_open else "»"
+
+    @app.callback(
+        Output("lp-left-pref", "data"), Input("lp-left-toggle", "n_clicks"),
+        State("lp-left-pref", "data"), State("lp-win-width", "data"), State("lp-draft", "data"),
+        prevent_initial_call=True,
+    )
+    def toggle_left_rail(clicks, preference, width, draft):
+        if not clicks:
+            return no_update
+        return "collapsed" if left_rail_open(preference, width, False) else "open"
 
     @app.callback(
         Output("lp-rail-tabs", "className"), Output("lp-rail-info", "className"), Output("lp-rail-events", "className"),
@@ -525,10 +583,12 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
         Input("lp-add", "n_clicks"), Input({"type": "lp-edit", "index": ALL}, "n_clicks"),
         Input({"type": "lp-remove", "index": ALL}, "n_clicks"), Input({"type": "lp-field", "name": ALL}, "value"),
         Input({"type": "lp-bbtn", "name": ALL}, "n_clicks"), Input("lp-columns", "value"), Input("lp-reset", "n_clicks"),
+        Input("lp-add-mini", "n_clicks"), Input({"type": "lp-edit-l", "index": ALL}, "n_clicks"),
+        Input({"type": "lp-remove-l", "index": ALL}, "n_clicks"),
         State("lp-draft", "data"), State("lp-tick", "data"),
         prevent_initial_call=True,
     )
-    def edit_layout(_add, _edits, _removes, _fields, _buttons, _columns, _reset, draft, tick):
+    def edit_layout(_add, _edits, _removes, _fields, _buttons, _columns, _reset, _mini, _edits_l, _removes_l, draft, tick):
         trigger = ctx.triggered_id
         if trigger is None:
             return no_update, no_update
@@ -536,7 +596,7 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
         state.sync()
         run, tick = client.run, (tick or 0) + 1
         try:
-            if trigger == "lp-add":
+            if trigger in ("lp-add", "lp-add-mini"):
                 if not value:
                     return no_update, no_update
                 new = builder.new_draft(run)
@@ -554,11 +614,11 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
                 state.set_columns(value)
                 return no_update, tick
             kind = trigger["type"]
-            if kind == "lp-edit":
+            if kind in ("lp-edit", "lp-edit-l"):
                 if not value:
                     return no_update, no_update
                 return builder.draft_for(run, state.panel(trigger["index"])), no_update
-            if kind == "lp-remove":
+            if kind in ("lp-remove", "lp-remove-l"):
                 if not value:
                     return no_update, no_update
                 state.remove(trigger["index"])
@@ -627,6 +687,10 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
     app.clientside_callback(
         "function(_) { return window.orchidViewer ? window.orchidViewer.plotWidth() : window.dash_clientside.no_update; }",
         Output("lp-plot-width", "data"), Input("lp-poll", "n_intervals"),
+    )
+    app.clientside_callback(
+        "function(_) { return window.orchidViewer ? window.orchidViewer.windowWidth() : window.dash_clientside.no_update; }",
+        Output("lp-win-width", "data"), Input("lp-poll", "n_intervals"),
     )
     app.clientside_callback(
         "function(_) { return window.orchidViewer ? window.orchidViewer.paused() : window.dash_clientside.no_update; }",

@@ -12,11 +12,12 @@ from .events import CompareRow, Event, fmt_t, fmt_value, kind_label
 __all__ = ["compare_children", "events_panel", "rows_children"]
 
 
-def events_panel():
-    """The Events tab as it first appears (empty); callbacks fill in the counts, the compare rows and the log."""
+def events_panel(class_name: str = "vev-panel"):
+    """The Events tab as it first appears (empty); callbacks fill in the counts, the compare rows and the log.
+    ``class_name`` is its initial class, so that a page for a sweep does not flash it before a callback hides it."""
     from dash import dcc, html
 
-    return html.Div(id="lp-rail-events", className="vev-panel", children=[
+    return html.Div(id="lp-rail-events", className=class_name, children=[
         html.Div(className="vev-head", children=[
             html.Div(className="vev-head-top", children=[
                 html.Span("Event log", className="vev-title"), html.Span("0 entries", id="vev-count", className="vev-count"),
