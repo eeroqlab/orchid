@@ -392,3 +392,8 @@ Layouts saved before are translated when loaded.
     (Procedure.readout_time, VirtualReadout.setup, ControlPanel.read_only, GateArray.ramp start=,
     add_controller_binding limits=); control panel step chips and VIRTUAL / NO RDBACK badges; viewer events strip,
     guides and chips on lines against time, the Settled rule (second half, at most 5 s), label sliders, components.
+13. follow zarro a1e18d1 (NaN fill for float readouts, xarray dimension names): orchid writes as before.
+    tests/test_runner_early_end.py and test_snake_scan.py expect NaN at unwritten points (the older-run test
+    recreates its array with the 0.0 fill older vaults have); vault.Run.read docstring; pyproject's zarro note;
+    docs/orchid.md (Data Backend: points not written yet, opening a run with plain xarray, the dimension names, and
+    the warning about zarro.upgrade_vault on old snake runs).

@@ -104,7 +104,9 @@ class Run(Vault):
         return visited
 
     def read(self, name: str, selection=Ellipsis, *, component: str | None = None) -> np.ndarray:
-        """Read a readout, indexed like the sweep grid, with ``0.0`` where nothing is written yet.
+        """Read a readout, indexed like the sweep grid. Points not written yet hold the fill value: NaN for
+        float readouts of runs written with zarro a1e18d1 or later, ``0.0`` for older runs (use
+        :meth:`written_mask` to tell them apart there).
 
         For runs from older versions that stored snake scans in visiting order, the grid
         axes are reordered first. ``selection`` is then applied to the reordered array, so it

@@ -141,13 +141,17 @@ def test_a_run_that_reaches_its_end_is_unchanged(tmp_path, mode):
 
 
 def test_nothing_is_written_for_a_buffer_with_no_measured_point(tmp_path):
-    """A row whose very first read failed was never measured: it stays untouched, not a row of NaN."""
+    """A row whose very first read failed was never measured: nothing is written there, so it reads as the fill value
+    (NaN for float readouts), the same as a row the run never reached."""
     with pytest.raises(RuntimeError, match="instrument gone"):
         run_until(tmp_path, WriteMode.SWEEPWISE, after=99, how="none", fail_after=4)   # 4 points per row
 
     vault = zarr.open_group(str(tmp_path / "p" / "vault.zarr"), mode="r")
     assert (vault["s"][0] != 0).all() and not np.isnan(vault["s"][0]).any()   # row 0 is complete
-    assert (vault["s"][1] == 0).all() and (vault["s"][2] == 0).all()            # rows 1 and 2 untouched
+    rows = zarr.open_array(str(tmp_path / "p" / "vault.zarr" / "s"), mode="r")
+    assert rows.chunks == (1, 4) and rows.nchunks_initialized == 1                     # one chunk per row: only row 0's
+    assert np.isnan(rows.fill_value)
+    assert np.isnan(vault["s"][1]).all() and np.isnan(vault["s"][2]).all()            # rows 1 and 2 untouched
 
 
 def test_a_monitor_run_saves_its_samples_when_a_hook_fails(tmp_path):

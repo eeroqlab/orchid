@@ -22,9 +22,11 @@ dependencies = [
     "pymeasure",
     "websockets>=13",       # the live endpoint (bench.serve()) and its viewers
     # Needs a zarro newer than 0.2.4: zarro.TrailingDim, ReadoutSpecs without contains, and
-    # component= at any trailing position (niyaz/dev, commit d9497d0). Older zarro fails at
-    # `from zarro import TrailingDim`. A direct reference cannot carry a version specifier,
-    # so once that zarro is tagged, pin it here (...zarro.git@<tag>).
+    # component= at any trailing position (niyaz/dev, commit d9497d0; older zarro fails at
+    # `from zarro import TrailingDim`), and NaN fill for float readouts with xarray dimension
+    # names (commit a1e18d1; orchid's tests expect unwritten points to read as NaN). A direct
+    # reference cannot carry a version specifier, so once that zarro is tagged, pin it here
+    # (...zarro.git@<tag>).
     "zarro @ git+https://github.com/eeroqlab/zarro.git",
     "zarr>=3.2.1",
 ]

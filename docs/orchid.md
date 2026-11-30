@@ -3909,6 +3909,28 @@ data/0001/
 
 **Metadata includes:** date (ISO 8601), schema, tags, and all user metadata from both the context and the procedure.
 
+**Points not written yet.** In runs written with zarro a1e18d1 or later, float readouts are filled with NaN, so a point the run never reached (a stopped or failed run, or a run still going) reads as NaN in any reader, and `written_mask()` is exact. Runs written before hold `0.0` there; `orchid.vault.open_run(path).written_mask(name)` estimates which points were written.
+
+**Opening a run with plain xarray.** New vaults record xarray dimension names and units, so they open without orchid or zarro:
+
+```python
+import xarray as xr
+
+ds = xr.open_zarr("data/0001/vault.zarr")
+```
+
+| In the run | Dimension in xarray | Coordinates |
+|------------|---------------------|-------------|
+| a sweep axis with one controller | its name, e.g. `B` | `B` |
+| several controllers on one axis (`MultiSweep`) | `dim<axis>`, e.g. `dim1` | each controller, e.g. `Vgt`, `Vbg` |
+| a readout's own dimension | `<readout>.<name>`, e.g. `S21.freq`; unnamed: `S21.sample`, or `S21.row` / `S21.col` | its values |
+| a `"component"` dimension | `S21.component` | the labels, e.g. `mag`, `phase` |
+| a monitor's samples | `time` | `_time` (Unix seconds) |
+
+Readout and axis units are the variables' `units` attribute. A readout's per-component units (`data_units`) are not visible there yet. orchid's own reader keeps the short names: `open_run(path).to_xarray("S21")` gives `freq`, `component`, `time`.
+
+Older vaults need `zarro.upgrade_vault(path)` first (it adds the names and units and leaves the data and its `0.0` fill alone). Do not run it on snake scans written by orchid versions without `vault_layout: 2` in `procedure.yaml`: those store every other row reversed, which `open_run` corrects on the fly but plain xarray would not.
+
 ---
 
 ## Architecture

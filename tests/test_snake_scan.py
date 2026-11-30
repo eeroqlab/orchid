@@ -206,12 +206,25 @@ def test_mask_follows_the_snake_path_mid_run(tmp_path):
     assert np.isnan(seen["values"][~expected]).all()
 
 
+def with_zero_fill(store, name):
+    """Recreate an array with fill value 0.0, as zarro wrote float readouts before it switched to NaN."""
+    old = store[name]
+    data, attrs = old[:], dict(old.attrs)
+    chunks, shards, dims = old.chunks, old.shards, old.metadata.dimension_names
+    del store[name]
+    new = store.create_array(name, shape=data.shape, dtype=data.dtype, chunks=chunks, shards=shards,
+                             fill_value=0.0, attributes=attrs, dimension_names=dims)
+    new[:] = data
+    return new
+
+
 def test_mask_follows_the_snake_path_mid_run_for_older_runs(tmp_path):
     path = run(tmp_path, [Sweep("x", X3), Sweep("y", Y4)])
     make_legacy(path, (3, 4))
     store = zarr.open_group(str(path / "vault.zarr"), mode="r+")
-    store["ry"][1, 2:] = 0.0  # as if the run had stopped after two points of row 1
-    store["ry"][2, :] = 0.0
+    ry = with_zero_fill(store, "ry")
+    ry[1, 2:] = 0.0  # as if the run had stopped after two points of row 1 (zarr drops chunks equal to the fill)
+    ry[2, :] = 0.0
     (path / "metadata.yaml").write_text("status: error\n")  # overrides the status in the zarr attributes
 
     reader = open_run(path)
