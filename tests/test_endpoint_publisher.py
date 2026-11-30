@@ -9,6 +9,7 @@ import time
 import numpy as np
 import pytest
 
+from orchid import TrailingDim
 from orchid import (
     Bench, ExperimentRunner, MonitorProcedure, MultiSweep, Procedure, Sweep, WriteMode,
 )
@@ -57,12 +58,12 @@ def make_bench(root, publisher=None, fail_after=None):
             raise RuntimeError("instrument gone")
         return state["x"] * 100 + state["y"] + state["z"] * 0.25 + 1
 
-    axis = [{"name": "freq", "unit": "Hz", "values": FREQ}]
+    axis = [TrailingDim("freq", unit="Hz", values=FREQ)]
     bench.add_readout("s", kind="scalar", unit="A", get_func=scalar)
     bench.add_readout("tr", kind="trace", shape=(5,), unit="dB", trailing_dims=axis,
                       get_func=lambda: np.arange(5.0) + state["x"] * 10 + state["y"] + 1)
-    bench.add_readout("img", kind="image", shape=(3, 5), unit="a.u.", contains=["f", "mag", "phase"],
-                      trailing_dims=axis, get_func=lambda: np.full((3, 5), state["x"] + state["y"] + 1.0))
+    bench.add_readout("img", kind="image", shape=(3, 5), unit="a.u.",
+                      trailing_dims=[TrailingDim("component", values=["f", "mag", "phase"])] + axis, get_func=lambda: np.full((3, 5), state["x"] + state["y"] + 1.0))
     bench._publisher = publisher
     return bench
 

@@ -3,7 +3,7 @@
 from ._version import __version__
 from .instrument import InstrumentAdapter
 from .controller import (
-    DataKind, Controller, ControllerBase, PhysicalController, VirtualController,
+    DataKind, TrailingDim, Controller, ControllerBase, PhysicalController, VirtualController,
     LimitPolicy, LimitEntry, Readout, PhysicalReadout, VirtualReadout,
 )
 from .bench import Bench
@@ -18,6 +18,7 @@ __all__ = [
     "__version__",
     "InstrumentAdapter",
     "DataKind",
+    "TrailingDim",
     "Controller",
     "ControllerBase",
     "PhysicalController",

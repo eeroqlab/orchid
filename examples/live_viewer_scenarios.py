@@ -44,7 +44,7 @@ from pathlib import Path
 
 import numpy as np
 
-from orchid import Bench, ExperimentRunner, MonitorProcedure, MultiSweep, Procedure, Sweep, WriteMode
+from orchid import Bench, ExperimentRunner, MonitorProcedure, MultiSweep, Procedure, Sweep, TrailingDim, WriteMode
 from orchid.endpoint.server import EndpointError
 from orchid.utils import read_metadata
 
@@ -100,8 +100,10 @@ def make_bench(root: Path, sim: Sim) -> Bench:
     bench.add_readout("current", kind="scalar", unit="nA", get_func=sim.current)
     bench.add_readout("phase", kind="scalar", unit="deg", get_func=sim.phase)
     bench.add_readout("spectrum", kind="trace", shape=(FREQ.size,), unit="dB",
-                      trailing_dims=[{"name": "freq", "unit": "Hz", "values": FREQ}], get_func=sim.spectrum)
-    bench.add_readout("vna", kind="image", shape=(2, 41), unit="a.u.", contains=["mag", "phase"], get_func=sim.vna)
+                      trailing_dims=[TrailingDim("freq", unit="Hz", values=FREQ)], get_func=sim.spectrum)
+    bench.add_readout("vna", kind="image", shape=(2, 41), get_func=sim.vna,
+                      trailing_dims=[TrailingDim("component", values=["mag", "phase"], data_units=["dB", "rad"]),
+                                     TrailingDim("freq", unit="Hz", values=FREQ[:41])])
     return bench
 
 

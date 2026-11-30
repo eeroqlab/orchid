@@ -16,6 +16,7 @@ import pytest
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 from websockets.sync.client import connect
 
+from orchid import TrailingDim
 from orchid import (
     Bench, ExperimentRunner, MonitorProcedure, Procedure, Sweep, WriteMode,
 )
@@ -68,12 +69,12 @@ def make_bench(root, fail_after=None, big=False):
 
     bench.add_readout("s", kind="scalar", unit="A", get_func=scalar)
     bench.add_readout("tr", kind="trace", shape=(5,), unit="dB",
-                      trailing_dims=[{"name": "freq", "unit": "Hz", "values": FREQ}],
+                      trailing_dims=[TrailingDim("freq", unit="Hz", values=FREQ)],
                       get_func=lambda: np.arange(5.0) + state["x"] * 10 + state["y"] + 1)
-    bench.add_readout("img", kind="image", shape=(3, 5), unit="a.u.", contains=["f", "mag", "phase"],
+    bench.add_readout("img", kind="image", shape=(3, 5), unit="a.u.", trailing_dims=[TrailingDim("component", values=["f", "mag", "phase"])],
                       get_func=lambda: np.full((3, 5), state["x"] + state["y"] + 1.0))
     if big:
-        bench.add_readout("vna", kind="image", shape=(3, 1601), contains=["f", "mag", "phase"],
+        bench.add_readout("vna", kind="image", shape=(3, 1601), trailing_dims=[TrailingDim("component", values=["f", "mag", "phase"])],
                           get_func=lambda: np.full((3, 1601), state["x"] + state["y"] + 1.0))
     return bench
 
@@ -587,3 +588,30 @@ def make_with(bench, root, big=False):
     other = make_bench(root, big=big)
     other._publisher, other._server = bench._publisher, bench._server
     return other
+
+
+class TestVersions:
+    def test_a_viewer_meeting_an_endpoint_of_another_version_says_so_and_stops(self):
+        import json
+        from websockets.sync.server import serve as ws_serve
+        from orchid.endpoint.protocol import PROTOCOL_VERSION
+        from orchid.viewer.model import summarize
+
+        def old_endpoint(ws):
+            ws.recv()
+            ws.send(json.dumps({"type": "hello_ok", "v": PROTOCOL_VERSION - 1, "orchid_version": "old", "run_state": "idle"}))
+            time.sleep(0.5)
+
+        with ws_serve(old_endpoint, "127.0.0.1", 0) as server:
+            port = server.socket.getsockname()[1]
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            client = LiveClient(f"ws://127.0.0.1:{port}", token="x", retry_delay=0.05).start()
+            try:
+                assert client.wait(lambda c: c.error is not None and "different orchid version" in c.error, 5), client.error
+                thread = client._thread
+                thread.join(2)
+                assert not thread.is_alive() and client.connection == "disconnected"      # it gave up: no retry loop
+                assert summarize(client).state == "refused"
+            finally:
+                client.close()
+                server.shutdown()

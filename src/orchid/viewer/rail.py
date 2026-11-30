@@ -168,20 +168,18 @@ def _readout_text(info) -> str:
         parts.append(_shape_text(info.shape))
     if isinstance(info.unit, str) and info.unit:
         parts.append(info.unit)
-    contains = info.contains
-    if isinstance(contains, (list, tuple)) and contains:
-        parts.append(", ".join(str(c) for c in contains))
-    elif isinstance(contains, str) and contains:
-        parts.append(contains)
     return " · ".join(parts)
 
 
 def _trailing_text(dim) -> str:
+    """``61 pts · 4 GHz → 8 GHz`` for an axis; ``2 pts · mag (dB), phase (deg)`` for layers, as zarro's snapshot."""
     values = dim.values
     if values is None:
         return DASH
     if isinstance(values, list):
-        return f"{len(values)} pts · " + ", ".join(values)
+        units = dim.data_units if dim.data_units and len(dim.data_units) == len(values) else None
+        labels = [f"{v} ({u})" for v, u in zip(values, units)] if units else [str(v) for v in values]
+        return f"{len(values)} pts · " + ", ".join(labels)
     return f"{len(values)} pts · {format_value(np.min(values), dim.unit)} → {format_value(np.max(values), dim.unit)}"
 
 

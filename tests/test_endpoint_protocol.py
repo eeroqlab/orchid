@@ -203,8 +203,12 @@ class TestRejectedFrames:
         return struct.pack(">I", len(body)) + body + frame[4 + n:]
 
     def test_wrong_protocol_version(self):
-        with pytest.raises(ProtocolError, match="version 2"):
-            decode(json.dumps({"type": "stop", "v": 2}))
+        for other in (PROTOCOL_VERSION + 1, PROTOCOL_VERSION - 1):
+            with pytest.raises(ProtocolError, match=f"protocol version {other}"):
+                decode(json.dumps({"type": "stop", "v": other}))
+
+    def test_the_version_is_two_since_trailing_dims_carry_data_units(self):
+        assert PROTOCOL_VERSION == 2
 
     def test_missing_version(self):
         with pytest.raises(ProtocolError, match="version"):

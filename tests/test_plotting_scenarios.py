@@ -13,6 +13,7 @@ sys.path.insert(0, "src")
 import time
 import pytest
 import numpy as np
+from zarro import TrailingDim
 
 from orchid.plotting import PlotSpec, PlotterBase
 from orchid.plotting._spec import (
@@ -31,11 +32,14 @@ from orchid.controller import DataKind
 # ══════════════════════════════════════════════════════════════════════
 
 class _MockReadout:
-    def __init__(self, name, kind, shape=None, contains=None):
+    """A readout whose layers (``layers=[...]``) are a TrailingDim("component") on the first trailing axis."""
+
+    def __init__(self, name, kind, shape=None, layers=None, dims=None):
         self.name = name
         self.kind = kind
         self.shape = shape
-        self.contains = contains
+        self.trailing_dims = dims if dims is not None else (
+            [TrailingDim("component", values=list(layers))] if layers is not None else None)
 
 
 class _MockController:
@@ -96,29 +100,35 @@ class TestResolveColHelper:
         ro = _MockReadout("r", DataKind.TRACE)
         assert _resolve_col(1, ro) == 1
 
-    def test_str_found_in_contains(self):
-        ro = _MockReadout("r", DataKind.TRACE, contains=["X", "Y"])
+    def test_str_found_in_the_layers(self):
+        ro = _MockReadout("r", DataKind.TRACE, layers=["X", "Y"])
         assert _resolve_col("Y", ro) == 1
 
     def test_str_not_found_raises(self):
-        ro = _MockReadout("r", DataKind.TRACE, contains=["X", "Y"])
+        ro = _MockReadout("r", DataKind.TRACE, layers=["X", "Y"])
         with pytest.raises(ValueError, match="z_col='Z' not found"):
             _resolve_col("Z", ro, "z_col")
 
-    def test_str_no_contains_raises(self):
-        ro = _MockReadout("r", DataKind.TRACE, contains=None)
-        with pytest.raises(ValueError, match="no contains list"):
+    def test_str_without_layers_raises(self):
+        ro = _MockReadout("r", DataKind.TRACE, layers=None)
+        with pytest.raises(ValueError, match="no layer labels.*TrailingDim"):
             _resolve_col("X", ro)
 
+    def test_layers_on_another_axis_are_explained(self):
+        ro = _MockReadout("r", DataKind.IMAGE, shape=(5, 2), dims=[
+            TrailingDim("freq", unit="Hz", values=np.arange(5.0)), TrailingDim("component", values=["X", "Y"])])
+        with pytest.raises(ValueError, match="first trailing axis.*axis 1"):
+            _resolve_col("Y", ro)
+
     def test_bad_type_raises(self):
-        ro = _MockReadout("r", DataKind.TRACE, contains=["X"])
+        ro = _MockReadout("r", DataKind.TRACE, layers=["X"])
         with pytest.raises(TypeError):
             _resolve_col(1.5, ro)
 
 
 class TestNormalizeYCol:
-    def _trace_ro(self, contains=None):
-        return _MockReadout("r", DataKind.TRACE, contains=contains)
+    def _trace_ro(self, layers=None):
+        return _MockReadout("r", DataKind.TRACE, layers=layers)
 
     def test_scalar_readout_always_none(self):
         ro = _MockReadout("r", DataKind.SCALAR)
@@ -310,7 +320,7 @@ class TestScenario2_1D_Trace_Line_SingleCol:
     """PlotSpec(x='Vgt', y='lockin', y_col='X') — extract scalar from TRACE."""
 
     def setup_method(self):
-        ro = {"lockin": _MockReadout("lockin", DataKind.TRACE, shape=(2,), contains=["X", "Y"])}
+        ro = {"lockin": _MockReadout("lockin", DataKind.TRACE, shape=(2,), layers=["X", "Y"])}
         self.proc = _proc1d(ro)
         self.spec = PlotSpec(x="Vgt", y="lockin", y_col="X")
         self.plotter = make_plotter(self.spec)
@@ -345,7 +355,7 @@ class TestScenario3_1D_Trace_MultiLine:
     """PlotSpec(x='Vgt', y='lockin', y_col=['X','Y']) — two traces, one readout."""
 
     def setup_method(self):
-        ro = {"lockin": _MockReadout("lockin", DataKind.TRACE, shape=(2,), contains=["X", "Y"])}
+        ro = {"lockin": _MockReadout("lockin", DataKind.TRACE, shape=(2,), layers=["X", "Y"])}
         self.proc = _proc1d(ro)
         self.spec = PlotSpec(x="Vgt", y="lockin", y_col=["X", "Y"])
         self.plotter = make_plotter(self.spec)
@@ -463,7 +473,7 @@ class TestScenario6_1D_Image_LiveTrace_Col:
 
     def setup_method(self):
         ro = {"vna": _MockReadout("vna", DataKind.IMAGE, shape=(3, len(FREQS)),
-                                  contains=["freq", "mag", "phase"])}
+                                  layers=["freq", "mag", "phase"])}
         self.proc = _proc1d(ro)
         self.spec = PlotSpec(x=FREQS, y="vna", y_col="mag")
         self.plotter = make_plotter(self.spec)
@@ -494,7 +504,7 @@ class TestScenario7_1D_Image_MultiCol_LiveTrace:
 
     def setup_method(self):
         ro = {"vna": _MockReadout("vna", DataKind.IMAGE, shape=(3, len(FREQS)),
-                                  contains=["freq", "mag", "phase"])}
+                                  layers=["freq", "mag", "phase"])}
         self.proc = _proc1d(ro)
         self.spec = PlotSpec(x=FREQS, y="vna", y_col=["mag", "phase"])
         self.plotter = make_plotter(self.spec)
@@ -613,7 +623,7 @@ class TestScenario10_2D_Image_TraceHeatmap_ZCol:
 
     def setup_method(self):
         ro = {"vna": _MockReadout("vna", DataKind.IMAGE, shape=(3, len(FREQS)),
-                                  contains=["freq", "mag", "phase"])}
+                                  layers=["freq", "mag", "phase"])}
         self.proc = _proc2d(ro)
         self.spec = PlotSpec(x="Vgt", y=FREQS, z="vna", z_col="mag")
         self.plotter = make_plotter(self.spec)
@@ -690,7 +700,7 @@ class TestScenario12_Monitor_Trace_LineVsTime_Col:
     """PlotSpec(x='_time', y='lockin', y_col='X') — extract scalar from TRACE, rolling."""
 
     def setup_method(self):
-        ro = {"lockin": _MockReadout("lockin", DataKind.TRACE, shape=(2,), contains=["X", "Y"])}
+        ro = {"lockin": _MockReadout("lockin", DataKind.TRACE, shape=(2,), layers=["X", "Y"])}
         self.proc = _monitor(ro)
         self.spec = PlotSpec(x="_time", y="lockin", y_col="X")
         self.plotter = make_plotter(self.spec, max_display_pts=20)
@@ -721,7 +731,7 @@ class TestScenario13_Monitor_Trace_MultiLine_VsTime:
     """PlotSpec(x='_time', y='lockin', y_col=['X','Y']) — two rolling traces."""
 
     def setup_method(self):
-        ro = {"lockin": _MockReadout("lockin", DataKind.TRACE, shape=(2,), contains=["X", "Y"])}
+        ro = {"lockin": _MockReadout("lockin", DataKind.TRACE, shape=(2,), layers=["X", "Y"])}
         self.proc = _monitor(ro)
         self.spec = PlotSpec(x="_time", y="lockin", y_col=["X", "Y"])
         self.plotter = make_plotter(self.spec, max_display_pts=20)
@@ -889,10 +899,10 @@ class TestScenario17_BadReadoutName:
 # ══════════════════════════════════════════════════════════════════════
 
 class TestScenario18_YColInt:
-    """y_col as plain integers — no readout.contains required."""
+    """y_col as plain integers — no layer labels required."""
 
     def setup_method(self):
-        ro = {"data": _MockReadout("data", DataKind.TRACE, shape=(4,), contains=None)}
+        ro = {"data": _MockReadout("data", DataKind.TRACE, shape=(4,), layers=None)}
         self.proc = _proc1d(ro)
         self.spec = PlotSpec(x="Vgt", y="data", y_col=[0, 2])
         self.plotter = make_plotter(self.spec)

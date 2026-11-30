@@ -10,7 +10,7 @@ import yaml
 import zarr
 
 from orchid import (
-    Bench, ExperimentRunner, MonitorProcedure, Procedure, Sweep, WriteMode,
+    Bench, ExperimentRunner, MonitorProcedure, Procedure, Sweep, TrailingDim, WriteMode,
 )
 from orchid.vault import open_run
 
@@ -37,7 +37,7 @@ def make_bench(root, fail_after=None):
     bench.add_readout("s", kind="scalar", get_func=scalar)
     bench.add_readout("tr", kind="trace", shape=(5,),
                       get_func=lambda: np.arange(5.0) + state["x"] * 10 + state["y"] + 1)
-    bench.add_readout("img", kind="image", shape=(3, 5), contains=["f", "mag", "phase"],
+    bench.add_readout("img", kind="image", shape=(3, 5), trailing_dims=[TrailingDim("component", values=["f", "mag", "phase"])],
                       get_func=lambda: np.full((3, 5), state["x"] + state["y"] + 1.0))
     return bench
 

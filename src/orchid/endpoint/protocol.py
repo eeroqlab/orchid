@@ -4,7 +4,7 @@ A message is a ``type``, some JSON ``fields`` and optionally named arrays. On th
 one WebSocket frame:
 
 - no arrays: a text frame holding the JSON header
-  ``{"type": ..., "v": 1, <fields>}``;
+  ``{"type": ..., "v": 2, <fields>}``;
 - with arrays: a binary frame ``[4-byte big-endian header length][JSON header][array bytes]``.
   The header has an extra ``"arrays": {name: {"dtype": "<f4", "shape": [...]}}`` entry and the
   array bytes follow in that order, C-contiguous and little-endian.
@@ -32,7 +32,7 @@ __all__ = [
     "axis_key", "data_key", "decode", "encode", "encode_message", "split_key", "trailing_key",
 ]
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2       # 2: trailing dims carry data_units, readouts no contains (zarro TrailingDim)
 
 CLIENT_TYPES = frozenset({"hello", "stop", "resync"})
 SERVER_TYPES = frozenset({

@@ -36,11 +36,12 @@ class StateError(ValueError):
 
 @dataclass(frozen=True, eq=False)
 class TrailingDim:
-    """One trailing axis of a readout: numeric ``values`` (array), labels (list of str) or None."""
+    """One trailing axis of a readout as it travels to a viewer: numeric ``values`` (array), labels (list of str)
+    or None; ``unit`` for an axis, ``data_units`` (one per label) for layers. Mirrors ``zarro.TrailingDim``."""
 
     name: str
     unit: str | None = None
-    units: list | None = None
+    data_units: list | None = None
     values: Any = None
 
     def __post_init__(self):
@@ -78,7 +79,6 @@ class ReadoutInfo:
     kind: str
     shape: tuple[int, ...] = ()
     unit: Any = None
-    contains: Any = None
     trailing_dims: tuple[TrailingDim, ...] = ()
 
     def __post_init__(self):
@@ -330,16 +330,15 @@ class LiveRun:
             dims = []
             for d in r.trailing_dims:
                 entry = {"name": d.name, "unit": d.unit}
-                if d.units is not None:
-                    entry["units"] = list(d.units)
+                if d.data_units is not None:
+                    entry["data_units"] = list(d.data_units)
                 if isinstance(d.values, list):
                     entry["values"] = d.values
                 elif d.values is not None:
                     arrays[trailing_key(r.name, d.name)] = d.values
                 dims.append(entry)
             readouts.append({
-                "name": r.name, "kind": r.kind, "shape": list(r.shape), "unit": r.unit,
-                "contains": r.contains, "trailing_dims": dims,
+                "name": r.name, "kind": r.kind, "shape": list(r.shape), "unit": r.unit, "trailing_dims": dims,
             })
         fields = dict(
             run_id=self.run_id, kind=self.kind, name=self.name, tags=self.tags, data_dir=self.data_dir,
@@ -437,8 +436,8 @@ class LiveRun:
                 for d in r["trailing_dims"]:
                     key = trailing_key(r["name"], d["name"])
                     values = arrays[key] if key in arrays else d.get("values")
-                    dims.append(TrailingDim(d["name"], d.get("unit"), d.get("units"), values))
-                readouts.append(ReadoutInfo(r["name"], r["kind"], tuple(r["shape"]), r["unit"], r["contains"], tuple(dims)))
+                    dims.append(TrailingDim(d["name"], d.get("unit"), d.get("data_units"), values))
+                readouts.append(ReadoutInfo(r["name"], r["kind"], tuple(r["shape"]), r["unit"], tuple(dims)))
         except (KeyError, TypeError, ProtocolError) as exc:
             raise StateError(f"malformed run_started message: {exc!r}") from None
         return cls(

@@ -18,7 +18,8 @@ Y = AxisInfo("y", 1, "mV", np.arange(3.0) * 2)
 S = ReadoutInfo("s", "scalar", unit="A")
 U = ReadoutInfo("u", "scalar")
 T = ReadoutInfo("tr", "trace", shape=(5,), unit="dB", trailing_dims=(TrailingDim("freq", "Hz", values=np.linspace(4e9, 8e9, 5)),))
-IMG = ReadoutInfo("img", "image", shape=(2, 41), unit="a.u.", contains=["mag", "phase"])
+IMG = ReadoutInfo("img", "image", shape=(2, 41), unit="a.u.",
+                  trailing_dims=(TrailingDim("component", values=["mag", "phase"], data_units=["dB", "deg"]),))
 
 
 def sweep(readouts=(S, U), axes=(X, Y), **kwargs):
@@ -208,7 +209,8 @@ class TestSchema:
         assert readouts["s"] == "scalar · A"
         assert readouts["tr"] == "trace · 5 pts · dB"
         assert readouts["↳ freq"] == "5 pts · 4 GHz → 8 GHz"
-        assert readouts["img"] == "image · 2 × 41 · a.u. · mag, phase"
+        assert readouts["img"] == "image · 2 × 41 · a.u."
+        assert readouts["↳ component"] == "2 pts · mag (dB), phase (deg)"
 
     def test_labelled_trailing_axes(self):
         run = sweep(readouts=(ReadoutInfo("tr", "trace", shape=(2,), trailing_dims=(TrailingDim("ch", None, values=["a", "b"]),)),))

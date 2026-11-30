@@ -6,6 +6,7 @@ plotter calls into LiveRun writes, and sends updates to a viewer copy through th
 """
 
 import numpy as np
+import zarro
 import pytest
 import yaml
 
@@ -30,10 +31,9 @@ def live_run_from(proc) -> LiveRun:
     for name in proc.readouts:
         rd = proc.bench.readouts[name]
         dims = tuple(
-            TrailingDim(d["name"], d.get("unit"), d.get("units"), d.get("values"))
-            for d in (rd.schema_trailing_dims() or [])
+            TrailingDim(d.name, d.unit, d.data_units, d.values) for d in (rd.schema_trailing_dims() or [])
         )
-        readouts.append(ReadoutInfo(name, rd.kind.value, tuple(rd.shape or ()), rd.unit, rd.contains, dims))
+        readouts.append(ReadoutInfo(name, rd.kind.value, tuple(rd.shape or ()), rd.unit, dims))
     if isinstance(proc, MonitorProcedure):
         return LiveRun(run_id="run", kind="monitor", name=proc.name, readouts=readouts)
     axes = []
@@ -99,14 +99,14 @@ def make_bench(root):
         bench.add_controller(
             name, get_func=lambda n=name: state[n], set_func=lambda v, n=name: state.__setitem__(n, v), unit="V",
         )
-    axis = [{"name": "freq", "unit": "Hz", "values": FREQ}]
+    axis = [zarro.TrailingDim("freq", unit="Hz", values=FREQ)]
     # never exactly zero, so a point that was written cannot be mistaken for one that was not
     bench.add_readout("s", kind="scalar", unit="A",
                       get_func=lambda: state["x"] * 100 + state["y"] + state["z"] * 0.25 + 1)
     bench.add_readout("tr", kind="trace", shape=(5,), unit="dB", trailing_dims=axis,
                       get_func=lambda: np.arange(5.0) + state["x"] * 10 + state["y"] + 1)
-    bench.add_readout("img", kind="image", shape=(3, 5), unit="a.u.", contains=["f", "mag", "phase"],
-                      trailing_dims=axis, get_func=lambda: np.full((3, 5), state["x"] + state["y"] + 1.0))
+    bench.add_readout("img", kind="image", shape=(3, 5), unit="a.u.",
+                      trailing_dims=[zarro.TrailingDim("component", values=["f", "mag", "phase"])] + axis, get_func=lambda: np.full((3, 5), state["x"] + state["y"] + 1.0))
     return bench
 
 

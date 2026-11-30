@@ -122,7 +122,13 @@ class LiveClient:
                 return
             except EndpointError as exc:           # no token file yet: the server may not have started
                 self._set(error=str(exc))
-            except (OSError, TimeoutError, ConnectionClosed, ProtocolError):
+            except ProtocolError as exc:
+                if "protocol version" in str(exc):  # the other side runs another orchid: retrying will not help
+                    self._set(connection="disconnected", error=(
+                        f"the server refused the connection: the endpoint runs a different orchid version ({exc}); "
+                        "use the same orchid on both sides"))
+                    return
+            except (OSError, TimeoutError, ConnectionClosed):
                 pass
             self._ws = None
             self._set(connection="disconnected")

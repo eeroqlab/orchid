@@ -42,7 +42,7 @@ import numpy as np
 
 sys.path.insert(0, "src")
 
-from orchid import Bench, ExperimentRunner, PostResult
+from orchid import Bench, ExperimentRunner, PostResult, TrailingDim
 from orchid.controller import DataKind
 from orchid.procedure import Procedure, MonitorProcedure, Sweep, WriteMode
 from orchid.plotting import PlotSpec, DashPlotter
@@ -174,7 +174,7 @@ def scenario_02():
         return np.array([x, y])
 
     bench.add_readout("lockin", kind=DataKind.TRACE, shape=(2,),
-        contains=["X", "Y"], get_func=lockin_xy)
+        trailing_dims=[TrailingDim("component", values=["X", "Y"])], get_func=lockin_xy)
 
     proc = Procedure(
         name="s02_trace_line_col",
@@ -208,7 +208,7 @@ def scenario_03():
         return np.array([x, y])
 
     bench.add_readout("lockin", kind=DataKind.TRACE, shape=(2,),
-        contains=["X", "Y"], get_func=lockin_xy)
+        trailing_dims=[TrailingDim("component", values=["X", "Y"])], get_func=lockin_xy)
 
     proc = Procedure(
         name="s03_trace_multiline",
@@ -306,7 +306,7 @@ def scenario_06():
         return np.stack([FREQS / 1e9, mag, phase])   # shape (3, N_freq)
 
     bench.add_readout("vna", kind=DataKind.IMAGE, shape=(3, len(FREQS)),
-        contains=["freq", "mag", "phase"], get_func=vna_image)
+        trailing_dims=[TrailingDim("component", values=["freq", "mag", "phase"])], get_func=vna_image)
 
     proc = Procedure(
         name="s06_image_live_col",
@@ -341,7 +341,7 @@ def scenario_07():
         return np.stack([FREQS / 1e9, mag, phase])
 
     bench.add_readout("vna", kind=DataKind.IMAGE, shape=(3, len(FREQS)),
-        contains=["freq", "mag", "phase"], get_func=vna_image)
+        trailing_dims=[TrailingDim("component", values=["freq", "mag", "phase"])], get_func=vna_image)
 
     proc = Procedure(
         name="s07_image_multicol_live",
@@ -460,7 +460,7 @@ def scenario_10():
         return np.stack([FREQS / 1e9, mag, phase])
 
     bench.add_readout("vna", kind=DataKind.IMAGE, shape=(3, len(FREQS)),
-        contains=["freq", "mag", "phase"], get_func=vna_image)
+        trailing_dims=[TrailingDim("component", values=["freq", "mag", "phase"])], get_func=vna_image)
 
     vgt_vals = np.linspace(-1.0, 0.5, 21)
 
@@ -524,7 +524,7 @@ def scenario_12():
         return np.array([x, y])
 
     bench.add_readout("lockin", kind=DataKind.TRACE, shape=(2,),
-        contains=["X", "Y"], get_func=lockin_xy)
+        trailing_dims=[TrailingDim("component", values=["X", "Y"])], get_func=lockin_xy)
 
     proc = MonitorProcedure(
         name="s12_monitor_trace_col",
@@ -556,7 +556,7 @@ def scenario_13():
         return np.array([x, y])
 
     bench.add_readout("lockin", kind=DataKind.TRACE, shape=(2,),
-        contains=["X", "Y"], get_func=lockin_xy)
+        trailing_dims=[TrailingDim("component", values=["X", "Y"])], get_func=lockin_xy)
 
     proc = MonitorProcedure(
         name="s13_monitor_multiline",
@@ -621,7 +621,7 @@ def scenario_15():
         return np.stack([mag, phase])   # shape (2, N_freq)
 
     bench.add_readout("vna", kind=DataKind.IMAGE, shape=(2, len(FREQS)),
-        contains=["mag", "phase"], get_func=vna_image)
+        trailing_dims=[TrailingDim("component", values=["mag", "phase"])], get_func=vna_image)
 
     proc = MonitorProcedure(
         name="s15_monitor_image_live_trace",
@@ -913,7 +913,7 @@ def scenario_19():
         return np.array([x, y])
 
     bench.add_readout("lockin", kind=DataKind.TRACE, shape=(2,),
-        contains=["X", "Y"], get_func=lockin_xy)
+        trailing_dims=[TrailingDim("component", values=["X", "Y"])], get_func=lockin_xy)
 
     vgt_vals = np.linspace(-1.0, 0.2, 25)
     fac_vals = np.linspace(0.0,  1.0, 14)

@@ -114,7 +114,6 @@ def _readout_specs(rd) -> ReadoutSpecs:
         kind=rd.kind,
         shape=rd.shape,
         unit=rd.unit,
-        contains=rd.contains,
         trailing_dims=rd.schema_trailing_dims(),
     )
 

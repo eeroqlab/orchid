@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from orchid import TrailingDim
 from orchid import (
     Bench, ExperimentRunner, MonitorProcedure, MultiSweep, Procedure, Sweep, WriteMode,
 )
@@ -24,11 +25,11 @@ def make_bench(root):
     # trace and image values are never all-zero, so the shard heuristic can see them
     bench.add_readout(
         "tr", kind="trace", get_func=lambda: np.arange(8.0) + 1 + state["x"],
-        shape=(8,), unit="dB", contains="mag",
+        shape=(8,), unit="dB",
     )
     bench.add_readout(
         "img", kind="image", get_func=lambda: np.ones((3, 5)) * (1 + state["y"]),
-        shape=(3, 5), contains=["f", "mag", "phase"],
+        shape=(3, 5), trailing_dims=[TrailingDim("component", values=["f", "mag", "phase"])],
     )
     return bench
 
@@ -60,9 +61,10 @@ def test_completed_2d_sweep(tmp_path):
 
     assert run.readouts["s"].kind == "scalar" and run.readouts["s"].shape == ()
     assert run.readouts["tr"].kind == "trace" and run.readouts["tr"].shape == (8,)
-    assert run.readouts["tr"].unit == "dB" and run.readouts["tr"].contains == "mag"
+    assert run.readouts["tr"].unit == "dB" and run.readouts["tr"].trailing_dims == ()
     assert run.readouts["img"].kind == "image" and run.readouts["img"].shape == (3, 5)
-    assert run.readouts["img"].contains == ["f", "mag", "phase"]
+    assert run.readouts["img"].trailing_dims == ("component",)
+    assert list(run.trailing_coords["img"]["component"]) == ["f", "mag", "phase"]
 
     s = run.values("s")
     assert s.shape == (4, 3) and not np.isnan(s).any()

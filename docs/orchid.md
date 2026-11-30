@@ -19,6 +19,7 @@ Orchid provides a clean pipeline for running automated lab experiments:
   - [Step 5: Running Experiments](#step-5-running-experiments)
   - [Step 6: Reading Data Back](#step-6-reading-data-back)
   - [Step 7: Live Plotting](#step-7-live-plotting)
+  - [Step 8: Following a Run in the Live Viewer](#step-8-following-a-run-in-the-live-viewer)
 - [Cookbook](#cookbook)
   - [1D Sweep](#1d-sweep)
   - [2D Sweep](#2d-sweep)
@@ -38,6 +39,7 @@ Orchid provides a clean pipeline for running automated lab experiments:
   - [Inspecting a Procedure](#inspecting-a-procedure)
   - [Saving and Loading Bench Configuration](#saving-and-loading-bench-configuration)
   - [Interactive Control Panel](#interactive-control-panel)
+  - [Live Viewer Recipes](#live-viewer-recipes)
 - [API Reference](#api-reference)
   - [InstrumentAdapter](#instrumentadapter)
   - [Controller](#controller)
@@ -57,6 +59,8 @@ Orchid provides a clean pipeline for running automated lab experiments:
   - [DashPlotter / LivePlotter](#dashplotter--liveplotter)
   - [BrowseApp](#browseapp)
   - [ControlPanel](#controlpanel)
+  - [Live Viewer (orchid-viewer)](#live-viewer-orchid-viewer)
+  - [LiveClient](#liveclient)
   - [WriteMode](#writemode)
   - [ErrorPolicy](#errorpolicy)
   - [ExperimentRunner](#experimentrunner)
@@ -80,7 +84,9 @@ pip install -e ".[qcodes]"      # adds qcodes
 pip install -e ".[pymeasure]"   # adds pymeasure
 ```
 
-**Dependencies:** `numpy`, `tqdm`, `plotly`, `dash`, `zarro`, `tabulate`
+**Dependencies:** `numpy`, `tqdm`, `plotly`, `dash`, `websockets`, `zarro`, `tabulate`
+
+Installing creates the `orchid-viewer` command for the [live viewer](#step-8-following-a-run-in-the-live-viewer). If you update orchid in an existing environment, run `pip install -e . --no-deps` once so the command appears (`python -m orchid.viewer` works without it).
 
 ---
 
@@ -354,41 +360,48 @@ bench.add_readout("lockin_X", kind="scalar",
 bench.add_readout("lockin_X", kind="scalar",
     instrument="lockin", attr="x", unit="V")
 
-# Trace readout (1D array per point)
+# Trace readout (1D array per point), with its frequency axis
 bench.add_readout("mag", kind="trace", shape=(1601,),
     instrument="vna", attr="magnitude", unit="dB",
-    contains="transmission magnitude")
+    trailing_dims=[TrailingDim("freq", unit="Hz", values=vna.get_freqs())])
 
-# Image readout (2D array per point — e.g. VNA returning freq + mag + phase)
-# Pass contains as a list of column names so live plotters can select columns by name
-bench.add_readout("S21", kind="image", shape=(3, 1601),
-    get_func=vna.get_trace, unit=["Hz", "dB", "deg"],
-    contains=["f", "mag", "phase"])
+# Image readout with named layers: a VNA returning magnitude and phase over 1601 frequencies
+bench.add_readout("S21", kind="image", shape=(2, 1601), get_func=vna.get_trace,
+    trailing_dims=[TrailingDim("component", values=["mag", "phase"], data_units=["dB", "deg"]),
+                   TrailingDim("freq", unit="Hz", values=vna.get_freqs())])
 
 # Simple 2D image
 bench.add_readout("camera", kind="image", shape=(480, 640),
     get_func=camera.capture, unit="counts")
 ```
 
-| `kind`   | `shape`        | Data per point      | `contains`                                 |
-|----------|----------------|---------------------|--------------------------------------------|
-| `scalar` | not needed     | single `float`      | optional string description                |
-| `trace`  | `(N,)`         | 1D `ndarray`        | optional `list[str]` of element names (enables `y_col`/`z_col` by name) |
-| `image`  | `(H, W)`       | 2D `ndarray`        | optional `list[str]` of column names for `W` (enables `y_col`/`z_col` by name) |
+| `kind`   | `shape`        | Data per point      | `trailing_dims` (optional)                  |
+|----------|----------------|---------------------|---------------------------------------------|
+| `scalar` | not needed     | single `float`      | none                                        |
+| `trace`  | `(N,)`         | 1D `ndarray`        | one `TrailingDim`: an axis (e.g. `freq`) or layer labels (e.g. `["X", "Y"]`) |
+| `image`  | `(H, W)`       | 2D `ndarray`        | up to two `TrailingDim`, in order (e.g. the layers, then `freq`) |
 
-For `IMAGE` and `TRACE` readouts, passing `contains` as a `list[str]` lets the `LivePlotter` select an element or column by name via `y_col` or `z_col` — see [Trace heatmap (VNA)](#trace-heatmap-vna) and [`z_col`](#z_col--column-extraction-for-heatmap-and-trace_heatmap-color-axis) below.
+Layer labels in a dimension named `"component"` let the `LivePlotter` select a layer by name with `y_col` or `z_col` (there the layers must be the first trailing axis) — see [Trace heatmap (VNA)](#trace-heatmap-vna) and [`z_col`](#z_col--column-extraction-for-heatmap-and-trace_heatmap-color-axis) below — and let `run.read("S21", component="mag")` pick one layer when reading the data back.
 
-#### Trailing dimensions (the axis of a trace)
+#### Trailing dimensions (the axes inside a trace or image)
 
-A trace of 1601 points is saved as 1601 numbers per measurement point, but not as the frequencies they belong to. `trailing_dims` names the axes of a trace or image readout and stores their values with every run, so analysis code and viewers see a labelled axis:
+A trace of 1601 points is saved as 1601 numbers per measurement point, but not as the frequencies they belong to. `trailing_dims` names the axes inside each measured value, one `TrailingDim` per trailing axis in order, and stores them with every run, so analysis code and viewers see labelled axes:
 
 ```python
-bench.add_readout("S21", kind="image", shape=(3, 1601),
-    get_func=vna.get_trace, unit="dB", contains=["f", "mag", "phase"],
-    trailing_dims=[{"name": "freq", "unit": "Hz", "values": vna.get_freqs()}])
+from orchid import TrailingDim
+
+TrailingDim("freq", unit="Hz", values=freqs)                                  # an axis: numbers with one unit
+TrailingDim("component", values=["mag", "phase"], data_units=["dB", "deg"])   # layers: labels, a unit per layer
 ```
 
-List one entry per trailing axis, in order. When `contains` is a list of layer names, as above, the layer axis is added automatically and is not listed. The number of values must match the axis: `add_readout` raises an error otherwise.
+| Argument     | Meaning |
+|--------------|---------|
+| `name`       | The dimension's name; `"component"` for layers |
+| `unit`       | Unit of an axis's values (e.g. `"Hz"`) |
+| `data_units` | Unit of the measured data in each layer, one per label (e.g. `["dB", "deg"]`). Give `unit` or `data_units`, not both |
+| `values`     | Numbers (an axis; stored in the vault) or labels (layers; stored in the metadata). May be left out and set later |
+
+Fewer entries than axes describe the first axes. `add_readout` checks the dimensions with the same rules as the vault (no more dimensions than axes, the number of values and `data_units` per axis, distinct names) and raises an error otherwise. A readout whose layers have different units (magnitude and phase) leaves its own `unit` empty and gives `data_units` on the layer dimension.
 
 When you change the instrument (center and span, or start and stop), update the values without registering the readout again:
 
@@ -397,9 +410,23 @@ vna.center, vna.span = 6e9, 1e9
 bench.readouts["S21"].update(trailing_dims={"freq": vna.get_freqs()})
 ```
 
-`update` takes the same keyword names as `add_readout`; only `trailing_dims` (values only) can be updated for now. The dimension must already be registered, the length is checked, and nothing changes if the check fails. A run uses the values that are registered when it starts; a run that is already going, and runs already saved, keep theirs. A readout's `repr` and the run's `procedure.yaml` show each axis (name, unit, number of points, first and last value), so a forgotten update is easy to spot.
+`update` takes the same keyword names as `add_readout`; only `trailing_dims` can be updated for now, by dimension name: numbers for an axis, labels for layers (`update(trailing_dims={"component": ["I", "Q"]})` renames them). The dimension must already be registered, the length is checked, and nothing changes if the check fails. A run uses the values that are registered when it starts; a run that is already going, and runs already saved, keep theirs. A readout's `repr` and the run's `procedure.yaml` show each dimension (an axis's unit, number of points, first and last value; the labels and `data_units` of layers), so a forgotten update is easy to spot.
 
-If you register a dimension without `values`, the run stores none and warns; set them later with `update`. Trailing dimensions are also saved by `bench.save()`, and monitor runs store them (and units and `contains`) too.
+If you register a dimension without `values`, the run stores none and warns; set them later with `update`. Trailing dimensions are also saved by `bench.save()`, and monitor runs store them too.
+
+#### Migrating from `contains`
+
+`contains` was removed, and trailing dimensions are `TrailingDim` objects (as in zarro). The old forms raise `TypeError` with the line to write instead:
+
+| Before | Now |
+|--------|-----|
+| `contains=["X", "Y"]` | `trailing_dims=[TrailingDim("component", values=["X", "Y"])]` |
+| `contains=["f", "mag", "phase"], trailing_dims=[{"name": "freq", ...}]` | `trailing_dims=[TrailingDim("component", values=["f", "mag", "phase"]), TrailingDim("freq", unit="Hz", values=freqs)]` — every axis listed, in order |
+| `{"name": "freq", "unit": "Hz", "values": freqs}` | `TrailingDim("freq", unit="Hz", values=freqs)` |
+| `unit=["Hz", "dB", "deg"]` | `TrailingDim("component", values=[...], data_units=["Hz", "dB", "deg"])` |
+| `contains="transmission magnitude"` | nothing: the name, unit and trailing dimensions describe the readout |
+
+`Bench.load()` translates `bench.yaml` files saved in the old format and says so; save the bench again to update the file. Saved runs need nothing: zarro reads them.
 
 #### Virtual Readouts
 
@@ -407,8 +434,8 @@ A **VirtualReadout** computes a derived quantity from already-measured physical 
 
 ```python
 # Physical readout — the raw VNA sweep
-bench.add_readout("S21", kind="image", shape=(3, 1601),
-    get_func=vna.get_trace, contains=["f", "mag", "phase"])
+bench.add_readout("S21", kind="image", shape=(3, 1601), get_func=vna.get_trace,
+    trailing_dims=[TrailingDim("component", values=["f", "mag", "phase"])])
 
 # Virtual readout — fit resonance frequency from the raw trace
 def fit_resonance(data):
@@ -916,7 +943,7 @@ Every combination of procedure type, readout kind, and plot style is covered. Th
 |---------------|-----------|
 | `None` (default) | Not used for SCALAR; use whole array for TRACE live_trace |
 | `int` | Zero-based channel index |
-| `str` | Channel name, resolved via `readout.contains` |
+| `str` | Layer name, looked up in the readout's `TrailingDim("component", values=[...])` (which must be the first trailing axis) |
 | `[col1, col2, …]` | Multiple channels → one trace per channel on the same subplot |
 
 For `TRACE` shape `(N,)`: `y_col` indexes elements → one scalar per sweep point → line plot.
@@ -925,7 +952,7 @@ For `IMAGE` shape `(N_ch, N_pts)`: `y_col` indexes the channel (first) axis → 
 ```python
 # Lock-in returning [X, Y] as TRACE shape (2,) — plot X component only
 bench.add_readout("lockin", kind="trace", shape=(2,),
-    contains=["X", "Y"], get_func=lockin.read_xy)
+    trailing_dims=[TrailingDim("component", values=["X", "Y"])], get_func=lockin.read_xy)
 
 plotter = LivePlotter([PlotSpec(x="Vgt", y="lockin", y_col="X")])
 
@@ -934,7 +961,7 @@ plotter = LivePlotter([PlotSpec(x="Vgt", y="lockin", y_col=["X", "Y"])])
 
 # VNA returning (freq, mag, phase) as IMAGE shape (3, N_freq) — live spectrum
 bench.add_readout("vna", kind="image", shape=(3, 1601),
-    contains=["freq", "mag", "phase"], get_func=vna.get_trace)
+    trailing_dims=[TrailingDim("component", values=["freq", "mag", "phase"])], get_func=vna.get_trace)
 
 plotter = LivePlotter([PlotSpec(x=flist, y="vna", y_col="mag")])
 ```
@@ -958,7 +985,7 @@ plotter = LivePlotter([
 
 # heatmap — TRACE readout, pick element by name per cell
 bench.add_readout("lockin", kind="trace", shape=(2,),
-    contains=["X", "Y"], get_func=lockin.read_xy)
+    trailing_dims=[TrailingDim("component", values=["X", "Y"])], get_func=lockin.read_xy)
 
 # Default update_every="sweep": one full row written per inner sweep
 plotter = LivePlotter([
@@ -1059,7 +1086,7 @@ plotter = LivePlotter([PlotSpec(x=flist, y="mag")])
 
 # IMAGE readout (freq, mag, phase) — select one channel with y_col
 bench.add_readout("S21", kind="image", shape=(3, 1601),
-    get_func=vna.get_trace, contains=["freq", "mag", "phase"])
+    get_func=vna.get_trace, trailing_dims=[TrailingDim("component", values=["freq", "mag", "phase"])])
 plotter = LivePlotter([PlotSpec(x=flist, y="S21", y_col="mag")])
 
 # Show magnitude and phase in separate subplots simultaneously
@@ -1083,7 +1110,7 @@ plotter = LivePlotter([PlotSpec(x="vna_power", y=flist, z="mag")])
 
 # IMAGE readout — pick the magnitude channel with z_col
 bench.add_readout("S21", kind="image", shape=(3, 1601),
-    get_func=vna.get_trace, contains=["freq", "mag", "phase"])
+    get_func=vna.get_trace, trailing_dims=[TrailingDim("component", values=["freq", "mag", "phase"])])
 plotter = LivePlotter([
     PlotSpec(x="vna_power", y=flist, z="S21", z_col="mag"),
 ])
@@ -1287,6 +1314,146 @@ plotter = DashPlotter(
 #### Snapshot
 
 The **Snapshot** button in the header captures the full browser page (plots, header, and rail) as a PNG and downloads it immediately. No server-side dependencies — the capture runs entirely in the browser via `html2canvas`.
+
+### Step 8: Following a Run in the Live Viewer
+
+The **live viewer** is a separate program that plots your experiment while it runs. Your notebook or script keeps owning the bench and running the experiment; the viewer is a second window that only *listens*. It never reads files, so it costs the experiment nothing and keeps working when the notebook is busy.
+
+There are three things to do, in this order (the order does not matter, the viewer connects by itself):
+
+```python
+# doc-test
+bench.serve()                                   # in your notebook or script, once per session
+
+proc = Procedure(name="gate_sweep", bench=bench,
+                 sweeps=[Sweep("Vgt", np.linspace(0, 1, 101))], readouts=["signal"])
+ExperimentRunner().run(proc)                    # the viewer follows it; no plotter argument needed
+```
+
+```bash
+orchid-viewer                                   # in a terminal; opens http://127.0.0.1:8054
+```
+
+`bench.serve()` starts a small server inside your process (see [Architecture](#live-endpoint-and-viewer)). From then on **every run of that bench is streamed to the viewer**: sweeps, monitors, successful or not. If you run an experiment without calling `bench.serve()`, orchid prints a one-line hint the first time.
+
+> **Not seeing `orchid-viewer`?** The command is created when the package is installed. After updating orchid run `pip install -e . --no-deps` once, or use `python -m orchid.viewer`, which does the same thing.
+
+#### What the viewer remembers
+
+| Situation | What you see |
+|-----------|--------------|
+| Viewer started before the experiment | "Waiting for a run", then the run appears by itself |
+| Viewer started in the middle of a run | The whole run so far, then it keeps following |
+| Run finished | Its plots stay until the *next* run starts |
+| Notebook restarted or `stop_serving()` | "Not connected", the last run stays on screen; the viewer reconnects when the endpoint is back |
+| Viewer restarted | The last run is gone (the viewer keeps runs in memory only); the layout is not (see below) |
+
+The viewer shows **one run at a time** and never browses old data. Use [`BrowseApp`](#browseapp) or the zarro reader for saved runs.
+
+#### A tour of the page
+
+```
+┌ header: run · data folder · progress / time left · elapsed · status · Stop · Appearance ┐
+├────────────┬─────────────────────────────────────────────────┬──────────────────────────┤
+│ left rail  │  plots (1 or 2 columns)                         │ right rail               │
+│  Plots     │   current (A)            spectrum (dB)          │  Info | Events           │
+│  + Add plot│   ┌───────────┐          ┌───────────┐          │  Now      x = 0.5 V · 6/9│
+│  list      │   │           │          │           │          │  Readouts current 1.87 nA│
+│  form      │   └───────────┘          └───────────┘          │  Measurement schema      │
+│  Layout    │   z ☑ latest             z ☑ latest             │  ...                     │
+└────────────┴─────────────────────────────────────────────────┴──────────────────────────┘
+```
+
+**Header.** The run's name and data folder, progress (`123 / 400 points · 31% · ~00:42 left` for a sweep, `96 samples · 00:12 of 00:40` for a monitor), elapsed time, a status (*Running, Done, Stopped, Failed, Interrupted, Not connected*), the **Stop** button and the theme picker (the same five themes as `DashPlotter`). When the connection is lost the clock freezes at the last update.
+
+**Stop.** One click asks the experiment to stop. The button reads *Stopping…* until the current point (or monitor sample) is done, then *Stopped*. The data measured so far is saved in every write mode and the run is recorded with `status: "stopped"`. Stop is disabled when nothing is running or the connection is lost.
+
+**Plots.** A new run starts with default plots: a line (one sweep axis) or a heatmap (two or more axes) per scalar readout, the current trace of a trace readout, a time series per scalar of a monitor, at most six. You can change them freely, see the next section.
+
+**Right rail, Info.** *Now* (where the sweep is: value and `i/n` per axis), *Readouts* (the latest value of every scalar readout; "Choose readouts shown" hides some), and the **measurement schema**: name, type, grid size, start time, estimated duration, write mode, scan order, tags, every axis (points, range, unit), every readout (kind, shape, unit) with its trailing dimensions (an axis's points and range, the layers with their units, e.g. `mag (dB), phase (deg)`) and the controllers in use.
+
+#### Building your own plots
+
+Everything about the view is in the **left rail**. It is open on windows 1300 px wide or more and collapses to a thin strip on narrower ones; the « / » button changes that and the choice is remembered. It opens by itself while you add or edit a plot.
+
+* **＋ Add plot** opens a small form: plot type, readout, axes. **Edit** (in the list, or on a plot's own header) opens the same form for an existing plot; ✕ removes it.
+* **Layout:** one or two columns, and *Reset layout* to get the default plots back.
+
+| Plot type | Needs | Shows |
+|-----------|-------|-------|
+| **Line** | a scalar readout, one sweep axis | the readout against the axis |
+| **Heatmap** | a scalar readout, two sweep axes | the readout over the plane; the first axis is across, the second down |
+| **Current trace** | a trace readout | the trace at the chosen point |
+| **Trace map** | a trace readout, one sweep axis | the trace against the sweep axis (e.g. a spectrum against gate voltage) |
+| **Time series** | a scalar readout of a monitor run | the reading against time; the window can be *all samples*, 30 s, 1 min, 5 min or 30 min |
+
+One readout per plot. Image readouts cannot be plotted yet (they are listed in the schema).
+
+**Sliders and "latest".** In a scan with three or more axes every axis a plot does not show gets a *latest* checkbox. Ticked, the plot follows the newest point. Untick it and a slider appears, pinned where the latest point was; move it to look at another slice. The plot's title always says where the slice is, for example `B = 0.5 T · Vsd = 2 mV (latest)`.
+
+**Layouts are remembered per procedure name.** Every change is saved in `~/.orchid/viewer/` (or `$ORCHID_HOME/viewer/`), so the next run with the same name opens your plots. Plots that do not fit the new run (a readout or axis that is gone, a sweep plot for a monitor) are left out with a note; if none fit, the defaults are used. Hidden readouts in the rail are saved the same way.
+
+#### Monitor runs: the Events tab
+
+During a monitor run, every controller change you make (`bench["Vgt"] = 0.5`, from a hook or from the next notebook cell) is an **event**. The viewer shows them in two places:
+
+* a **strip above every monitor plot**: one marker per event (a diamond for a setpoint, ▲ for ON, ▽ for OFF), one colour per controller; hover for the value and time;
+* the **Events tab** of the right rail (the default tab for monitors): the log, newest first, with a filter *All / Setpoints / Toggles*.
+
+| Gesture | Effect |
+|---------|--------|
+| click a marker or a log row | select or deselect that event |
+| Shift + click a log row | select everything between the last clicked event and this one (in the filtered order) |
+| Esc, *Clear · Esc*, or a click on empty plot area | clear the selection |
+| hover a marker or a row | highlights the other one and shows the tooltip |
+
+Selected events get a **guide line** through every monitor plot and a **label chip** above the top monitor plot (up to three rows; more are counted as "+N more selected"). With two or more selected, a **compare panel** lists the reading at each event in time order and the change from the one before. *Settled* (the default) takes the median of the stretch after the event, up to the next event, which is the value the event led to; *At event* takes the sample nearest the event, which is mostly the value just before the response. The selection lives in your browser tab and is not shared. While the pointer is on the log, new events do not move the rows under it.
+
+#### Options, ports and the token
+
+```bash
+orchid-viewer --port 8055 --theme console --no-browser
+orchid-viewer --endpoint ws://127.0.0.1:9000 --token <token>
+```
+
+| Option | Default | Meaning |
+|--------|---------|---------|
+| `--port` | `8054` | port of the viewer's own web page |
+| `--endpoint` | `ws://127.0.0.1:$ORCHID_PORT` (8765) | where the bench is serving |
+| `--token` | read from `~/.orchid/token` | the endpoint's token |
+| `--theme` | `orchid` | `orchid`, `t1000`, `vitsoe`, `modern` or `console` |
+| `--no-browser` | off | do not open the page |
+
+On the bench side, `bench.serve(port=None, **options)` listens on **127.0.0.1 only**, on port 8765 unless you pass `port=` or set `ORCHID_PORT`. The first time it runs it creates a random token in `~/.orchid/token` (readable by you only); every viewer must present it, and pages from a web browser's other tabs are refused. Set `ORCHID_HOME` to keep these files somewhere else. Only one `bench.serve()` can hold a port; a second one fails with a message telling you so.
+
+#### Examples to try
+
+`examples/live_viewer_scenarios.py` runs simulated experiments built to exercise the viewer: 1D, 2D (snake), 3D with sliders, parametric axes, traces, images, monitors with events, a slow run to try Stop, a failing run, and a stress test. In one terminal:
+
+```bash
+python examples/live_viewer_scenarios.py list
+python examples/live_viewer_scenarios.py events        # or: cube, heatmap, long, playlist, ...
+```
+
+and `orchid-viewer` in another. Options: `--repeat`, `--speed 0.2`, `--quick`, `--stop-after 5`, `--wait 10`.
+
+#### Limits and troubleshooting
+
+* **Same machine only.** The endpoint listens on localhost. There is no remote viewer yet.
+* **One bench, one endpoint, one run at a time** in the viewer.
+* **Windows:** the exclusive port binding, the firewall prompt on the first `serve()`, and the permissions of the token file have not been verified there yet. macOS and Linux are tested.
+* The old `DashPlotter` still works. The viewer needs no `plotter=` argument; if you pass one anyway it runs next to the viewer.
+
+| What you see | Why, and what to do |
+|--------------|--------------------|
+| *Not connected. No endpoint found* | `bench.serve()` has not been called in the process that runs the experiment, or it is on another port. Print what it returned: `print(bench.serve().url)` and pass that to `--endpoint`. |
+| *The server refused the connection: wrong token* | The viewer read a different `~/.orchid/token` (another user, or another `ORCHID_HOME`). Give it the right one with `--token`. The viewer does not retry. |
+| `port 8765 is already in use` when serving | Another bench is serving on this machine, or an old session still is. Call `stop_serving()` there, or use `bench.serve(port=...)`. |
+| `orchid-viewer: command not found` | `pip install -e . --no-deps`, or use `python -m orchid.viewer`. |
+| The plots of an old run are still there | By design: the last run stays until the next one starts. |
+| A saved plot is missing, with a note | Its readout or axis is not in this run, so it was left out; add it again or *Reset layout*. |
+| Stop seems to do nothing | The experiment stops after the current point (or monitor sample). A long single readout delays it. |
+| The page misbehaves after upgrading orchid | Reload the browser tab; an open page keeps the old callbacks. |
 
 ---
 
@@ -2113,7 +2280,7 @@ readouts:
     attr: x
     shape: null
     unit: V
-    contains: null
+    trailing_dims: null
 ```
 
 #### Stubs — entries that need manual re-registration
@@ -2299,6 +2466,66 @@ panel.start()
 # Adjust Vgt in the browser → event line appears on the live plot
 ```
 
+### Live Viewer Recipes
+
+All of these assume `bench.serve()` has been called and `orchid-viewer` is running (see [Step 8](#step-8-following-a-run-in-the-live-viewer)).
+
+#### Watch a monitor and mark what you change
+
+```python
+# doc-test
+def nudge(sample_index, data):
+    if sample_index == 10:
+        bench["Vgt"] = 0.5                 # logged as an event, with the controller's unit
+    if sample_index == 30:
+        bench["Vbg"] = 1.0
+
+mon = MonitorProcedure(name="drift", bench=bench, readouts=["signal"],
+                       interval=0.05, duration=2, after_point=nudge)
+ExperimentRunner().run_monitor(mon)
+```
+
+Each change shows as a marker above the time series and as a row in the **Events** tab. Select two or more rows to compare the reading before and after, in *Settled* mode. To change controllers by hand while a monitor runs, start it with `run_monitor(mon, background=True)` and use the next notebook cell; `runner.stop_monitor()` (or the viewer's Stop button) ends it with status `"stopped"`.
+
+#### Look at slices of a 3D scan
+
+```python
+proc = Procedure(name="cube", bench=bench, readouts=["signal", "S21"], sweeps=[
+    Sweep("B",   np.linspace(0, 1, 5)),
+    Sweep("Vsd", np.linspace(-5, 5, 21)),
+    Sweep("Vgt", np.linspace(-1, 1, 41)),
+])
+```
+
+The default heatmap shows the plane of the newest point and follows it. Untick *latest* under a plot to pin an axis and move its slider, or add a **Trace map** of `S21` against `B`. Next time you run a procedure called `"cube"` your plots are there already.
+
+#### Use another port
+
+```python
+bench.serve(port=9000)
+```
+
+```bash
+orchid-viewer --endpoint ws://127.0.0.1:9000
+```
+
+or set `ORCHID_PORT=9000` in both places. Use this when two benches run on the same machine (only one can hold a port).
+
+#### Read the stream yourself
+
+```python
+# doc-test
+from orchid.endpoint.client import LiveClient
+
+with LiveClient() as client:                       # follows the endpoint on this machine
+    client.wait(lambda c: c.connection == "connected")
+    ExperimentRunner().run(proc)                   # or a run started anywhere else
+    client.wait(lambda c: c.run is not None and c.run.status is not None)
+    print(client.run.name, client.run.status, client.run.data("signal").shape)
+```
+
+`client.run` is a `LiveRun` that fills in as data arrives: the same arrays the saved vault ends up with (NaN where a point has not been measured yet).
+
 ---
 
 ## API Reference
@@ -2410,8 +2637,8 @@ A read-only measurement channel backed by a real instrument. Supply either `get_
 | `instrument` | `InstrumentAdapter` or `None` | `None`   | Instrument to read from. Used together with `attr`. |
 | `attr`       | `str` or `None`               | `None`   | Attribute name on the instrument. Used together with `instrument`. |
 | `shape`      | `tuple` or `None`             | `None`   | Required for `TRACE` and `IMAGE`       |
-| `unit`       | `str` or `None`               | `None`   | Physical unit                          |
-| `contains`   | `str`, `list[str]`, or `None` | `None`   | For `IMAGE` and `TRACE` readouts: list of column/element names (e.g. `["X", "Y"]` or `["f", "mag", "phase"]`) enabling `z_col`/`y_col` string lookup in `PlotSpec`. For `SCALAR`: optional plain string description. |
+| `unit`       | `str` or `None`               | `None`   | Physical unit of the data (one string)  |
+| `trailing_dims` | `list[TrailingDim]` or `None` | `None` | One `TrailingDim` per trailing axis, in order: axes (`unit`, numeric `values`) and layers (labels, `data_units`). See [Trailing dimensions](#trailing-dimensions-the-axes-inside-a-trace-or-image) |
 
 | Method                              | Description            |
 |-------------------------------------|------------------------|
@@ -2443,7 +2670,7 @@ A derived measurement channel computed from already-measured physical readout da
 | `transform` | `callable`                    | required   | `f(data: dict) -> Any`. May be a coroutine.   |
 | `shape`     | `tuple` or `None`             | `None`     | Required for `TRACE` and `IMAGE` output        |
 | `unit`      | `str` or `None`               | `None`     | Physical unit of the computed result           |
-| `contains`  | `str`, `list[str]`, or `None` | `None`     | Description of computed quantity               |
+| `trailing_dims` | `list[TrailingDim]` or `None` | `None`  | Axes and layers of a trace or image result, as for `PhysicalReadout` |
 
 | Method                                    | Description                       |
 |-------------------------------------------|-----------------------------------|
@@ -2453,8 +2680,8 @@ A derived measurement channel computed from already-measured physical readout da
 **Example — fit resonance frequency from VNA trace:**
 
 ```python
-bench.add_readout("S21", kind=DataKind.IMAGE, shape=(3, 1601),
-    get_func=vna.get_trace, contains=["f", "mag", "phase"])
+bench.add_readout("S21", kind=DataKind.IMAGE, shape=(3, 1601), get_func=vna.get_trace,
+    trailing_dims=[TrailingDim("component", values=["f", "mag", "phase"])])
 
 def fit_resonance(data):
     f   = data["S21"][0]   # frequency axis
@@ -2473,7 +2700,7 @@ bench.add_virtual_readout(
     kind=DataKind.TRACE,
     shape=(2,),
     unit="Hz",
-    contains=["resonance_freq", "linewidth"],
+    trailing_dims=[TrailingDim("component", values=["resonance_freq", "linewidth"])],
 )
 ```
 
@@ -2527,6 +2754,14 @@ Central container for the entire lab bench configuration.
 
 #### Methods
 
+**`serve(port=None, **options) -> EndpointServer`**
+
+Start the [live endpoint](#live-endpoint-and-viewer): viewers on this machine (`orchid-viewer`, or a `LiveClient`) can then follow every run of this bench. Listens on `127.0.0.1` only, on `port`, else `$ORCHID_PORT`, else 8765. Creates `~/.orchid/token` on first use. Calling it again while serving returns the same server. Raises `EndpointError` if the port is taken (for example by another bench that is serving). Options: `token=` (use this token instead of the saved one; it is not saved), `batch_interval=` (seconds to let a burst of points gather into one message, default 0.05). The returned server has `.url`, `.port`, `.token`, `.running` and `.close()`.
+
+**`stop_serving() -> None`**
+
+Stop the endpoint and disconnect its viewers. Every viewer is first sent what it has not been told yet (for up to 2 s), so a script that ends right after its run still delivers the end of it. Does nothing if not serving. At interpreter exit a serving bench is closed the same way.
+
 **`add_instrument(name, instrument, backend="auto", *, class_path=None, args=None, kwargs=None) -> InstrumentAdapter`**
 
 Register an instrument. `backend` can be `"auto"`, `"pymeasure"`, `"qcodes"`, or `"custom"`. Pass `args` and/or `kwargs` to record how the instrument was constructed — this enables `bench.save()` / `Bench.load()` to reconnect it automatically. `class_path` overrides the auto-detected fully-qualified class name (useful when the detected path is wrong).
@@ -2539,11 +2774,11 @@ Register a control parameter. `instrument` can be an `InstrumentAdapter` object 
 
 Register a virtual controller that fans out to all controllers in `gate_names` with weight 1.0 — equivalent to `add_virtual_controller(name, binding={g: 1.0 for g in gate_names})`. No readback — read individual bound controllers via `bench.controllers["name"].get()`. If `unit` is omitted it is inferred from bound controllers.
 
-**`add_readout(name, kind, get_func=None, instrument=None, attr=None, shape=None, unit=None, contains=None) -> PhysicalReadout`**
+**`add_readout(name, kind, get_func=None, instrument=None, attr=None, shape=None, unit=None, trailing_dims=None) -> PhysicalReadout`**
 
-Register a physical measurement readout. `kind` can be a `DataKind` enum or string (`"scalar"`, `"trace"`, `"image"`). Supply either `get_func` **or** `instrument + attr` (the latter is fully serializable by `bench.save()` / `Bench.load()`). `instrument` can be an `InstrumentAdapter` object or the string name of a registered instrument. For `IMAGE` and `TRACE` readouts, pass `contains` as a `list[str]` of column/element names to enable named `y_col`/`z_col` string lookup in `PlotSpec`.
+Register a physical measurement readout. `kind` can be a `DataKind` enum or string (`"scalar"`, `"trace"`, `"image"`). Supply either `get_func` **or** `instrument + attr` (the latter is fully serializable by `bench.save()` / `Bench.load()`). `instrument` can be an `InstrumentAdapter` object or the string name of a registered instrument. `trailing_dims` is a list of `TrailingDim`, one per trailing axis in order (see [Trailing dimensions](#trailing-dimensions-the-axes-inside-a-trace-or-image)); layer labels in a `"component"` dimension enable named `y_col`/`z_col` lookup in `PlotSpec`. `unit` is one string. `contains=`, dicts in `trailing_dims` and a list `unit` were removed and raise `TypeError` with the replacement.
 
-**`add_virtual_readout(name, sources, transform, *, kind=DataKind.SCALAR, shape=None, unit=None, contains=None) -> VirtualReadout`**
+**`add_virtual_readout(name, sources, transform, *, kind=DataKind.SCALAR, shape=None, unit=None, setup=None, trailing_dims=None) -> VirtualReadout`**
 
 Register a derived readout computed from physical readout data. `sources` is a list of physical readout names whose measured data is passed to `transform` as a dict. `transform` must be `f(data: dict) -> Any` (coroutine functions are supported). All sources must be `PhysicalReadout` entries — virtual-to-virtual chaining is not supported. When used in a procedure, every source must also appear in `proc.readouts`; the runner validates this at setup time. The transform cannot be serialized by `bench.save()` — a stub is written and a warning is emitted.
 
@@ -2888,7 +3123,7 @@ Describes one subplot in a `LivePlotter`.
 | `x`           | `str` or `array-like`              | required  | **str**: sweep parameter name, readout name, or `"_time"` (monitor). **array**: fixed axis values (e.g. frequency list) — triggers `live_trace` auto-detection. |
 | `y`           | `str`, `list[str]`, or `array-like`| required  | **str**: readout name. **list[str]**: multiple readout names overlaid on one subplot. **array**: fixed axis values (e.g. frequency list) — triggers `trace_heatmap` auto-detection. Heatmap: outer sweep parameter name (string). |
 | `z`           | `str` or `None`                    | `None`    | Readout name for color values. Required for `"heatmap"` and `"trace_heatmap"`. |
-| `z_col`       | `int`, `str`, or `None`            | `None`    | Column selector for the color (z) axis. `int` = zero-based index. `str` = column name looked up in `readout.contains`. `None` behaviour depends on context: ignored for `SCALAR`; uses the whole 1D array for `TRACE trace_heatmap`; defaults to column `0` for `TRACE heatmap`; required for `IMAGE` readouts (selects one channel/row). |
+| `z_col`       | `int`, `str`, or `None`            | `None`    | Column selector for the color (z) axis. `int` = zero-based index. `str` = layer name looked up in the readout's `"component"` trailing dimension. `None` behaviour depends on context: ignored for `SCALAR`; uses the whole 1D array for `TRACE trace_heatmap`; defaults to column `0` for `TRACE heatmap`; required for `IMAGE` readouts (selects one channel/row). |
 | `plot_type`   | `str`                              | `"auto"`  | `"line"`, `"heatmap"`, `"live_trace"`, `"trace_heatmap"`, or `"auto"` (infer from types of `x` and `y`). |
 | `update_every`| `str`                              | `"sweep"` | `"point"`, `"sweep"`, or `"plane"`               |
 | `update_func` | `callable` or `None`               | `None`    | Custom `(fig_dict, index, data) -> None`         |
@@ -3278,6 +3513,75 @@ No `dash-daq` required.
 
 ---
 
+### Live Viewer (orchid-viewer)
+
+```bash
+orchid-viewer [--port PORT] [--endpoint URL] [--token TOKEN] [--theme THEME] [--no-browser]
+python -m orchid.viewer ...            # the same, without the installed command
+```
+
+A web page (default `http://127.0.0.1:8054`) that follows the runs of a bench that called [`bench.serve()`](#bench). See [Step 8](#step-8-following-a-run-in-the-live-viewer) for the tour.
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--port` | `8054` | Port of the viewer's web page |
+| `--endpoint` | `ws://127.0.0.1:$ORCHID_PORT` (8765) | The bench's endpoint |
+| `--token` | contents of `~/.orchid/token` | The endpoint's token |
+| `--theme` | `orchid` | `orchid`, `t1000`, `vitsoe`, `modern`, `console` |
+| `--no-browser` | off | Do not open the page |
+
+| Environment variable | Meaning |
+|----------------------|---------|
+| `ORCHID_PORT` | Port of the endpoint, for `bench.serve()` and for the viewer (default 8765) |
+| `ORCHID_HOME` | Folder for orchid's per-user files (default `~/.orchid`) |
+
+| File | Written by | Content |
+|------|-----------|---------|
+| `~/.orchid/token` | `bench.serve()` (first time) | The random token viewers must present (mode 0600) |
+| `~/.orchid/viewer/<name>-<hash>.json` | the viewer | The plot layout, column count and hidden readouts of one procedure name |
+
+#### Plot types and what they need
+
+| `kind` | Readout | Axes | Notes |
+|--------|---------|------|-------|
+| `line` | scalar | 1 | other axes: slider or *latest* |
+| `heatmap` | scalar | 2 | first axis across, second down |
+| `trace` | trace | 0 | the trace at the chosen point |
+| `trace_map` | trace | 1 | trace against the axis |
+| `monitor` | scalar | 0 | monitor runs only; window all / 30 s / 1 min / 5 min / 30 min |
+
+### LiveClient
+
+```python
+from orchid.endpoint.client import LiveClient
+```
+
+The viewer's connection to an endpoint, usable on its own. It connects in a background thread, reconnects by itself (with back-off), and keeps the last run in `client.run` while disconnected.
+
+| Argument | Type | Default | Description |
+|----------|------|---------|-------------|
+| `url` | `str` | `ws://127.0.0.1:$ORCHID_PORT` | The endpoint |
+| `token` | `str` | read from `~/.orchid/token` | The endpoint's token |
+| `role` | `str` | `"viewer"` | `"viewer"` or `"panel"` |
+| `reconnect` | `bool` | `True` | Reconnect after a lost connection |
+| `retry_delay`, `max_retry_delay` | `float` | `0.5`, `5.0` | Back-off between attempts, in seconds |
+
+| Attribute | Description |
+|-----------|-------------|
+| `run` | The current `LiveRun`, or `None` before the first run |
+| `connection` | `"connecting"`, `"connected"` or `"disconnected"` |
+| `info` | The server's greeting (`orchid_version`, `run_state`) |
+| `error` | The last problem worth showing, or `None` |
+| `version`, `last_update` | A counter that grows with every change, and when something last arrived |
+
+| Method | Description |
+|--------|-------------|
+| `start()` / `close()` | Start or stop the background thread (also a context manager) |
+| `wait(predicate, timeout=10.0)` | Block until `predicate(client)` is true (checked after every change); `False` on timeout |
+| `send_stop()` | Ask the experiment to stop; `False` if not connected |
+
+`LiveRun` (in `orchid.endpoint.state`) has `kind` (`"sweep"` or `"monitor"`), `name`, `axes`, `readouts`, `shape`, `status` (`None` while running, then `"completed"`, `"stopped"`, `"error"` or `"interrupted"`), `done`, `total`, `last_index`, `events`, `data(name)` (the readout's array, NaN where not measured yet), `time` (monitor timestamps) and `written` (a sweep's mask of measured points). Hold `run.lock` while reading arrays that are still being filled.
+
 ### WriteMode
 
 ```python
@@ -3636,3 +3940,23 @@ Live plotting (optional, passed to runner as plotter=...):
                                    no zarr needed,
                                    loads figure.json.gz)
 ```
+
+### Live endpoint and viewer
+
+```
+  your process (notebook / script)                      another process
+ ┌──────────────────────────────────────────┐        ┌─────────────────────────────┐
+ │ ExperimentRunner ──► Publisher            │        │ orchid-viewer (Dash page)   │
+ │   (plotter interface   │  LiveRun state   │  WS    │   ViewerState (layouts)     │
+ │    + begin/end)        ▼  + one cursor    │◄──────►│   LiveClient ─► LiveRun     │
+ │                  EndpointServer           │ 127.0.0.1   (same arrays, rebuilt   │
+ │   bench.serve()  token, 1 thread/viewer   │        │    from the messages)       │
+ └──────────────────────────────────────────┘        └─────────────────────────────┘
+```
+
+* **The publisher is a plotter.** `bench.serve()` gives the bench a `Publisher`, and the runner drives it through the same interface a `DashPlotter` uses (plus `begin()` and `end(status)`), next to any plotter you pass. It keeps the run in a `LiveRun`: arrays filled with NaN and a mask of the points written for a sweep, growing arrays for a monitor, the events, and the schema. It never raises into the experiment: if it fails it warns once and goes quiet for the rest of the run.
+* **Cursors, not queues.** Each connected viewer is a cursor into the run's state. A slow or stuck viewer finds, on its next turn, everything that changed meanwhile (or a full snapshot); it can neither slow the experiment nor grow a backlog.
+* **The stream equals the vault.** The arrays a viewer rebuilds from the messages are identical to what the run saves, in every write mode, for snake scans, 3D scans, monitors, and runs that are stopped, fail or are interrupted. A test per case compares them.
+* **Wire format.** WebSocket on localhost. JSON text frames for control messages and events; one binary frame for messages that carry arrays: `[4-byte header length][JSON header][raw little-endian arrays]`. No pickle. Messages: `hello` (token, role), `stop`, `resync` from the viewer; `hello_ok`, `error`, `run_started`, `snapshot`, `points`, `monitor_samples`, `event`, `run_finished` from the endpoint. A gap in the sequence numbers makes the viewer ask for a `resync`.
+* **Access.** A random token in `~/.orchid/token`, compared in constant time; connections that carry a web `Origin` are refused; the listening socket is exclusive, so a second endpoint on the port fails clearly.
+* **Viewer state.** The plots and layouts live in the viewer process (`ViewerState`), shared by every open browser tab and saved per procedure name; the event selection and the window size live in the browser tab.

@@ -99,6 +99,21 @@ Data kept when a run ends early
     Add test_runner_early_end.py (26 cases: Stop, error and Ctrl+C in all write modes, snake, 3D,
     monitor). The stop case of test_endpoint_equivalence.py now expects the vault to equal the live view.
 
+Live viewer, in short (2026.11.28)
+
+What you get: call bench.serve() once, start `orchid-viewer`, and every run of that bench (sweeps and monitors) is
+followed in a separate window, now or later, from the same machine. Build your own plots in the left rail (line,
+heatmap, current trace, trace map, time series), pin slices of a 3D scan, press Stop (the run is saved as "stopped"),
+see progress and time left, the latest values and the measurement schema; for monitors, select the controller
+changes you made and compare the reading before and after. Layouts are remembered per procedure name.
+To upgrade: pip install -e . --no-deps once (creates the orchid-viewer command and installs websockets);
+python -m orchid.viewer works without it. Start with docs/orchid.md, "Step 8", and examples/live_viewer_scenarios.py.
+Behaviour changes outside the viewer: a monitor ended by stop_monitor() is now saved with status "stopped"
+(was "completed"); buffered write modes now save the partial row / plane / run when a run is stopped, fails or is
+interrupted; snake scans are stored aligned with their coordinates (vault_layout 2).
+Not verified yet: Windows (exclusive port binding, firewall prompt, token file permissions). Not supported yet:
+a viewer on another machine, browsing earlier runs, plotting image readouts.
+
 Live endpoint and viewer, step by step (bench.serve() and orchid-viewer work, with a plot builder, Stop and a rail)
 
 1. endpoint/protocol.py
@@ -224,4 +239,55 @@ Live endpoint and viewer, step by step (bench.serve() and orchid-viewer work, wi
 26. tests
     left rail open / collapsed rule and plot summaries (test_viewer_rail, test_viewer_panels); the rail, its toggle,
     plot list, list buttons and the first-page layout in test_viewer_app.
+27. docs, README, examples
+    docs/orchid.md: Step 8 (the viewer: tour, plot builder, events, options, limits, troubleshooting), live viewer
+    recipes, Bench.serve / stop_serving, the orchid-viewer command, LiveClient, and the architecture of the endpoint.
+    README: a Live viewer section. examples/README.md lists every example; examples/example_1d_sweep.py was
+    written against an API that no longer exists and is rewritten (it runs again).
+28. tests
+    test_docs: the snippets marked "# doc-test" in the docs are executed, the options, defaults, themes and
+    environment variables the docs state are checked against the real command, every link of the new sections
+    resolves, and the examples table matches the files and scenarios.
+
+Changes made on 2026.11.29
+TrailingDim replaces contains and dict trailing_dims (follows zarro's change; breaking)
+
+What changes for you: a readout's trailing axes are a list of TrailingDim objects, one per trailing axis, in order,
+and contains= is gone. Layers are a dimension named "component" with labels as values, and per-layer units are its
+data_units. The readout's unit is one string.
+    contains=["X", "Y"]                       ->  trailing_dims=[TrailingDim("component", values=["X", "Y"])]
+    contains=[...], trailing_dims=[{freq}]    ->  trailing_dims=[TrailingDim("component", values=[...]),
+                                                                  TrailingDim("freq", unit="Hz", values=freqs)]
+    {"name": "freq", "unit": "Hz", ...}       ->  TrailingDim("freq", unit="Hz", values=freqs)
+    unit=["Hz", "dB", "deg"]                  ->  TrailingDim("component", values=[...], data_units=["Hz", "dB", "deg"])
+    contains="a description"                  ->  nothing
+The old forms raise TypeError with the line to write. from orchid import TrailingDim (the same class as zarro's).
+Needs the zarro with TrailingDim (newer than 0.2.4).
+
+1. controller.py
+    _TrailingDims holds TrailingDim objects (copied at registration), validated at add_readout with zarro's own
+    ReadoutSpecs rules (sizes, data_units, distinct names, not more dims than axes; fewer describe the first axes).
+    The layer-axis special case is gone: every axis is listed. Layers may be on any trailing axis. update() takes
+    labels for a layer dimension too. repr and procedure.yaml show layers (labels, data_units) as well as axes.
+    contains removed from PhysicalReadout and VirtualReadout.
+2. bench.py
+    add_readout / add_virtual_readout: trailing_dims=list[TrailingDim], unit=str; contains=, dicts and list units
+    raise TypeError with the replacement. save() writes {name, unit, data_units, values} per dimension and no contains.
+    load() translates files saved before (contains list -> "component" dimension, list unit and "units" ->
+    data_units, a contains string is dropped) and prints which readouts it translated.
+3. runner.py
+    _readout_specs passes the TrailingDim list to zarro (without this every run failed with the new zarro).
+4. endpoint/
+    Protocol version 2: a readout's trailing dims carry data_units (was units) and readouts have no contains.
+    A viewer that meets an endpoint of another orchid version now says so and stops retrying.
+5. viewer/rail.py, plotting/_spec.py
+    The schema shows layers with their units ("2 pts · mag (dB), phase (deg)"). PlotSpec y_col / z_col names are
+    looked up in the "component" dimension, which must be the first trailing axis for this plotter.
+6. docs, examples
+    docs/orchid.md: readouts, trailing dimensions (TrailingDim arguments), "Migrating from contains", the readout
+    reference and y_col / z_col. examples/live_viewer_scenarios.py and demo_plot_scenarios.py use TrailingDim.
+7. tests
+    test_trailing_dims rewritten (TypeErrors with replacements, layers anywhere, data_units in the vault and
+    to_xarray, fewer dims than axes, label updates, save/load and old-file translation); endpoint tests check
+    data_units on the wire and the version mismatch; plotting mocks describe layers with TrailingDim.
 

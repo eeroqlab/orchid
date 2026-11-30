@@ -36,10 +36,9 @@ def live_run_from_procedure(proc) -> LiveRun:
     for name in proc.readouts:
         rd = proc.bench.readouts[name]
         dims = tuple(
-            TrailingDim(d["name"], d.get("unit"), d.get("units"), d.get("values"))
-            for d in (rd.schema_trailing_dims(warn=False) or [])
+            TrailingDim(d.name, d.unit, d.data_units, d.values) for d in (rd.schema_trailing_dims(warn=False) or [])
         )
-        readouts.append(ReadoutInfo(name, rd.kind.value, tuple(rd.shape or ()), rd.unit, rd.contains, dims))
+        readouts.append(ReadoutInfo(name, rd.kind.value, tuple(rd.shape or ()), rd.unit, dims))
     common = dict(run_id=uuid.uuid4().hex[:12], name=proc.name, tags=list(proc.tags), readouts=readouts)
     if isinstance(proc, MonitorProcedure):
         return LiveRun(kind="monitor", estimated_duration=proc.duration, **common)

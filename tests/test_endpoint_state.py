@@ -20,8 +20,8 @@ def readouts():
         ReadoutInfo("s", "scalar", (), unit="A"),
         ReadoutInfo("tr", "trace", (5,), unit="dB",
                     trailing_dims=(TrailingDim("freq", "Hz", values=FREQ),)),
-        ReadoutInfo("img", "image", (3, 5), unit="a.u.", contains=["f", "mag", "phase"],
-                    trailing_dims=(TrailingDim("component", values=["f", "mag", "phase"]),
+        ReadoutInfo("img", "image", (3, 5), unit="a.u.",
+                    trailing_dims=(TrailingDim("component", values=["f", "mag", "phase"], data_units=["Hz", "dB", "deg"]),
                                    TrailingDim("freq", "Hz", values=FREQ))),
     ]
 
@@ -128,10 +128,10 @@ class TestStartedMessage:
         assert viewer.shape == (3, 4) and viewer.controllers_in_use == ["x", "y"]
         np.testing.assert_array_equal(viewer.axes["y"].values, run.axes["y"].values)
         assert viewer.axes["x"].unit == "V" and viewer.axes["y"].dim == 1
-        assert viewer.readouts["img"].contains == ["f", "mag", "phase"]
         dims = viewer.readouts["img"].trailing_dims
         assert [d.name for d in dims] == ["component", "freq"]
         assert list(dims[0].values) == ["f", "mag", "phase"] and dims[1].unit == "Hz"
+        assert dims[0].data_units == ["Hz", "dB", "deg"] and dims[1].data_units is None
         np.testing.assert_allclose(dims[1].values, FREQ)
         assert viewer.readouts["s"].unit == "A" and viewer.readouts["s"].shape == ()
 
@@ -141,7 +141,8 @@ class TestStartedMessage:
         assert "trailing/img/freq" in message.arrays and "trailing/tr/freq" in message.arrays
         assert "axis/x" in message.arrays and "axis/y" in message.arrays
         component = [r for r in message.fields["readouts"] if r["name"] == "img"][0]["trailing_dims"][0]
-        assert component["values"] == ["f", "mag", "phase"]
+        assert component["values"] == ["f", "mag", "phase"] and component["data_units"] == ["Hz", "dB", "deg"]
+        assert "contains" not in [r for r in message.fields["readouts"] if r["name"] == "img"][0]
 
     def test_a_monitor_round_trips_too(self):
         viewer = viewer_from(monitor())

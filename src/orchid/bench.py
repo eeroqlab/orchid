@@ -9,6 +9,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+import numpy as np
+from zarro import TrailingDim
+
 from .instrument import InstrumentAdapter
 from .controller import (
     DataKind, Controller, ControllerBase, PhysicalController, VirtualController,
@@ -37,15 +40,67 @@ def _func_source(func) -> str | None:
         return repr(func)
 
 
-def _dims_for_yaml(dims: list[dict] | None) -> list[dict] | None:
-    """Readout trailing_dims with their numpy values turned into plain lists."""
+def _dims_for_yaml(dims: list[TrailingDim] | None) -> list[dict] | None:
+    """Trailing dimensions as plain YAML: name, and unit / data_units / values where they are set."""
     if dims is None:
         return None
-    return [
-        {**{k: v for k, v in d.items() if k != "values"},
-         "values": None if d["values"] is None else d["values"].tolist()}
-        for d in dims
-    ]
+    out = []
+    for d in dims:
+        entry: dict = {"name": d.name}
+        if d.unit is not None:
+            entry["unit"] = d.unit
+        if d.data_units is not None:
+            entry["data_units"] = list(d.data_units)
+        if d.values is not None:
+            entry["values"] = list(d.values) if isinstance(d.values, list) else np.asarray(d.values, dtype=float).tolist()
+        out.append(entry)
+    return out
+
+
+def _saved_axes(rcfg: dict) -> tuple[str | None, list[TrailingDim] | None, bool]:
+    """The unit and trailing dimensions of a saved readout, and whether the file used the old format.
+
+    Files saved before dimensions were TrailingDim objects described layers with ``contains`` (a list of
+    labels, with the dimensions after the layer axis in ``trailing_dims``), per-layer units as a list
+    ``unit``, and ``units`` instead of ``data_units``; a ``contains`` string was only a description.
+    """
+    unit, contains, raw = rcfg.get("unit"), rcfg.get("contains"), rcfg.get("trailing_dims")
+    old = contains is not None or isinstance(unit, list) or any(isinstance(d, dict) and "units" in d for d in raw or [])
+    dims = []
+    for entry in raw or []:
+        entry = dict(entry)
+        if "units" in entry:
+            entry["data_units"] = entry.pop("units")
+        dims.append(entry)
+    shape = tuple(rcfg.get("shape") or ())
+    if isinstance(contains, list) and shape and shape[0] == len(contains) and not any(d.get("name") == "component" for d in dims):
+        dims.insert(0, {"name": "component", "values": list(contains)})
+    if isinstance(unit, list):
+        layer = next((d for d in dims if d.get("name") == "component"), None)
+        if layer is not None and layer.get("data_units") is None and len(unit) == len(layer.get("values") or []):
+            layer["data_units"] = list(unit)
+        unit = None
+    if raw is None and not dims:
+        return unit, None, old
+    return unit, [TrailingDim(d["name"], unit=d.get("unit"), data_units=d.get("data_units"), values=d.get("values"))
+                  for d in dims], old
+
+
+def _refuse_contains(where: str, name: str, contains) -> None:
+    """``contains`` was removed: say what to write instead."""
+    if isinstance(contains, (list, tuple)):
+        raise TypeError(
+            f"{where}({name!r}): contains was removed. Name the layers as a trailing dimension: "
+            f"trailing_dims=[TrailingDim(\"component\", values={list(contains)!r}), ...] "
+            "(one TrailingDim per trailing axis, in order; from orchid import TrailingDim)"
+        )
+    raise TypeError(
+        f"{where}({name!r}): contains was removed, and a description has no replacement: "
+        "the readout's name, unit and trailing_dims describe it"
+    )
+
+
+_REMOVED = object()      # default of the removed `contains` argument, to recognise it was given
 
 
 @dataclass
@@ -353,9 +408,9 @@ class Bench:
         instrument: "InstrumentAdapter | str | None" = None,
         attr: str | None = None,
         shape: tuple[int, ...] | None = None,
-        unit: str | list[str] | None = None,
-        contains: str | list[str] | None = None,
-        trailing_dims: list[dict] | None = None,
+        unit: str | None = None,
+        trailing_dims: list[TrailingDim] | None = None,
+        contains=_REMOVED,
     ):
         """Register a measurement readout.
 
@@ -378,20 +433,26 @@ class Bench:
         shape : tuple, optional
             Trailing shape for trace/image readouts.
         unit : str, optional
-            Physical unit.
-        contains : str, optional
-            Description of what is measured.
-        trailing_dims : list of dict, optional
-            The axes of a trace or image readout, one entry per trailing axis, e.g.
-            ``[{"name": "freq", "unit": "Hz", "values": freqs}]``. They are stored with
-            each run. After changing the instrument (center, span), change the values
-            without registering again::
+            Physical unit of the measured data. Layers with different units (a VNA's
+            magnitude and phase) give theirs as ``data_units`` of the layer dimension.
+        trailing_dims : list of TrailingDim, optional
+            The axes of a trace or image readout, one :class:`TrailingDim` per trailing axis,
+            in order (fewer entries describe the first axes)::
+
+                trailing_dims=[TrailingDim("component", values=["mag", "phase"], data_units=["dB", "deg"]),
+                               TrailingDim("freq", unit="Hz", values=freqs)]
+
+            They are stored with each run. After changing the instrument (center, span),
+            change the values without registering again::
 
                 bench.readouts["S21"].update(trailing_dims={"freq": freqs})
 
-            If ``contains`` is a list of layer names, the layer axis is added
-            automatically and is not listed here.
+        contains :
+            Removed: layers are a ``TrailingDim("component", values=[...])``. Giving it raises
+            ``TypeError`` with the line to write instead.
         """
+        if contains is not _REMOVED:
+            _refuse_contains("add_readout", name, contains)
         if isinstance(kind, str):
             kind = DataKind(kind)
         if isinstance(instrument, str):
@@ -404,7 +465,6 @@ class Bench:
             attr=attr,
             shape=shape,
             unit=unit,
-            contains=contains,
             trailing_dims=trailing_dims,
         )
         self.readouts[name] = readout
@@ -418,9 +478,9 @@ class Bench:
         kind: DataKind | str = DataKind.SCALAR,
         shape: tuple[int, ...] | None = None,
         unit: str | None = None,
-        contains: str | list[str] | None = None,
         setup: Callable[[], None] | None = None,
-        trailing_dims: list[dict] | None = None,
+        trailing_dims: list[TrailingDim] | None = None,
+        contains=_REMOVED,
     ) -> VirtualReadout:
         """Register a derived readout computed from physical readout data.
 
@@ -449,8 +509,6 @@ class Bench:
             Trailing shape for trace/image outputs. Required for non-scalar.
         unit : str, optional
             Physical unit of the computed result.
-        contains : str or list of str, optional
-            Description of the computed quantity.
         setup : callable or None, optional
             Zero-argument callable (sync or async) invoked by the runner
             **before** the sources are re-read for this virtual readout.
@@ -462,8 +520,10 @@ class Bench:
 
                 bench.add_virtual_readout("res_fit", ..., setup=narrow_span)
 
-        trailing_dims : list of dict, optional
+        trailing_dims : list of TrailingDim, optional
             Axes of a trace or image result, as for :py:meth:`add_readout`.
+        contains :
+            Removed, as for :py:meth:`add_readout`.
 
         Returns
         -------
@@ -486,6 +546,8 @@ class Bench:
                 unit="dB",
             )
         """
+        if contains is not _REMOVED:
+            _refuse_contains("add_virtual_readout", name, contains)
         if isinstance(kind, str):
             kind = DataKind(kind)
         missing = [s for s in sources if s not in self.readouts]
@@ -506,7 +568,6 @@ class Bench:
             transform=transform,
             shape=shape,
             unit=unit,
-            contains=contains,
             setup=setup,
             trailing_dims=trailing_dims,
         )
@@ -906,7 +967,6 @@ class Bench:
                 "kind": str(ro.kind),
                 "shape": list(ro.shape) if ro.shape is not None else None,
                 "unit": ro.unit,
-                "contains": ro.contains,
                 "trailing_dims": _dims_for_yaml(ro.trailing_dims),
             }
             if isinstance(ro, VirtualReadout):
@@ -1134,7 +1194,12 @@ class Bench:
                 break
 
         # ── readouts ──────────────────────────────────────────────────
+        old_format = []
         for rname, rcfg in config.get("readouts", {}).items():
+            unit, dims, was_old = _saved_axes(rcfg)
+            if was_old:
+                old_format.append(rname)
+            rcfg = {**rcfg, "unit": unit, "trailing_dims": _dims_for_yaml(dims)}
             if rcfg.get("virtual"):
                 bench._stubs[rname] = {
                     "kind": "readout",
@@ -1179,10 +1244,12 @@ class Bench:
                 instrument=instr_name,
                 attr=attr,
                 shape=tuple(raw_shape) if raw_shape is not None else None,
-                unit=rcfg.get("unit"),
-                contains=rcfg.get("contains"),
-                trailing_dims=rcfg.get("trailing_dims"),
+                unit=unit,
+                trailing_dims=dims,
             )
+        if old_format:
+            print(f"Bench.load: {', '.join(old_format)} saved in the old format (contains / list units / units) "
+                  "were translated to TrailingDim; call bench.save() again to update the file.")
 
         # ── gate arrays ───────────────────────────────────────────────
         for ga_name, ga_cfg in config.get("gate_arrays", {}).items():

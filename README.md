@@ -17,6 +17,7 @@ Orchid connects your lab instruments (pymeasure, qcodes, or custom drivers) to a
 - **Custom hooks** — inject logic before/after experiments, sweeps, and measurement points
 - **Async support** — both sync and async instrument drivers
 - **Live plotting** — real-time Dash browser window with themes, sweep rail, and snapshot (line, heatmap, multi-trace, custom)
+- **Live viewer** — `bench.serve()` and `orchid-viewer`: a separate window that follows every run, with a plot builder, saved layouts, Stop, progress and time left, the measurement schema, and controller-change events for monitors
 - **Configurable error handling** — stop, retry+skip, or ignore
 - **Automatic data saving** — Zarr v3 (via zarro) with metadata YAML
 - **Live snapshot** — `ctx.snapshot()` prints a formatted table of all current values
@@ -25,7 +26,7 @@ Orchid connects your lab instruments (pymeasure, qcodes, or custom drivers) to a
 
 ```bash
 pip install -e ./zarro    # data backend
-pip install -e .          # orchid
+pip install -e .          # orchid (also installs the orchid-viewer command)
 ```
 
 ## Quick Start
@@ -73,6 +74,21 @@ import zarr
 z = zarr.open(str(data_dir / "vault.zarr"))
 print(z["signal"][:])    # shape (101,)
 ```
+
+## Live viewer
+
+Follow an experiment in a separate window while it runs:
+
+```python
+bench.serve()                      # once, in your notebook or script
+ExperimentRunner().run(proc)       # runs as usual; every run is streamed
+```
+
+```bash
+orchid-viewer                      # opens http://127.0.0.1:8054 and connects by itself
+```
+
+Build your own plots in the left rail (line, heatmap, trace, trace map, time series), pin slices of a 3D scan with sliders, press **Stop** to end a run with its data saved, and, for monitor runs, select the controller changes you made and compare the reading before and after. Layouts are remembered per procedure name. Try it with `python examples/live_viewer_scenarios.py list`. Details: [docs/orchid.md](docs/orchid.md#step-8-following-a-run-in-the-live-viewer).
 
 ## Key Concepts
 
@@ -131,6 +147,7 @@ Full tutorial, cookbook, and API reference: **[docs/orchid.md](docs/orchid.md)**
 - `tqdm`
 - `tabulate`
 - `zarro`
-- `plotly`, `dash` (for live plotting),
+- `plotly`, `dash` (for live plotting and the live viewer),
+- `websockets` (the live viewer's connection),
 - `qcodes`,
 - `pymeasure`

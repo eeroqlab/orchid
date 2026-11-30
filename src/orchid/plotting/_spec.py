@@ -77,7 +77,7 @@ class PlotSpec:
         - ``None``: not used (SCALAR readouts) or use whole array (TRACE
           ``live_trace``).
         - ``int``: zero-based channel index.
-        - ``str``: channel name, resolved via ``readout.contains``.
+        - ``str``: layer name, resolved via the readout's ``TrailingDim("component", values=[...])``.
         - ``list``: multiple channels → one trace per channel on the same
           subplot.
 
@@ -262,6 +262,23 @@ def _default_update_every(resolved_type: str, proc) -> str:
     return 'point'
 
 
+def _layer_labels(readout) -> list[str] | None:
+    """The labels of the readout's layer dimension (``TrailingDim("component", ...)``), or None.
+
+    This plotter takes columns from the first trailing axis, so the layers must be there.
+    """
+    dims = getattr(readout, "trailing_dims", None) or []
+    for position, dim in enumerate(dims):
+        if dim.name == "component" and isinstance(dim.values, list):
+            if position != 0:
+                raise ValueError(
+                    f"readout '{readout.name}': the plotter takes columns from the first trailing axis, "
+                    f"but its 'component' dimension is axis {position}"
+                )
+            return dim.values
+    return None
+
+
 def _resolve_col(col, readout, label: str = 'col') -> int | None:
     """Resolve a column specifier (int / str / None) to an integer index or None."""
     if col is None:
@@ -269,17 +286,17 @@ def _resolve_col(col, readout, label: str = 'col') -> int | None:
     if isinstance(col, int):
         return col
     if isinstance(col, str):
-        if isinstance(readout.contains, list):
+        labels = _layer_labels(readout)
+        if labels is not None:
             try:
-                return readout.contains.index(col)
+                return labels.index(col)
             except ValueError:
                 raise ValueError(
-                    f"{label}='{col}' not found in readout.contains="
-                    f"{readout.contains} for readout '{readout.name}'"
+                    f"{label}='{col}' not found in the layers {labels} of readout '{readout.name}'"
                 )
         raise ValueError(
-            f"{label}='{col}' is a string but readout '{readout.name}' "
-            "has no contains list"
+            f"{label}='{col}' is a string but readout '{readout.name}' has no layer labels; "
+            "register them as trailing_dims=[TrailingDim(\"component\", values=[...]), ...]"
         )
     raise TypeError(f"{label} must be int, str, or None, got {type(col)}")
 
