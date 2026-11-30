@@ -39,7 +39,7 @@ class TestFields:
     def test_the_form_shows_what_the_plot_needs(self):
         run = cube()
         assert form_fields(run, new_draft(run, "line")) == ["kind", "readout", "x"]
-        assert form_fields(run, new_draft(run, "heatmap")) == ["kind", "readout", "x", "y"]
+        assert form_fields(run, new_draft(run, "heatmap")) == ["kind", "readout", "x", "y", "colormap"]
         draft = change_field(run, new_draft(run, "line"), "readout", "vna")
         assert form_fields(run, draft) == ["kind", "readout", "component", "x"]
 
@@ -170,7 +170,7 @@ class TestEditingAnExistingPanel:
         draft = draft_for(run, panel)
         assert (draft["target"], draft["kind"], draft["readout"], draft["x"], draft["y"]) == ("p3", "heatmap", "vna", "dim:freq", "axis:z")
         assert draft_args(draft) == {"kind": "heatmap", "readout": "vna", "x": "dim:freq", "y": "axis:z", "component": "phase",
-                                     "index_axes": ("y",), "window": None}
+                                     "index_axes": ("y",), "window": None, "colormap": None, "reverse": False, "centre": False}
 
     def test_a_panel_against_time_keeps_its_window(self):
         run = monitor()

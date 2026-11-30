@@ -12,6 +12,7 @@ import math
 import warnings
 
 import numpy as np
+import plotly.colors
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
@@ -152,6 +153,14 @@ def _budget(z: np.ndarray, x, y, data: PlotData):
     return _bin(z, axis, factor), x, y, f"{dim.name} binned ×{factor}"
 
 
+def _colorscale(panel: PanelSpec, theme: dict) -> list:
+    """The heatmap's colour scale: the chosen map or the theme's own, reversed if asked."""
+    scale = plotly.colors.get_colorscale(panel.colormap) if panel.colormap else theme["colorscale"]
+    if panel.reverse:
+        scale = [[round(1 - float(p), 6), c] for p, c in reversed(scale)]
+    return scale
+
+
 def _line(run: LiveRun, panel: PanelSpec, theme: dict, data: PlotData) -> go.Figure:
     info = run.readouts[panel.readout]
     as_index = "x" in panel.index_axes
@@ -181,8 +190,8 @@ def _heatmap(run: LiveRun, panel: PanelSpec, theme: dict, data: PlotData) -> go.
     if z is None:
         z = np.full((len(y), len(x)), np.nan, np.float32)
     z, x, y, binned = _budget(z, x, y, data)
-    fig.add_heatmap(x=x, y=y, z=z, colorscale=theme["colorscale"], colorbar=_colorbar(value_label(info, panel.component)),
-                    hoverongaps=False)
+    fig.add_heatmap(x=x, y=y, z=z, colorscale=_colorscale(panel, theme), colorbar=_colorbar(value_label(info, panel.component)),
+                    hoverongaps=False, **({"zmid": 0} if panel.centre else {}))
     fig.update_xaxes(title_text=axis_title(data.x, "x" in panel.index_axes), range=_range(x) if data.x.source == "axis" else None)
     fig.update_yaxes(title_text=axis_title(data.y, "y" in panel.index_axes), range=_range(y) if data.y.source == "axis" else None)
     return _titled(fig, " · ".join(t for t in (_slice_title(run, data), binned) if t) or None, theme)

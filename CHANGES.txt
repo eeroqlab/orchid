@@ -371,3 +371,9 @@ Layouts saved before are translated when loaded.
     (up to 60 blocks). Heatmaps keep within 250 000 cells by averaging neighbouring points of the axis that is not
     stacked or time; the title says "freq binned ×3". tests/test_viewer_stacked.py; docs (Stacked axes, the VNA
     table, dimension ids, troubleshooting), the vna_scan scenario text.
+10. viewer: colours of a heatmap (model.py, figures.py, builder.py, app.py, layout.py, state.py)
+    A "Colours" field for heatmaps: Theme (the theme's own scale, the default) or one of COLORMAPS (Viridis,
+    Cividis, Inferno, Magma, Plasma, Greys, RdBu, Balance, Twilight), with "reverse" and "centre on 0" (zmid = 0:
+    a symmetric range, zero at the middle colour). PanelSpec.colormap / reverse / centre, validated (known maps,
+    heatmaps only), shown in the plot list ("RdBu centred"), saved in layouts (an unknown map falls back to the
+    theme's scale). tests/test_viewer_colours.py; docs (Colours, the plot type reference).

@@ -13,7 +13,7 @@ import numpy as np
 from ..endpoint.state import LiveRun
 
 __all__ = [
-    "KIND_LABELS", "MAX_DEFAULT_PANELS", "MAX_TIME_ROWS", "TIME", "Dim", "PanelSpec", "PlotData", "Summary", "axis_title",
+    "COLORMAPS", "KIND_LABELS", "MAX_DEFAULT_PANELS", "MAX_TIME_ROWS", "TIME", "Dim", "PanelSpec", "PlotData", "Summary", "axis_title",
     "STACK_MARK", "component_dim", "coords", "data_dir_parts", "default_panels", "default_xy", "dim_name", "dims_for", "display_time",
     "elapsed_text", "grid_axes", "index_axes_for", "is_time_series", "kinds_for", "legacy_panel", "make_spec", "own_dims",
     "panel_summary", "panel_title", "plot_data", "readouts_for", "resolve_own", "shown_elapsed", "shows_time", "slice_notes",
@@ -120,7 +120,8 @@ class PanelSpec:
     ``component`` picks one label of the readout's ``"component"`` dimension. ``index_axes`` (``"x"``, ``"y"``) are
     drawn against the point number instead of the coordinates. Every other dimension gets a slider: ``slices`` pins
     one by its id; a sweep axis or time without a pin follows the latest point. ``window``: seconds of time shown
-    when time is on an axis (None: all)."""
+    when time is on an axis (None: all). A heatmap's colours: ``colormap`` (one of :data:`COLORMAPS`; None: the
+    theme's own scale), ``reverse`` it, ``centre`` the range on zero (symmetric, zero at the middle colour)."""
 
     id: str
     kind: str
@@ -132,6 +133,15 @@ class PanelSpec:
     index_axes: tuple[str, ...] = ()
     slices: dict = field(default_factory=dict)
     window: float | None = None
+    colormap: str | None = None
+    reverse: bool = False
+    centre: bool = False
+
+
+COLORMAPS = {                    # name (plotly's) -> kind, for the form; None in a panel is the theme's own scale
+    "Viridis": "sequential", "Cividis": "sequential", "Inferno": "sequential", "Magma": "sequential",
+    "Plasma": "sequential", "Greys": "sequential", "RdBu": "diverging", "Balance": "diverging", "Twilight": "cyclic",
+}
 
 
 @dataclass(frozen=True)
@@ -332,6 +342,10 @@ def validate(run: LiveRun, panel: PanelSpec) -> str | None:
             return "a stacked axis is always an index"
     if panel.window is not None and (not shows_time(panel) or not panel.window > 0):
         return "a window (positive seconds) only applies when time is on an axis"
+    if panel.colormap is not None and panel.colormap not in COLORMAPS:
+        return f"unknown colour map {panel.colormap!r} (choose one of {', '.join(COLORMAPS)})"
+    if panel.kind != "heatmap" and (panel.colormap is not None or panel.reverse or panel.centre):
+        return "colours only apply to heatmaps"
     return None
 
 
@@ -442,19 +456,22 @@ def panel_summary(panel: PanelSpec) -> str:
         parts.append(f"last {_window_text(panel.window)}")
     if panel.index_axes:
         parts.append(f"{', '.join(panel.index_axes)} as index")
+    if panel.colormap or panel.reverse or panel.centre:
+        parts.append(" ".join(filter(None, [panel.colormap or "theme", "reversed" if panel.reverse else "",
+                                            "centred" if panel.centre else ""])))
     return " · ".join(parts)
 
 
 def make_spec(
     run: LiveRun, kind: str, readout: str, x=None, y=None, *, component=None, index_axes=(), window=None,
-    slices=None, id: str | None = None, existing_ids=(),
+    colormap=None, reverse=False, centre=False, slices=None, id: str | None = None, existing_ids=(),
 ) -> PanelSpec:
     """A valid panel for the builder's fields; raises ``ValueError`` with the reason if it cannot be one."""
     if id is None:
         numbers = [int(i[1:]) for i in existing_ids if i[:1] == "p" and i[1:].isdigit()]
         id = f"p{max(numbers, default=0) + 1}"
     panel = PanelSpec(id, kind, "", readout, x, y, component or None, tuple(sorted(set(index_axes))),
-                      {}, None if window is None else float(window))
+                      {}, None if window is None else float(window), colormap or None, bool(reverse), bool(centre))
     problem = validate(run, panel)
     if problem:
         raise ValueError(problem)

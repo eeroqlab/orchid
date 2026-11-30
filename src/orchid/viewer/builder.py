@@ -1,17 +1,19 @@
 """The plot builder's form, without web code. A *draft* is a plain dict: ``target`` (``"new"`` or the id of the
 panel being edited), ``kind`` (line | heatmap), ``readout``, ``component``, ``x``, ``y`` (dimension ids), ``index``
-(the plot axes drawn against the index), ``window`` and an optional ``error``. These functions keep it valid as
+(the plot axes drawn against the index), ``window``, a heatmap's ``colormap`` (``"theme"`` for the theme's own scale),
+``reverse`` and ``centre``, and an optional ``error``. These functions keep it valid as
 fields change and say what each field offers.
 """
 
 from __future__ import annotations
 
 from .model import (
-    KIND_LABELS, TIME, PanelSpec, component_dim, default_xy, dims_for, index_axes_for, kinds_for, readouts_for,
+    COLORMAPS, KIND_LABELS, TIME, PanelSpec, component_dim, default_xy, dims_for, index_axes_for, kinds_for, readouts_for,
 )
 
-__all__ = ["WINDOWS", "change_field", "draft_args", "draft_for", "form_fields", "new_draft", "options"]
+__all__ = ["THEME", "WINDOWS", "change_field", "draft_args", "draft_for", "form_fields", "new_draft", "options"]
 
+THEME = "theme"                  # the colour map choice that keeps the theme's own scale
 WINDOWS = [(0, "All samples"), (30, "Last 30 s"), (60, "Last minute"), (300, "Last 5 min"), (1800, "Last 30 min")]
 
 
@@ -31,6 +33,8 @@ def form_fields(run, draft: dict) -> list[str]:
         fields.append("y")
     if TIME in (draft.get("x"), draft.get("y")):
         fields.append("window")
+    if draft["kind"] == "heatmap":
+        fields.append("colormap")
     return fields
 
 
@@ -56,6 +60,8 @@ def _fill(run, draft: dict) -> dict:
     draft["index"] = [a for a in index_axes_for(kind)
                       if a in (draft.get("index") or []) and on_axis[a] in dims and dims[on_axis[a]].can_index]
     draft["window"] = (draft.get("window") or 0) if TIME in (x, y) else 0
+    draft["colormap"] = draft.get("colormap") if draft.get("colormap") in COLORMAPS else THEME   # kept for a line too,
+    draft["reverse"], draft["centre"] = bool(draft.get("reverse")), bool(draft.get("centre"))       # used by heatmaps only
     return draft
 
 
@@ -68,13 +74,14 @@ def new_draft(run, kind: str | None = None, target: str = "new") -> dict | None:
     if kind is None:
         return None
     return _fill(run, {"target": target, "kind": kind, "readout": None, "component": None, "x": None, "y": None,
-                       "index": [], "window": 0})
+                       "index": [], "window": 0, "colormap": THEME, "reverse": False, "centre": False})
 
 
 def draft_for(run, panel: PanelSpec) -> dict:
     """The draft that edits an existing panel."""
     draft = {"target": panel.id, "kind": panel.kind, "readout": panel.readout, "component": panel.component,
-             "x": panel.x, "y": panel.y, "index": list(panel.index_axes), "window": int(panel.window or 0)}
+             "x": panel.x, "y": panel.y, "index": list(panel.index_axes), "window": int(panel.window or 0),
+             "colormap": panel.colormap or THEME, "reverse": panel.reverse, "centre": panel.centre}
     return _fill(run, draft)
 
 
@@ -109,14 +116,23 @@ def change_field(run, draft: dict, name: str, value) -> dict:
     elif name == "window":
         if value in [v for v, _ in WINDOWS]:
             new["window"] = value
+    elif name == "colormap":
+        if value == THEME or value in COLORMAPS:
+            new["colormap"] = value
+    elif name in ("reverse", "centre"):
+        new[name] = bool(value)
     return _fill(run, new)
 
 
 def draft_args(draft: dict) -> dict:
     """The keyword arguments the viewer state's ``add`` / ``update`` take."""
+    heatmap = draft["kind"] == "heatmap"
+    colormap = draft.get("colormap")
     return {"kind": draft["kind"], "readout": draft["readout"], "x": draft.get("x"), "y": draft.get("y"),
             "component": draft.get("component"), "index_axes": tuple(draft.get("index") or ()),
-            "window": float(draft["window"]) if draft.get("window") else None}
+            "window": float(draft["window"]) if draft.get("window") else None,
+            "colormap": colormap if heatmap and colormap in COLORMAPS else None,
+            "reverse": heatmap and bool(draft.get("reverse")), "centre": heatmap and bool(draft.get("centre"))}
 
 
 def options(run, draft: dict) -> dict[str, list[dict]]:
@@ -136,4 +152,6 @@ def options(run, draft: dict) -> dict[str, list[dict]]:
         "component": components,
         "x": dims, "y": dims,
         "window": [{"label": label, "value": value} for value, label in WINDOWS],
+        "colormap": [{"label": "Theme", "value": THEME}] + [{"label": f"{name} ({kind})", "value": name}
+                                                            for name, kind in COLORMAPS.items()],
     }

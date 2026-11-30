@@ -113,24 +113,25 @@ class ViewerState:
         if run is not None:
             self.error = self.store.save(run.name, Layout(list(self._panels), self._columns, list(self._hidden)))
 
-    def add(self, kind: str, readout: str, x=None, y=None, *, component=None, index_axes=(), window=None) -> PanelSpec:
+    def add(self, kind: str, readout: str, x=None, y=None, *, component=None, index_axes=(), window=None,
+            colormap=None, reverse=False, centre=False) -> PanelSpec:
         with self.lock:
             run = self._run()
             panel = make_spec(run, kind, readout, x, y, component=component, index_axes=index_axes, window=window,
-                              existing_ids=[p.id for p in self._panels])
+                              colormap=colormap, reverse=reverse, centre=centre, existing_ids=[p.id for p in self._panels])
             self._panels.append(panel)
             self._bump(structure=True)
             self._save()
             return panel
 
     def update(self, panel_id: str, kind: str, readout: str, x=None, y=None, *, component=None, index_axes=(),
-               window=None) -> PanelSpec:
+               window=None, colormap=None, reverse=False, centre=False) -> PanelSpec:
         """Change a panel in place (same id and position); pins on axes that are still free are kept."""
         with self.lock:
             run = self._run()
             index, old = self._find(panel_id)
             panel = make_spec(run, kind, readout, x, y, component=component, index_axes=index_axes, window=window,
-                              slices=old.slices, id=panel_id)
+                              colormap=colormap, reverse=reverse, centre=centre, slices=old.slices, id=panel_id)
             self._panels[index] = panel
             self._bump(structure=True)
             self._save()

@@ -28,7 +28,7 @@ __all__ = ["create_app"]
 
 POLL_MS = 500
 _FIELD_LABELS = {"kind": "Plot type", "readout": "Readout", "component": "Component", "x": "X axis", "y": "Y axis",
-                 "window": "Show"}
+                 "window": "Show", "colormap": "Colours"}
 
 
 def _assets_dir() -> str:
@@ -211,6 +211,11 @@ def _builder_children(run, draft):
                                                                             "disabled": draft[name] == TIME or str(draft[name]).startswith("stack:")}],
                 value=["on"] if name in draft["index"] else [], className="lp-index", inputClassName="lp-index-box",
             )])
+        if name == "colormap":
+            toggles = [dcc.Checklist(id={"type": "lp-field", "name": flag}, options=[{"label": text, "value": "on"}],
+                                     value=["on"] if draft[flag] else [], className="lp-index", inputClassName="lp-index-box")
+                       for flag, text in (("reverse", "reverse"), ("centre", "centre on 0"))]
+            control = html.Div(className="lp-axis-row lp-colour-row", children=[control, *toggles])
         fields.append(html.Div(className="lp-builder-field", children=[html.Div(_FIELD_LABELS[name], className="lp-label"),
                                                                         control]))
     editing = draft["target"] != "new"

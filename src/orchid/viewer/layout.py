@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..endpoint.server import orchid_home
-from .model import PanelSpec, legacy_panel
+from .model import COLORMAPS, PanelSpec, legacy_panel
 
 __all__ = ["Layout", "LayoutStore"]
 
@@ -31,7 +31,8 @@ class Layout:
 
 def _panel_to_dict(panel: PanelSpec) -> dict:
     return {"id": panel.id, "kind": panel.kind, "readout": panel.readout, "component": panel.component, "x": panel.x,
-            "y": panel.y, "index_axes": list(panel.index_axes), "slices": dict(panel.slices), "window": panel.window}
+            "y": panel.y, "index_axes": list(panel.index_axes), "slices": dict(panel.slices), "window": panel.window,
+            "colormap": panel.colormap, "reverse": panel.reverse, "centre": panel.centre}
 
 
 def _is_int(value) -> bool:
@@ -63,10 +64,14 @@ def _panel_from_dict(entry) -> PanelSpec | None:
             return None
         return legacy_panel(entry)
     x, y, component = entry.get("x"), entry.get("y"), entry.get("component")
-    if not all(_optional_text(v) for v in (x, y, component)):
+    colormap, reverse, centre = entry.get("colormap"), entry.get("reverse", False), entry.get("centre", False)
+    if not all(_optional_text(v) for v in (x, y, component, colormap)):
+        return None
+    if not isinstance(reverse, bool) or not isinstance(centre, bool):
         return None
     return PanelSpec(ident, kind, "", readout, x, y, component, tuple(index_axes), dict(slices),
-                     None if window is None else float(window))
+                     None if window is None else float(window), colormap if colormap in COLORMAPS else None,
+                     reverse, centre)
 
 
 class LayoutStore:

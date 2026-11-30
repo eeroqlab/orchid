@@ -1338,6 +1338,45 @@ orchid-viewer                                   # in a terminal; opens http://12
 
 > **Not seeing `orchid-viewer`?** The command is created when the package is installed. After updating orchid run `pip install -e . --no-deps` once, or use `python -m orchid.viewer`, which does the same thing.
 
+#### Starting and stopping
+
+There are two pieces, and each starts and stops on its own:
+
+| Piece | Runs in | Start | Stop |
+|-------|---------|-------|------|
+| **Endpoint**: streams the runs of one bench | your notebook's (or script's) process | `bench.serve()` | `bench.stop_serving()`, or the kernel ending |
+| **Viewer**: the web page | its own terminal | `orchid-viewer` | Ctrl+C in that terminal |
+
+Neither controls the other: the viewer connects to whatever endpoint is serving on this machine and reconnects by itself, so either can be started first and either can be restarted without touching the other.
+
+**Starting.** Call `bench.serve()` once per kernel, after building the bench. Calling it again in the same kernel returns the same server, so it is safe in a cell you re-run. Only runs started after it are streamed. Start `orchid-viewer` in a terminal whenever you like (before, during or after a run) and leave it open: it follows every new run, and your plots are kept per procedure name. There is no command to open the viewer from the notebook; it is a separate program on purpose, so neither can take the other down.
+
+**Stopping a run.** **Stop** in the viewer (one click) or `runner.stop_monitor()` ends it after the current point or sample, as *Stopped*, with the data so far saved. Interrupting the notebook (Ctrl+C, or Interrupt in Jupyter) ends it as *Interrupted*.
+
+**Stopping the endpoint and the viewer.** `bench.stop_serving()` is optional: the endpoint also closes when the kernel shuts down or restarts. Closing the viewer (Ctrl+C, or closing the terminal) has no effect on the experiment.
+
+**When something fails:**
+
+| What happens | What you get |
+|--------------|--------------|
+| The experiment fails (for example an instrument error) | The run ends as *Failed*; the data up to that point is saved |
+| The endpoint has a problem of its own | One warning in the notebook, "Live endpoint: … The experiment is not affected."; the experiment carries on and saves as usual, the viewer gets no more updates of that run, the next run streams normally |
+| The kernel dies or is restarted | The viewer shows *Not connected* and keeps the last run on screen; call `bench.serve()` in the new kernel and it reconnects by itself |
+| The viewer crashes or is closed | Nothing happens to the experiment; start `orchid-viewer` again and it catches up with the current run from its first point |
+| The browser tab is closed | Open `http://127.0.0.1:8054` again (reload it after upgrading orchid) |
+
+**Two notebooks.** Only one `bench.serve()` can use a port: a second kernel gets `port 8765 is already in use`. Stop the first one (`bench.stop_serving()` there, or shut that kernel down), or serve on another port and point the viewer at it:
+
+```python
+bench.serve(port=8766)
+```
+
+```bash
+orchid-viewer --endpoint ws://127.0.0.1:8766
+```
+
+Or set `ORCHID_PORT=8766` for both. The notebook and the terminal must use the same orchid installation (otherwise the viewer says the endpoint runs a different orchid version) and the same `~/.orchid/token` (otherwise the connection is refused); see [Limits and troubleshooting](#limits-and-troubleshooting).
+
 #### What the viewer remembers
 
 | Situation | What you see |
@@ -1346,7 +1385,7 @@ orchid-viewer                                   # in a terminal; opens http://12
 | Viewer started in the middle of a run | The whole run so far, then it keeps following |
 | Run finished | Its plots stay until the *next* run starts |
 | Notebook restarted or `stop_serving()` | "Not connected", the last run stays on screen; the viewer reconnects when the endpoint is back |
-| Viewer restarted | The last run is gone (the viewer keeps runs in memory only); the layout is not (see below) |
+| Viewer restarted | The endpoint's last run comes back (the endpoint keeps it until the next run starts); if the notebook was restarted too, it is gone. Layouts are kept either way (see below) |
 
 The viewer shows **one run at a time** and never browses old data. Use [`BrowseApp`](#browseapp) or the zarro reader for saved runs.
 
@@ -1376,7 +1415,7 @@ The viewer shows **one run at a time** and never browses old data. Use [`BrowseA
 
 Everything about the view is in the **left rail**. It is open on windows 1300 px wide or more and collapses to a thin strip on narrower ones; the « / » button changes that and the choice is remembered. It opens by itself while you add or edit a plot.
 
-* **＋ Add plot** opens a small form, filled in from the top: **Plot type** (*Line* or *Heatmap*), **Readout**, **Component** (only for a readout with a `"component"` dimension), **X axis** and, for a heatmap, **Y axis**, each with an *index* toggle, and **Show** (the time window) when time is on an axis. **Edit** (in the list, or on a plot's own header) opens the same form for an existing plot; ✕ removes it.
+* **＋ Add plot** opens a small form, filled in from the top: **Plot type** (*Line* or *Heatmap*), **Readout**, **Component** (only for a readout with a `"component"` dimension), **X axis** and, for a heatmap, **Y axis**, each with an *index* toggle, **Show** (the time window) when time is on an axis, and, for a heatmap, **Colours**. **Edit** (in the list, or on a plot's own header) opens the same form for an existing plot; ✕ removes it.
 * **Layout:** one or two columns, and *Reset layout* to get the default plots back.
 
 There are two plot types: a **line** draws the readout's value against x, a **heatmap** against x and y. What can go on x and y depends on the run and the readout:
@@ -1403,11 +1442,13 @@ and in a monitor: the latest trace (Line, x = `freq`, a time slider), the trace 
 
 A heatmap sends at most 250 000 cells to the browser: above that, the axis that is not stacked (nor time) is binned, neighbouring points averaged, and the title says so (`freq binned ×3`). Points along a stacked axis are never binned.
 
+**Colours.** A heatmap uses its theme's colour scale until you pick another in **Colours**: Viridis, Cividis, Inferno, Magma, Plasma or Greys (sequential, for a magnitude), RdBu or Balance (diverging, for signed data), Twilight (cyclic, for a phase). *reverse* flips the scale; *centre on 0* makes the colour range symmetric around zero, so zero always gets the middle colour (white on RdBu) — use it with the diverging maps; on data that is all positive it only uses the upper half of the scale. The choice is per plot and saved with the layout. On the dark *console* theme, maps whose low end is near black (Inferno, Magma) blend into the background where the data is low.
+
 **Components.** A readout with a trailing dimension named `"component"` (at any position: `S21` with `mag` and `phase`, a lock-in with `X` and `Y`) shows one component at a time; pick it in the **Component** field. Titles and colour bars use the component's own unit from `data_units`, e.g. `S21 · mag (dB)`. A dimension of labels with another name is an ordinary dimension: labelled ticks on an axis, or a slider that shows the labels.
 
 **Index.** Tick *index* next to X or Y to draw that axis against the point number instead of its coordinate values (titles say `freq index`, `Vgt index`). Use it when the values are missing, change from run to run, or are stored as a component of the data rather than as an axis (an old `["f", "mag", "phase"]` image, where the frequency is itself a component: plot `mag` against the index, or `f` as its own component). Time has no index option.
 
-Plot type, component, axes, index choices, pins and window are saved with the layout. A derived value (the minimum of a trace, a ratio of two components) is still a [virtual readout](#virtual-readouts):
+Plot type, component, axes, index choices, pins, window and colours are saved with the layout. A derived value (the minimum of a trace, a ratio of two components) is still a [virtual readout](#virtual-readouts):
 
 ```python
 bench.add_virtual_readout("S21_min", sources=["S21"], transform=lambda d: float(d["S21"][0].min()), unit="dB")
@@ -3577,7 +3618,7 @@ A web page (default `http://127.0.0.1:8054`) that follows the runs of a bench th
 | `line` | the value against `x` | one dimension to choose (every readout of a sweep or monitor has one) | x |
 | `heatmap` | the value against `x` and `y` | two dimensions that do not move together | x, y |
 
-A panel is `PanelSpec(id, kind, title, readout, x, y=None, component=None, index_axes=(), slices={}, window=None)`. `x` and `y` are dimension ids: `axis:<controller>`, `dim:<name>` (the readout's own dimension; `dim:#<position>` without a name), `stack:<outer>,<inner>` (two sweep axes joined) or `time`. `component` is required for a readout with a `"component"` dimension and refused otherwise. `slices` pins sliders by the same ids (a sweep axis by the first controller on its dimension). `window` (seconds) needs time on an axis; time cannot be an index. A saved layout entry has these fields (format version 2); layouts of the earlier plot types (version 1, `axes` and `layer`) are translated on load.
+A panel is `PanelSpec(id, kind, title, readout, x, y=None, component=None, index_axes=(), slices={}, window=None, colormap=None, reverse=False, centre=False)`. `x` and `y` are dimension ids: `axis:<controller>`, `dim:<name>` (the readout's own dimension; `dim:#<position>` without a name), `stack:<outer>,<inner>` (two sweep axes joined) or `time`. `component` is required for a readout with a `"component"` dimension and refused otherwise. `slices` pins sliders by the same ids (a sweep axis by the first controller on its dimension). `window` (seconds) needs time on an axis; time cannot be an index. `colormap` (one of `COLORMAPS`: Viridis, Cividis, Inferno, Magma, Plasma, Greys, RdBu, Balance, Twilight; None for the theme's scale), `reverse` and `centre` apply to heatmaps only; an unknown name in a saved layout falls back to the theme's scale. A saved layout entry has these fields (format version 2); layouts of the earlier plot types (version 1, `axes` and `layer`) are translated on load.
 
 ### LiveClient
 
