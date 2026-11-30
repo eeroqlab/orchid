@@ -575,7 +575,7 @@ class Bench:
         return vrd
 
     def remove_instrument(self, name: str) -> None:
-        """Remove an instrument and all parameters/readouts that depend on it.
+        """Remove an instrument and the controllers that use it (readouts are left in place).
 
         Parameters
         ----------
@@ -585,10 +585,10 @@ class Bench:
         if name not in self.instruments:
             raise KeyError(f"No instrument named {name!r}")
         adapter = self.instruments.pop(name)
-        # Remove controllers that reference this instrument
+        # Remove controllers that reference this instrument (virtual controllers have no instrument)
         to_remove = [
             pname for pname, p in self.controllers.items()
-            if p.instrument is adapter
+            if getattr(p, "instrument", None) is adapter
         ]
         for pname in to_remove:
             del self.controllers[pname]

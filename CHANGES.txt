@@ -377,3 +377,18 @@ Layouts saved before are translated when loaded.
     a symmetric range, zero at the middle colour). PanelSpec.colormap / reverse / centre, validated (known maps,
     heatmaps only), shown in the plot list ("RdBu centred"), saved in layouts (an unknown map falls back to the
     theme's scale). tests/test_viewer_colours.py; docs (Colours, the plot type reference).
+11. bench.py: remove_instrument works when the bench has virtual controllers (it read .instrument on every
+    controller and raised AttributeError); it removes the controllers that use the instrument, as documented.
+    tests/test_bench_remove.py.
+12. docs/orchid.md checked against the code and corrected:
+    install (qcodes and pymeasure are regular dependencies, no extras; full dependency list); table of contents
+    (PhysicalReadout / VirtualReadout, no EventLineConfig; the Step 3 "Saving the bench" and Step 7 "Plotting
+    against time" headings renamed so the cookbook links reach the cookbook); snapshot, proc.summary() and bench.yaml
+    samples regenerated from the code; add_instrument / add_controller / add_readout return None; virtual
+    controllers read back their last setpoint; RAISE limits raise before clamping; limit log indices; virtual readout
+    order and the setup= exemption; EventLineConfig and event_line removed (no longer in the code); ExperimentRunner
+    without return_path; open_browser defaults to False (examples say where the address is printed);
+    DashPlotter.load port 8052; PlotSpec y_col, update_every=None and the auto-detection rule; missing parameters
+    (Procedure.readout_time, VirtualReadout.setup, ControlPanel.read_only, GateArray.ramp start=,
+    add_controller_binding limits=); control panel step chips and VIRTUAL / NO RDBACK badges; viewer events strip,
+    guides and chips on lines against time, the Settled rule (second half, at most 5 s), label sliders, components.

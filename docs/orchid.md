@@ -44,7 +44,8 @@ Orchid provides a clean pipeline for running automated lab experiments:
   - [InstrumentAdapter](#instrumentadapter)
   - [Controller](#controller)
   - [LimitPolicy](#limitpolicy)
-  - [Readout](#readout)
+  - [PhysicalReadout](#physicalreadout)
+  - [VirtualReadout](#virtualreadout)
   - [DataKind](#datakind)
   - [Bench](#bench)
   - [GateArray](#gatearray)
@@ -52,7 +53,6 @@ Orchid provides a clean pipeline for running automated lab experiments:
   - [MultiSweep](#multisweep)
   - [Procedure](#procedure)
   - [MonitorProcedure](#monitorprocedure)
-  - [EventLineConfig](#eventlineconfig)
   - [PostResult](#postresult)
   - [PlotSpec](#plotspec)
   - [PlotterBase](#plotterbase)
@@ -77,14 +77,7 @@ pip install -e ./zarro    # data backend (if not already installed)
 pip install -e .          # orchid
 ```
 
-Optional extras for instrument frameworks:
-
-```bash
-pip install -e ".[qcodes]"      # adds qcodes
-pip install -e ".[pymeasure]"   # adds pymeasure
-```
-
-**Dependencies:** `numpy`, `tqdm`, `plotly`, `dash`, `websockets`, `zarro`, `tabulate`
+**Dependencies** (installed with orchid): `numpy`, `tqdm`, `pyyaml`, `tabulate`, `plotly`, `dash`, `qcodes`, `pymeasure`, `websockets`, `zarro`, `zarr`. qcodes and pymeasure are regular dependencies, not optional extras.
 
 Installing creates the `orchid-viewer` command for the [live viewer](#step-8-following-a-run-in-the-live-viewer). If you update orchid in an existing environment, run `pip install -e . --no-deps` once so the command appears (`python -m orchid.viewer` works without it).
 
@@ -309,7 +302,7 @@ For full flexibility — or when the get/set logic doesn't map cleanly to a sing
 
 ```python
 # Custom getter + setter (any arbitrary logic)
-fac = bench.add_controller(
+bench.add_controller(
     "fac",
     get_func=lambda: lockin.driver.frequency,
     set_func=lambda v: setattr(lockin.driver, 'frequency', v),
@@ -410,7 +403,7 @@ vna.center, vna.span = 6e9, 1e9
 bench.readouts["S21"].update(trailing_dims={"freq": vna.get_freqs()})
 ```
 
-`update` takes the same keyword names as `add_readout`; only `trailing_dims` can be updated for now, by dimension name: numbers for an axis, labels for layers (`update(trailing_dims={"component": ["I", "Q"]})` renames them). The dimension must already be registered, the length is checked, and nothing changes if the check fails. A run uses the values that are registered when it starts; a run that is already going, and runs already saved, keep theirs. A readout's `repr` and the run's `procedure.yaml` show each dimension (an axis's unit, number of points, first and last value; the labels and `data_units` of layers), so a forgotten update is easy to spot.
+`update` takes the same keyword names as `add_readout`; only `trailing_dims` can be updated for now, by dimension name: numbers for an axis, labels for layers (`update(trailing_dims={"component": ["I", "Q"]})` renames them). The dimension must already be registered, the length is checked, and nothing changes if the check fails. A run uses the values that are registered when it starts; a run that is already going, and runs already saved, keep theirs. A readout's `repr` and the run's `procedure.yaml` show each dimension (in `procedure.yaml` an axis's unit, number of points, minimum and maximum, and the labels and `data_units` of layers; the `repr` shows an axis's range and number of points), so a forgotten update is easy to spot.
 
 If you register a dimension without `values`, the run stores none and warns; set them later with `update`. Trailing dimensions are also saved by `bench.save()`, and monitor runs store them too.
 
@@ -455,13 +448,13 @@ proc = Procedure(
     name="resonance_vs_gate",
     bench=bench,
     sweeps=[Sweep("Vgt", np.linspace(-1, 1, 50))],
-    readouts=["S21", "res_freq"],   # S21 listed first so it's measured before fit
+    readouts=["S21", "res_freq"],   # the order does not matter: physical readouts are always read first
 )
 ```
 
 **Rules:**
 - `sources` must be `PhysicalReadout` entries on the bench (no virtual-to-virtual).
-- All sources must be in `proc.readouts`; the runner raises `ValueError` otherwise.
+- All sources must be in `proc.readouts`; the runner raises `ValueError` otherwise (not for a virtual readout with a `setup` callable: the runner calls `setup()` and then reads its sources itself).
 - Compute errors follow `proc.error_policy` (STOP_AND_SAVE / RETRY_AND_SKIP / IGNORE) but no retries are attempted.
 - `transform` cannot be serialized by `bench.save()` — a stub is written with the source text as a hint.
 
@@ -504,20 +497,22 @@ bench.snapshot()
 
 Output:
 ```
-Name      Type     Value    Unit
---------  -------  -------  ------
-Vgt       ctrl     0.4      V
-fac       ctrl     2500.0   Hz
-VP1       virtual  —        V
+Name    Type      Value  Unit    Limits
+------  ------  -------  ------  --------
+Vgt     ctrl        0.4  V
+fac     ctrl     2500    Hz
+VP1     ctrl      nan    V
 ```
+
+Virtual controllers are listed as controllers; one that was never set shows `nan` (with a warning). A controller with `limits` shows them in the last column.
 
 By default `snapshot()` reads only **controllers** (fast: no instrument queries for readouts). Pass `include_readouts=True` to also acquire readout values — useful for a quick sanity check, but slow if readouts involve VNA sweeps or camera captures:
 
 ```python
 bench.snapshot(include_readouts=True)
 # Also prints readout rows:
-# lockin_X  scalar  0.0023   V
-# S21       trace   [...]    dB
+# lockin_X  read / scalar  0.0023   V       N/A
+# S21       read / trace   [...]    dB      N/A
 ```
 
 Print only specific parameters or readouts by name:
@@ -527,7 +522,7 @@ bench.snapshot(["Vgt", "lockin_X"])
 # explicit list overrides include_readouts; reads exactly what is named
 ```
 
-#### Saving and loading bench configuration
+#### Saving the bench
 
 `bench.save()` writes the full bench configuration to a YAML file — instrument class paths, connection args, all controllers, virtual controllers, and `instrument + attr` readouts, plus source hints for any custom callables. `Bench.load()` reads it back and re-instantiates everything via Python's `importlib` (no `eval`). Virtual controllers with linear bindings round-trip fully; callable bindings become stubs. Entries that cannot be auto-wired (custom `get_func`, callable virtual bindings, failed connections, `__main__` classes) are collected as *stubs* — call `bench.show_stubs()` to review them.
 
@@ -712,22 +707,22 @@ runner.run(proc, print_summary=True)
 Output:
 
 ```
-Experiment : gate_sweep
-Tags       : cooldown_3
-────────────────────────────────────────────────────
-Sweeps  2D · 5,000 points
-  [0] Vbias         -1.0 →  1.0       100 pts  V
-  [1] Vgt           -3.0 →  3.0        50 pts  V
-────────────────────────────────────────────────────
+Experiment     gate_sweep
+Tags           cooldown_3
+────────────────────────────────────────
+Sweeps 2D      5,000 pts
+[0] Vbias      -1 → 1         100 pts  V
+[1] Vgt        -3 → 3         50 pts   V
+────────────────────────────────────────
 Readouts
-  lockin_X           scalar   V
-  lockin_Y           scalar   V
-────────────────────────────────────────────────────
+lockin_X       scalar                  V
+lockin_Y       scalar                  V
+────────────────────────────────────────
 Settings
-  write_mode    sweepwise
-  settle_time   10 ms
-  error_policy  stop_and_save
-  est. duration ~50 s
+write_mode     sweepwise
+settle_time    10 ms
+error_policy   stop_and_save
+est. duration  ~50 s
 ```
 
 You can also call `proc.summary()` manually at any time without running.
@@ -973,7 +968,7 @@ plotter = LivePlotter([PlotSpec(x=flist, y="vna", y_col="mag")])
 | Plot type | Readout kind | `z_col` behaviour |
 |-----------|--------------|-------------------|
 | `trace_heatmap` | `TRACE` | Not needed — the whole 1D array IS the y-axis; `z_col` is ignored |
-| `trace_heatmap` | `IMAGE` | **Required** — selects which channel (row) becomes the color column |
+| `trace_heatmap` | `IMAGE` | Selects which channel (row) becomes the color column; without it row 0 is used, with a warning |
 | `heatmap` | `SCALAR` | Not applicable |
 | `heatmap` | `TRACE` | Selects which element of the 1D trace becomes the cell color. Defaults to index `0` when `None` |
 
@@ -1129,7 +1124,7 @@ plotter = LivePlotter([
 runner.run(proc_power_sweep, plotter=plotter)
 ```
 
-#### Time-series monitoring
+#### Plotting against time
 
 When `x="_time"`, the x-axis shows elapsed time starting from zero. The axis label auto-scales: seconds (s) for < 2 min, minutes (min) for < 2 hr, hours (hr) beyond that.
 
@@ -1267,10 +1262,10 @@ runner.run(proc2, plotter=plotter)  # fresh plot, same browser tab
 
 #### Early browser open
 
-Call `prepare(proc)` before the runner to open the browser while instruments warm up or pre-checks run:
+Call `prepare(proc)` before the runner to start the server (and, with `open_browser=True`, open the browser tab) while instruments warm up or pre-checks run:
 
 ```python
-plotter = DashPlotter([PlotSpec(x="_time", y="lockin_X")])
+plotter = DashPlotter([PlotSpec(x="_time", y="lockin_X")], open_browser=True)
 plotter.prepare(monitor)      # server starts, browser opens now
 
 # ... instrument warmup, baseline checks, etc. ...
@@ -1409,7 +1404,7 @@ The viewer shows **one run at a time** and never browses old data. Use [`BrowseA
 
 **Plots.** A new run starts with default plots, at most six, readout by readout: a number is a line against the innermost sweep axis (a heatmap of the two innermost axes when there are two or more; a line against time in a monitor); a readout with its own dimension (a trace's `freq`) is a line against it, its first component if it has components (a VNA's `mag`); a 2-D readout without components (a camera frame) is a heatmap of its two dimensions; a readout that is only components (a lock-in's `X`, `Y`) gets one plot per component. You can change them freely, see the next section.
 
-**Right rail, Info.** *Now* (where the sweep is: value and `i/n` per axis), *Readouts* (the latest value of every scalar readout; "Choose readouts shown" hides some), and the **measurement schema**: name, type, grid size, start time, estimated duration, write mode, scan order, tags, every axis (points, range, unit), every readout (kind, shape, unit) with its trailing dimensions (an axis's points and range, the layers with their units, e.g. `mag (dB), phase (deg)`) and the controllers in use.
+**Right rail, Info.** *Now* (where the sweep is: value and `i/n` per axis), *Readouts* (the latest value of every scalar readout; "Choose readouts shown" hides some), and the **measurement schema**: name, type, grid size, start time, estimated duration, write mode, scan order, tags, every axis (points, range, unit), every readout (kind, shape, unit) with its trailing dimensions (an axis's points and range, the components with their units, e.g. `mag (dB), phase (deg)`) and the controllers in use.
 
 #### Building your own plots
 
@@ -1444,7 +1439,7 @@ A heatmap sends at most 250 000 cells to the browser: above that, the axis that 
 
 **Colours.** A heatmap uses its theme's colour scale until you pick another in **Colours**: Viridis, Cividis, Inferno, Magma, Plasma or Greys (sequential, for a magnitude), RdBu or Balance (diverging, for signed data), Twilight (cyclic, for a phase). *reverse* flips the scale; *centre on 0* makes the colour range symmetric around zero, so zero always gets the middle colour (white on RdBu) — use it with the diverging maps; on data that is all positive it only uses the upper half of the scale. The choice is per plot and saved with the layout. On the dark *console* theme, maps whose low end is near black (Inferno, Magma) blend into the background where the data is low.
 
-**Components.** A readout with a trailing dimension named `"component"` (at any position: `S21` with `mag` and `phase`, a lock-in with `X` and `Y`) shows one component at a time; pick it in the **Component** field. Titles and colour bars use the component's own unit from `data_units`, e.g. `S21 · mag (dB)`. A dimension of labels with another name is an ordinary dimension: labelled ticks on an axis, or a slider that shows the labels.
+**Components.** A readout with a trailing dimension named `"component"` (at any position: `S21` with `mag` and `phase`, a lock-in with `X` and `Y`) shows one component at a time; pick it in the **Component** field. Titles and colour bars use the component's own unit from `data_units`, e.g. `S21 · mag (dB)`. A dimension of labels with another name is an ordinary dimension: labelled ticks on an axis, or a slider, with the chosen label named in the plot's title.
 
 **Index.** Tick *index* next to X or Y to draw that axis against the point number instead of its coordinate values (titles say `freq index`, `Vgt index`). Use it when the values are missing, change from run to run, or are stored as a component of the data rather than as an axis (an old `["f", "mag", "phase"]` image, where the frequency is itself a component: plot `mag` against the index, or `f` as its own component). Time has no index option.
 
@@ -1464,7 +1459,7 @@ List the image too (`readouts=["S21", "S21_min"]`): a virtual readout's sources 
 
 During a monitor run, every controller change you make (`bench["Vgt"] = 0.5`, from a hook or from the next notebook cell) is an **event**. The viewer shows them in two places:
 
-* a **strip above every monitor plot**: one marker per event (a diamond for a setpoint, ▲ for ON, ▽ for OFF), one colour per controller; hover for the value and time;
+* a **strip above every line against time**: one marker per event (a diamond for a setpoint, ▲ for ON, ▽ for OFF), one colour per controller; hover for the value and time;
 * the **Events tab** of the right rail (the default tab for monitors): the log, newest first, with a filter *All / Setpoints / Toggles*.
 
 | Gesture | Effect |
@@ -1474,7 +1469,7 @@ During a monitor run, every controller change you make (`bench["Vgt"] = 0.5`, fr
 | Esc, *Clear · Esc*, or a click on empty plot area | clear the selection |
 | hover a marker or a row | highlights the other one and shows the tooltip |
 
-Selected events get a **guide line** through every monitor plot and a **label chip** above the top monitor plot (up to three rows; more are counted as "+N more selected"). With two or more selected, a **compare panel** lists the reading at each event in time order and the change from the one before. *Settled* (the default) takes the median of the stretch after the event, up to the next event, which is the value the event led to; *At event* takes the sample nearest the event, which is mostly the value just before the response. The selection lives in your browser tab and is not shared. While the pointer is on the log, new events do not move the rows under it.
+Selected events get a **guide line** through every line against time and a **label chip** above the first of them (up to three rows; more are counted as "+N more selected"). With two or more selected, a **compare panel** lists the reading at each event in time order and the change from the one before (the reading the first line against time shows, its component or slice included; without such a plot, the first scalar readout). *Settled* (the default) takes the median of the second half of the stretch after the event (up to the next event, at most 5 s), which is the value the event led to; *At event* takes the sample nearest the event, which is mostly the value just before the response. The selection lives in your browser tab and is not shared. While the pointer is on the log, new events do not move the rows under it.
 
 #### Options, ports and the token
 
@@ -1495,7 +1490,7 @@ On the bench side, `bench.serve(port=None, **options)` listens on **127.0.0.1 on
 
 #### Examples to try
 
-`examples/live_viewer_scenarios.py` runs simulated experiments built to exercise the viewer: 1D, 2D (snake), 3D with sliders, parametric axes, traces, images with layers, camera frames, a lock-in's layers, monitors with traces and events, a slow run to try Stop, a failing run, and a stress test. In one terminal:
+`examples/live_viewer_scenarios.py` runs simulated experiments built to exercise the viewer: 1D, 2D (snake), 3D with sliders, parametric axes, traces, images with components, camera frames, a lock-in's components, monitors with traces and events, a slow run to try Stop, a failing run, and a stress test. In one terminal:
 
 ```bash
 python examples/live_viewer_scenarios.py list
@@ -1662,7 +1657,7 @@ samples.
 
 ### Controller Limits
 
-Attach soft or hard bounds to any controller. When `set()` or `aset()` is called with a value outside the range, the value is clamped and the violation is handled according to the `limit_policy`.
+Attach soft or hard bounds to any controller. When `set()` or `aset()` is called with a value outside the range, the value is clamped and the violation is handled according to the `limit_policy` (with `RAISE`, a `ValueError` is raised instead and nothing is set).
 
 ```python
 from orchid import LimitPolicy
@@ -1683,7 +1678,7 @@ bench.add_controller("Vbg", instrument="yoko", attr="voltage", unit="V",
 The runner resets all limit logs at the start of each run and saves `limit_log.yaml` when violations occurred:
 
 ```python
-runner.run(proc)
+data_dir = runner.run(proc)
 
 # Read violations after the run:
 from orchid import read_limit_log
@@ -1691,8 +1686,8 @@ from orchid import read_limit_log
 entries = read_limit_log(data_dir)
 for e in entries:
     print(f"{e['controller']}[{e['index']}]: {e['requested']} → {e['clamped']}")
-# Vgt[(42,)]: 3.2 → 3.0
-# Vgt[(43,)]: 3.5 → 3.0
+# Vgt[[42]]: 3.2 → 3.0
+# Vgt[[43]]: 3.5 → 3.0
 ```
 
 Inspect live (without a file):
@@ -1711,7 +1706,7 @@ len(bench.controllers["Vgt"].limit_log)  # how many points were clamped
 
 ### Virtual Controllers
 
-Virtual controllers map one logical gate voltage to one or more physical controllers via a binding function. They are **set-only** — there is no readback path (`bench["VP1"]` raises `RuntimeError`). Physical controllers still enforce their own limits when they receive the dispatched value.
+Virtual controllers map one logical gate voltage to one or more physical controllers via a binding function. There is no hardware readback: `bench["VP1"]` returns the last value set (`nan`, with a warning, before the first set; pass `initial=` to seed it). Physical controllers still enforce their own limits when they receive the dispatched value.
 
 #### Linear binding — cross-capacitance correction
 
@@ -1761,7 +1756,7 @@ bench.add_virtual_controller(
 )
 
 bench["VB"] = 2.0
-# → B1.set(2.0),  B2.set(2.1)
+# → B1.set(2.0),  B2.set(2.2)
 ```
 
 #### Fan-out at equal weight
@@ -1786,10 +1781,15 @@ Linear virtual controllers in the saved YAML look like:
 controllers:
   VP1:
     virtual: true
-    binding: {P1: 1.0, B1: -0.3}
+    binding:
+      P1: 1.0
+      B1: -0.3
     unit: V
-    limits: [-1.0, 0.5]
+    limits:
+    - -1.0
+    - 0.5
     limit_policy: warn
+    last_value: 0.2      # only once it has been set
 ```
 
 `Bench.load()` always loads physical controllers before virtual ones, so binding order in the YAML file does not matter even for chained virtuals.
@@ -1977,7 +1977,7 @@ runner.run_monitor(monitor, plotter=plotter, background=True)
 bench["Vgt"] = 0.5   # diamond appears in the strip; event logged in the rail
 ```
 
-The `color` field of `EventLineConfig` controls the default diamond colour for the selection guide lines. Each unique parameter name is automatically assigned a distinct colour from the built-in palette.
+Each parameter gets its own colour from the built-in palette, used for its diamonds and for its guide line when the event is selected.
 
 If no events occurred during the run, no `events.yaml` is written.
 
@@ -2055,7 +2055,7 @@ browser = DashPlotter.browse("~/experiments/")
 
 The left sidebar lists every experiment found under the root directory, sorted newest-first. Each entry shows the experiment name, date/time, and elapsed duration. A real-time search box filters by name or path as you type. Experiments that are currently live (their port is still serving) display a pulsing indicator.
 
-Clicking an entry loads its figure into the right panel, together with the **event log** and **analysis overlays** that were active when the experiment ended — both are restored from the saved `plotter_config.yaml`. Event selection (click / shift-click / Esc) works exactly as in the live plotter.
+Clicking an entry loads its figure into the right panel, together with the **event log** and **analysis overlays** that were active when the experiment ended — both are restored from the saved `plotter_config.yaml` (the runner saves it as the run ends; overlays added with `show_analysis()` afterwards are kept only if you call `plotter.save(data_dir)` again). Event selection (click / shift-click / Esc) works exactly as in the live plotter.
 
 ```python
 # Keep the browser running and inspect; shut it down when done
@@ -2194,26 +2194,25 @@ proc.summary()
 ```
 
 ```
-Experiment : gate_sweep
-Tags       : cooldown_3
-────────────────────────────────────────────────────
-Sweeps  2D · 5,000 points
-  [0] Vbias         -1.0 →  1.0       100 pts  V
-  [1] Vgt           -3.0 →  3.0        50 pts  V
-────────────────────────────────────────────────────
+Experiment     gate_sweep
+Tags           cooldown_3
+──────────────────────────────────────────────────────────────────
+Sweeps 2D      5,000 pts
+[0] Vbias      -1 → 1         100 pts                            V
+[1] Vgt        -3 → 3         50 pts                             V
+──────────────────────────────────────────────────────────────────
 Readouts
-  lockin_X           scalar   V
-  lockin_Y           scalar   V
-────────────────────────────────────────────────────
+lockin_X       scalar                                            V
+lockin_Y       scalar                                            V
+──────────────────────────────────────────────────────────────────
 Settings
-  write_mode    sweepwise
-  settle_time   10 ms
-  error_policy  stop_and_save
-  est. duration ~50 s
-────────────────────────────────────────────────────
+write_mode     sweepwise
+settle_time    10 ms
+error_policy   stop_and_save
+est. duration  ~50 s
+──────────────────────────────────────────────────────────────────
 Hooks
-  after_point              auto_phase
-                           "Re-phases lockin every 10 rows."
+after_point    auto_phase     "Re-phases lockin every 10 rows."
 ```
 
 Call `proc.summary()` at any time to print the table. Pass `print_summary=True` to `runner.run()` to print it automatically before each run.
@@ -2314,28 +2313,31 @@ bench.snapshot()
 
 ```yaml
 bench:
-  data_root: ./data
+  data_root: data
   metadata:
     sample: chip_A1
-
 instruments:
   smu:
     class: pymeasure.instruments.keithley.Keithley2400
-    args: [GPIB::24]
+    args:
+    - GPIB::24
     kwargs: {}
     backend: pymeasure
   lockin:
     class: qcodes.instrument_drivers.stanford_research.SR830
-    args: [lockin, GPIB::8]
+    args:
+    - lockin
+    - GPIB::8
     kwargs: {}
     backend: qcodes
-
 controllers:
   Vbias:
     instrument: smu
     attr: source_voltage
     unit: V
-    limits: [-1.0, 1.0]
+    limits:
+    - -1
+    - 1
     limit_policy: warn
   fac:
     instrument: lockin
@@ -2343,15 +2345,14 @@ controllers:
     unit: Hz
     limits: null
     limit_policy: warn
-
 readouts:
   X:
     kind: scalar
-    instrument: lockin
-    attr: x
     shape: null
     unit: V
     trailing_dims: null
+    instrument: lockin
+    attr: x
 ```
 
 #### Stubs — entries that need manual re-registration
@@ -2417,7 +2418,9 @@ instruments:
     class: null
     args: []
     kwargs: {}
-    _note: "Set 'class' to the full module path before calling Bench.load()."
+    backend: custom
+    _note: Class '__main__.VS' is not importable. Set 'class' to the full module path
+      before calling Bench.load().
 ```
 
 Move the class to an importable `.py` module, update the `class` field, and `Bench.load()` will connect it automatically on the next load.
@@ -2433,7 +2436,7 @@ from orchid import ControlPanel
 
 panel = ControlPanel(bench, port=8051)
 panel.start()
-# Browser opens at http://localhost:8051
+# prints "Control panel started at http://localhost:8051"; open_browser=True also opens a tab
 ```
 
 #### Layout
@@ -2473,7 +2476,7 @@ panel = ControlPanel(bench, controllers=["Vgt", "Vbg", "fac"])
 
 #### Step sizes
 
-Step chips are auto-computed from each controller's range (`(hi - lo) / 100`, `/ 10`, `/ 1`, `× 10`). Override per controller:
+Step chips are auto-computed from each controller's range: its decade (the largest power of ten below `hi - lo`), a tenth and a hundredth of it — a range of 0–5 V gives 0.01, 0.1 and 1 V. Override per controller:
 
 ```python
 panel = ControlPanel(bench, steps={"Vgt": 0.01, "freq": 1e6})
@@ -2490,7 +2493,7 @@ panel = ControlPanel(bench, readback=True, readback_interval=5000)  # 5 s
 
 #### Set-only controllers
 
-Controllers without a getter (e.g. those created by `add_controller_binding`) are detected automatically. Their LCD mirrors the last value you set rather than polling the instrument, and the SP row is replaced by a **NO RDBACK** badge. No configuration required.
+Controllers without a getter (a `set_func` and no instrument or `get_func`) are detected automatically. Their LCD mirrors the last value you set rather than polling the instrument, and the SP row is replaced by a **NO RDBACK** badge. Virtual controllers (including those from `add_controller_binding`) show a **VIRTUAL** badge and read back their last setpoint. No configuration required.
 
 #### Appearance
 
@@ -2534,7 +2537,7 @@ runner.run_monitor(monitor, plotter=plotter, background=True)
 
 panel = ControlPanel(bench)
 panel.start()
-# Adjust Vgt in the browser → event line appears on the live plot
+# Adjust Vgt in the browser → a diamond appears in the live plot's event strip
 ```
 
 ### Live Viewer Recipes
@@ -2730,7 +2733,7 @@ A derived measurement channel computed from already-measured physical readout da
 
 **Constraints:**
 - All `sources` must be `PhysicalReadout` entries registered on the bench (no virtual-to-virtual chaining).
-- Every source must also appear in `proc.readouts` — the runner validates this at run time and raises `ValueError` if any source is missing. This ensures the user explicitly controls what is recorded.
+- Every source must also appear in `proc.readouts` — the runner validates this at run time and raises `ValueError` if any source is missing. This ensures the user explicitly controls what is recorded. A virtual readout with a `setup` callable is exempt: the runner calls `setup()` and then reads its sources itself.
 - `VirtualReadout` has no `read()` method. Use `compute(data)` / `acompute(data)`.
 
 | Argument    | Type                          | Default    | Description                                   |
@@ -2741,6 +2744,7 @@ A derived measurement channel computed from already-measured physical readout da
 | `transform` | `callable`                    | required   | `f(data: dict) -> Any`. May be a coroutine.   |
 | `shape`     | `tuple` or `None`             | `None`     | Required for `TRACE` and `IMAGE` output        |
 | `unit`      | `str` or `None`               | `None`     | Physical unit of the computed result           |
+| `setup`     | `callable` or `None`          | `None`     | Called before the transform; the sources are then read again (with the settings `setup` made) and need not be in `proc.readouts` |
 | `trailing_dims` | `list[TrailingDim]` or `None` | `None`  | Axes and layers of a trace or image result, as for `PhysicalReadout` |
 
 | Method                                    | Description                       |
@@ -2833,19 +2837,19 @@ Start the [live endpoint](#live-endpoint-and-viewer): viewers on this machine (`
 
 Stop the endpoint and disconnect its viewers. Every viewer is first sent what it has not been told yet (for up to 2 s), so a script that ends right after its run still delivers the end of it. Does nothing if not serving. At interpreter exit a serving bench is closed the same way.
 
-**`add_instrument(name, instrument, backend="auto", *, class_path=None, args=None, kwargs=None) -> InstrumentAdapter`**
+**`add_instrument(name, instrument, backend="auto", *, class_path=None, args=None, kwargs=None) -> None`**
 
 Register an instrument. `backend` can be `"auto"`, `"pymeasure"`, `"qcodes"`, or `"custom"`. Pass `args` and/or `kwargs` to record how the instrument was constructed — this enables `bench.save()` / `Bench.load()` to reconnect it automatically. `class_path` overrides the auto-detected fully-qualified class name (useful when the detected path is wrong).
 
-**`add_controller(name, instrument=None, attr=None, get_func=None, set_func=None, unit=None, limits=None, limit_policy=LimitPolicy.WARN) -> Controller`**
+**`add_controller(name, instrument=None, attr=None, get_func=None, set_func=None, unit=None, limits=None, limit_policy=LimitPolicy.WARN) -> None`**
 
 Register a control parameter. `instrument` can be an `InstrumentAdapter` object or the string name of a registered instrument. `limits` is an optional inclusive `(lo, hi)` range and `limit_policy` controls clamp, raise, or log behavior.
 
-**`add_controller_binding(name, gate_names, *, unit=None) -> None`**
+**`add_controller_binding(name, gate_names, *, unit=None, limits=None, limit_policy=LimitPolicy.WARN) -> None`**
 
 Register a virtual controller that fans out to all controllers in `gate_names` with weight 1.0 — equivalent to `add_virtual_controller(name, binding={g: 1.0 for g in gate_names})`. No readback — read individual bound controllers via `bench.controllers["name"].get()`. If `unit` is omitted it is inferred from bound controllers.
 
-**`add_readout(name, kind, get_func=None, instrument=None, attr=None, shape=None, unit=None, trailing_dims=None) -> PhysicalReadout`**
+**`add_readout(name, kind, get_func=None, instrument=None, attr=None, shape=None, unit=None, trailing_dims=None) -> None`**
 
 Register a physical measurement readout. `kind` can be a `DataKind` enum or string (`"scalar"`, `"trace"`, `"image"`). Supply either `get_func` **or** `instrument + attr` (the latter is fully serializable by `bench.save()` / `Bench.load()`). `instrument` can be an `InstrumentAdapter` object or the string name of a registered instrument. `trailing_dims` is a list of `TrailingDim`, one per trailing axis in order (see [Trailing dimensions](#trailing-dimensions-the-axes-inside-a-trace-or-image)); layer labels in a `"component"` dimension enable named `y_col`/`z_col` lookup in `PlotSpec`. `unit` is one string. `contains=`, dicts in `trailing_dims` and a list `unit` were removed and raise `TypeError` with the replacement.
 
@@ -2931,7 +2935,7 @@ Named group of bench controllers with compound operations and config presets. Do
 |--------|-----------|-------------|
 | `get` | `(names=None) -> dict[str, float]` | Read all or a subset of channels from bench |
 | `set` | `(values: dict) -> None` | Set channels immediately; events fire normally; limits checked |
-| `ramp` | `(targets, *, steps=100, dt=0.01, log_events=True) -> None` | Interleaved linear ramp; events suppressed during ramp, one summary event per channel emitted at end |
+| `ramp` | `(targets, *, steps=100, dt=0.01, log_events=True, start=None) -> None` | Interleaved linear ramp; events suppressed during ramp, one summary event per channel emitted at end |
 | `aramp` | same args, `async def` | Async version; uses `asyncio.sleep` |
 | `add_preset` | `(name, values=None, *, base=None, **overrides) -> None` | Store a preset — from explicit dict, inherited preset, or current state; per-channel keyword overrides applied last |
 | `get_preset` | `(name) -> dict[str, float]` | Return a copy of a preset without applying it |
@@ -3054,6 +3058,7 @@ Experiment procedure for sweep-based measurements.
 | `sweeps`           | `list[Sweep or MultiSweep]` | `[]`                 | Sweep axes (outer-first ordering)           |
 | `readouts`         | `list[str]`                 | `[]`                 | Readout names to record                     |
 | `settle_time`      | `float`                     | `0.0`                | Seconds to wait after set, before read      |
+| `readout_time`     | `float`                     | `0.0`                | Expected seconds per point for the instrument queries; only used by the duration estimate |
 | `snake`            | `bool`                      | `False`              | Alternate inner sweep direction             |
 | `write_mode`       | `WriteMode`                 | `POINTWISE`          | When to flush data to disk                  |
 | `error_policy`     | `ErrorPolicy`               | `STOP_AND_SAVE`      | How to handle measurement errors            |
@@ -3110,27 +3115,6 @@ happens on `close()`, so no data is lost on normal exit or `Ctrl+C`.
 |---------------|--------------------------------------------------------------------------------------|
 | `summary()`   | Print a formatted table of readouts, settings, and hooks. Called automatically by the runner before each monitor run. |
 | `to_dict()`   | Serialize to a plain dict. Saved as `procedure.yaml` in the data directory. Read back with `read_procedure()`. |
-
----
-
-### EventLineConfig
-
-```python
-from orchid import EventLineConfig
-```
-
-Visual properties for parameter-change event markers on monitor plots.
-
-| Argument | Type  | Default     | Description                                                            |
-|----------|-------|-------------|------------------------------------------------------------------------|
-| `color`  | `str` | `"#444444"` | Colour used for selection guide lines. Each parameter is also assigned a distinct colour from the built-in palette; `color` serves as the fallback for guide lines. |
-
-```python
-plotter = DashPlotter(
-    [PlotSpec(x="_time", y="lockin_X")],
-    event_line=EventLineConfig(color="#2255cc"),
-)
-```
 
 ---
 
@@ -3194,9 +3178,10 @@ Describes one subplot in a `LivePlotter`.
 | `x`           | `str` or `array-like`              | required  | **str**: sweep parameter name, readout name, or `"_time"` (monitor). **array**: fixed axis values (e.g. frequency list) — triggers `live_trace` auto-detection. |
 | `y`           | `str`, `list[str]`, or `array-like`| required  | **str**: readout name. **list[str]**: multiple readout names overlaid on one subplot. **array**: fixed axis values (e.g. frequency list) — triggers `trace_heatmap` auto-detection. Heatmap: outer sweep parameter name (string). |
 | `z`           | `str` or `None`                    | `None`    | Readout name for color values. Required for `"heatmap"` and `"trace_heatmap"`. |
-| `z_col`       | `int`, `str`, or `None`            | `None`    | Column selector for the color (z) axis. `int` = zero-based index. `str` = layer name looked up in the readout's `"component"` trailing dimension. `None` behaviour depends on context: ignored for `SCALAR`; uses the whole 1D array for `TRACE trace_heatmap`; defaults to column `0` for `TRACE heatmap`; required for `IMAGE` readouts (selects one channel/row). |
+| `y_col`       | `int`, `str`, `list`, or `None`    | `None`    | Column selector for TRACE or IMAGE readouts on `"line"` and `"live_trace"` plots: `int` = zero-based channel, `str` = layer name from the `"component"` trailing dimension, a list overlays several. `None`: the scalar itself, or the whole trace for `live_trace`. |
+| `z_col`       | `int`, `str`, or `None`            | `None`    | Column selector for the color (z) axis. `int` = zero-based index. `str` = layer name looked up in the readout's `"component"` trailing dimension. `None` behaviour depends on context: ignored for `SCALAR`; uses the whole 1D array for `TRACE trace_heatmap`; defaults to column `0` for `TRACE heatmap`; for `IMAGE` readouts selects one channel/row (row 0, with a warning, when `None`). |
 | `plot_type`   | `str`                              | `"auto"`  | `"line"`, `"heatmap"`, `"live_trace"`, `"trace_heatmap"`, or `"auto"` (infer from types of `x` and `y`). |
-| `update_every`| `str`                              | `"sweep"` | `"point"`, `"sweep"`, or `"plane"`               |
+| `update_every`| `str` or `None`                    | `None`    | `"point"`, `"sweep"`, or `"plane"`; `None` chooses: `"point"` for line, live_trace and trace_heatmap, `"sweep"` for a heatmap (`"plane"` with three or more sweeps) |
 | `update_func` | `callable` or `None`               | `None`    | Custom `(fig_dict, index, data) -> None`         |
 | `colorscale`  | `str`, `list`, or `None`           | `None`    | Plotly colorscale name (heatmaps only). `None` uses the active template default. |
 
@@ -3204,8 +3189,8 @@ Describes one subplot in a `LivePlotter`.
 
 | `x`    | `y`    | procedure ndim | resolved type    |
 |--------|--------|----------------|------------------|
-| str    | str    | 1              | `line`           |
-| str    | str    | ≥ 2            | `heatmap`        |
+| str    | str    | any, no `z`    | `line`           |
+| str    | str    | ≥ 2, `z` set   | `heatmap`        |
 | array  | str    | any            | `live_trace`     |
 | str    | array  | any            | `trace_heatmap`  |
 
@@ -3257,7 +3242,7 @@ Override `on_data_changed()` to push updates to your server after each data writ
 |-------------------------------------------------|-----------------------------------------------------|
 | `build_figure_dict(proc, n) -> dict`            | Build initial Plotly figure as a plain dict         |
 | `dispatch(event, index, data, sweep_values)`    | Route update to matching subplots by `update_every` |
-| `update_line(spec_idx, spec, data, sweep_values)` | Update a line trace buffer                        |
+| `update_line(spec_idx, spec, index, data, sweep_values)` | Update a line trace buffer                        |
 | `update_heatmap(spec_idx, spec, index, data)`   | Fill one row/cell of a heatmap                      |
 | `update_live_trace(spec_idx, spec, data)`       | Overwrite a live trace                              |
 | `update_trace_heatmap(spec_idx, spec, index, data)` | Fill one column of a trace heatmap              |
@@ -3273,8 +3258,7 @@ Override `on_data_changed()` to push updates to your server after each data writ
 | `plots`           | `list[PlotSpec]`           | required            | Subplot specifications               |
 | `height`          | `int`                      | `350`               | Height in pixels per subplot         |
 | `width`           | `int`                      | `700`               | Figure width in pixels               |
-| `open_browser`    | `bool`                     | `True`              | Auto-open browser when server starts |
-| `event_line`      | `EventLineConfig` or `None`| `EventLineConfig()` | Colour for selection guide lines on monitor plots |
+| `open_browser`    | `bool`                     | `False`             | Open a browser tab when the server starts (otherwise the address is printed) |
 | `max_display_pts` | `int`                      | `5000`              | Rolling window size for monitor line plots |
 
 ---
@@ -3298,7 +3282,7 @@ Adds these constructor arguments on top of `PlotterBase`:
 | `rail_readouts`    | `list[str]`       | `None`     | Scalar readout names to display in the side rail         |
 | `instrument_info`  | `dict[str, str]`  | `None`     | `{name: detail}` entries for the Instruments rail group  |
 
-All `PlotterBase` constructor arguments (`plots`, `height`, `width`, `open_browser`, `event_line`, `max_display_pts`) are also accepted.
+All `PlotterBase` constructor arguments (`plots`, `height`, `width`, `open_browser`, `max_display_pts`) are also accepted.
 
 Available `theme` values: `"orchid"` (default), `"t1000"`, `"vitsoe"`, `"modern"`, `"console"`.
 
@@ -3312,7 +3296,7 @@ Available `theme` values: `"orchid"` (default), `"t1000"`, `"vitsoe"`, `"modern"
 | `set_run_info(data_dir, experiment_id=None)` | Called automatically by the runner to display the save path in the header. Pass `None` for `write_mode=NONE`. |
 | `show_analysis(results)` | Overlay post-experiment analysis on the live plot. `results` is a `list[PostResult]`. See [Post-experiment analysis](#post-experiment-analysis-overlay). |
 | `save(data_dir)`  | Save the complete figure, event log, analysis results, and plotter config to `data_dir`. Called automatically by the runner at experiment end. See [Static quickview](#static-quickview). |
-| `DashPlotter.load(data_dir, *, port=None)` | *(classmethod)* Reload a saved figure in a new browser window. Event log and analysis overlays are restored. See [Static quickview](#static-quickview). |
+| `DashPlotter.load(data_dir, *, port=8052)` | *(classmethod)* Reload a saved figure and serve it on `port` (`None`: the port it was saved with); a tab opens if the run used `open_browser=True`. Event log and analysis overlays are restored. See [Static quickview](#static-quickview). |
 | `DashPlotter.browse(root_dir, *, port=8053, theme="orchid")` | *(classmethod)* Open a standalone experiment gallery for all runs under `root_dir`. Returns a `BrowseApp` instance. See [Experiment Browser](#experiment-browser) and [`BrowseApp`](#browseapp). |
 
 **Reusable across experiments:** `setup()` resets figure state but keeps the server alive, so the browser reconnects without a page reload. Call `stop()` manually to free the port entirely.
@@ -3360,7 +3344,7 @@ from orchid import DashPlotter, PlotSpec
 
 plotter = DashPlotter([PlotSpec(x="Vgt", y="lockin_X")])
 runner.run(proc, plotter=plotter)
-# Browser opens at http://localhost:8050; plot freezes when run completes
+# Served at http://localhost:8050 (a tab opens with open_browser=True); plot freezes when run completes
 
 plotter.stop()  # free the port when done (optional)
 ```
@@ -3428,7 +3412,7 @@ To reopen any saved figure in a new notebook or script:
 from orchid import DashPlotter
 
 plotter = DashPlotter.load("path/to/data_dir")
-# browser opens at http://localhost:8050 showing the saved figure
+# serves the saved figure at http://localhost:8052 (a tab opens if the run used open_browser=True)
 ```
 
 The plot opens in a frozen **Done** state — identical to how it looked when the experiment ended. Theme switching, zoom/pan, and event selection all remain interactive. The event log and any `show_analysis()` overlays that were present at experiment end are fully restored.
@@ -3438,14 +3422,14 @@ The plot opens in a frozen **Done** state — identical to how it looked when th
 ```python
 # live experiment already occupying port 8050
 old = DashPlotter.load("path/to/data_dir", port=8051)
-# opens a second browser tab at http://localhost:8051
+# serves it at http://localhost:8051, next to the live one
 ```
 
 **Opening multiple old runs side by side:**
 
 ```python
 r1 = DashPlotter.load("run_001", port=8051)
-r2 = DashPlotter.load("run_002", port=8052)
+r2 = DashPlotter.load("run_002", port=8055)
 ```
 
 **Replacing a previously loaded figure** (no `port` conflict handling needed):
@@ -3453,7 +3437,7 @@ r2 = DashPlotter.load("run_002", port=8052)
 ```python
 p = DashPlotter.load("run_001")
 # ... browse ...
-p = DashPlotter.load("run_002")   # auto-stops the previous server on port 8050
+p = DashPlotter.load("run_002")   # auto-stops the previous server on port 8052
 ```
 
 Repeated `load()` calls on the same port silently stop the previous server first — the browser tab refreshes automatically.
@@ -3475,7 +3459,7 @@ Do **not** construct `BrowseApp` directly — use `DashPlotter.browse()`.
 | Argument   | Type            | Default      | Description                             |
 |------------|-----------------|--------------|-----------------------------------------|
 | `root_dir` | `str` or `Path` | required     | Root directory to scan                  |
-| `port`     | `int`           | `8053`       | TCP port for the gallery server         |
+| `port`     | `int`           | required     | TCP port for the gallery server (`DashPlotter.browse` passes 8053) |
 | `theme`    | `str`           | `"orchid"`   | Initial UI colour theme                 |
 
 #### Methods and properties
@@ -3542,6 +3526,7 @@ panel.stop()
 | Argument            | Type                        | Default | Description                                                                      |
 |---------------------|-----------------------------|---------|----------------------------------------------------------------------------------|
 | `bench`             | `Bench`                     | required | The lab bench whose controllers this panel controls                             |
+| `read_only`         | `bool`                      | `False` | Show the controllers' values only: no sliders or set controls                    |
 | `port`              | `int`                       | `8051`  | TCP port for the Dash server                                                     |
 | `controllers`       | `list[str]` or `None`       | `None`  | Names to show; `None` shows all controllers in `bench`                           |
 | `open_browser`      | `bool`                      | `False` | Open a browser tab automatically on `start()`                                   |
@@ -3618,7 +3603,7 @@ A web page (default `http://127.0.0.1:8054`) that follows the runs of a bench th
 | `line` | the value against `x` | one dimension to choose (every readout of a sweep or monitor has one) | x |
 | `heatmap` | the value against `x` and `y` | two dimensions that do not move together | x, y |
 
-A panel is `PanelSpec(id, kind, title, readout, x, y=None, component=None, index_axes=(), slices={}, window=None, colormap=None, reverse=False, centre=False)`. `x` and `y` are dimension ids: `axis:<controller>`, `dim:<name>` (the readout's own dimension; `dim:#<position>` without a name), `stack:<outer>,<inner>` (two sweep axes joined) or `time`. `component` is required for a readout with a `"component"` dimension and refused otherwise. `slices` pins sliders by the same ids (a sweep axis by the first controller on its dimension). `window` (seconds) needs time on an axis; time cannot be an index. `colormap` (one of `COLORMAPS`: Viridis, Cividis, Inferno, Magma, Plasma, Greys, RdBu, Balance, Twilight; None for the theme's scale), `reverse` and `centre` apply to heatmaps only; an unknown name in a saved layout falls back to the theme's scale. A saved layout entry has these fields (format version 2); layouts of the earlier plot types (version 1, `axes` and `layer`) are translated on load.
+A panel is `PanelSpec(id, kind, title, readout, x=None, y=None, component=None, index_axes=(), slices={}, window=None, colormap=None, reverse=False, centre=False)`. `x` and `y` are dimension ids: `axis:<controller>`, `dim:<name>` (the readout's own dimension; `dim:#<position>` without a name), `stack:<outer>,<inner>` (two sweep axes joined) or `time`. `component` is required for a readout with a `"component"` dimension and refused otherwise. `slices` pins sliders by the same ids (a sweep axis by the first controller on its dimension). `window` (seconds) needs time on an axis; time cannot be an index. `colormap` (one of `COLORMAPS`: Viridis, Cividis, Inferno, Magma, Plasma, Greys, RdBu, Balance, Twilight; None for the theme's scale), `reverse` and `centre` apply to heatmaps only; an unknown name in a saved layout falls back to the theme's scale. A saved layout entry has these fields (format version 2); layouts of the earlier plot types (version 1, `axes` and `layer`) are translated on load.
 
 ### LiveClient
 
@@ -3700,15 +3685,15 @@ Executes procedures and manages data flow to zarro. Internally delegates sweep e
 
 | Method / Property                       | Description                              |
 |-----------------------------------------|------------------------------------------|
-| `run(procedure, plotter=None, print_summary=False, return_path=False, save_plot=True) -> Path or None` | Run sweep experiment (sync) |
+| `run(procedure, plotter=None, print_summary=False, save_plot=True) -> Path or None` | Run sweep experiment (sync) |
 | `await arun(procedure, plotter=None, print_summary=False, save_plot=True) -> Path` | Run sweep experiment (async) |
 | `stop()`                                | Stop a running sweep after the current point — data saved, plot frozen |
-| `run_monitor(procedure, plotter=None, background=False, print_summary=False, return_path=False, save_plot=True) -> Path or None` | Run time-series monitor |
+| `run_monitor(procedure, plotter=None, background=False, print_summary=False, save_plot=True) -> Path or None` | Run time-series monitor |
 | `await arun_monitor(procedure, plotter=None, print_summary=False, save_plot=True) -> Path` | Run monitor (async) |
-| `stop_monitor() -> Path`                | Stop a background monitor and return data path |
+| `stop_monitor() -> Path or None`        | Stop a background monitor and return its data path (None if there was none) |
 | `is_monitoring` *(property)*            | `True` if a background monitor is currently running |
 
-All methods return the `Path` to the output data directory.
+The run methods return the `Path` to the output data directory, or `None` when a run was interrupted before its directory existed; `run_monitor(..., background=True)` returns `None` at once (`stop_monitor()` gives the path).
 
 **`run` / `arun` shared parameters:**
 
@@ -3717,7 +3702,6 @@ All methods return the `Path` to the output data directory.
 | `procedure`     | `Procedure`             | required| The sweep procedure                           |
 | `plotter`       | `PlotterBase` or `None` | `None`  | Live plotter (any `PlotterBase` subclass)     |
 | `print_summary` | `bool`                  | `False` | If `True`, print the procedure summary table before running. |
-| `return_path`   | `bool`                  | `False` | If `True`, return the `Path` to the saved data directory (`run()` only). |
 | `save_plot`     | `bool`                  | `True`  | If `True`, call `plotter.save()` at experiment end so the figure can be reloaded with `DashPlotter.load()`. Set to `False` to skip (e.g. quick tests). |
 
 **`run_monitor` parameters:**
@@ -3728,7 +3712,6 @@ All methods return the `Path` to the output data directory.
 | `plotter`       | `LivePlotter` or `None` | `None`  | Live plotter                                   |
 | `background`    | `bool`                  | `False` | If `True`, run in background thread and return immediately. Use `bench["Vgt"] = 0.5` to change parameters, `runner.stop_monitor()` to stop. |
 | `print_summary` | `bool`                  | `False` | If `True`, print the procedure summary table before running. |
-| `return_path`   | `bool`                  | `False` | If `True`, return the `Path` to the saved data directory. In background mode, always returns `None`; use `stop_monitor()` to get the path. |
 | `save_plot`     | `bool`                  | `True`  | If `True`, call `plotter.save()` at experiment end. Set to `False` to skip. |
 
 **Stopping experiments:**
