@@ -259,6 +259,7 @@ class WriteStrategy(abc.ABC):
         # querying instruments (which may be slow GPIB/USB round-trips).
         self._current_indices: dict[int, int] = {}
         self._current_reversed_map: dict[int, bool] = {}
+        self.given: dict = {}          # readout -> value to save instead of reading it (runner.record)
 
     def _check_stop(self) -> None:
         """Raise _StopRequested if runner.stop() was called."""
@@ -400,10 +401,10 @@ class WriteStrategy(abc.ABC):
         phys_names, virt_names = self._partition_readouts()
         data = {}
         for rname in phys_names:
-            data[rname] = await self._safe_read(self.proc.bench.readouts[rname])
+            data[rname] = self.given[rname] if rname in self.given else await self._safe_read(self.proc.bench.readouts[rname])
         for rname in virt_names:
             vrd = self.proc.bench.readouts[rname]
-            data[rname] = await self._compute_virtual(vrd, data)
+            data[rname] = self.given[rname] if rname in self.given else await self._compute_virtual(vrd, data)
         return data
 
     def _nan_value(self, readout):
@@ -714,6 +715,50 @@ _STRATEGY_MAP: dict[WriteMode, type[WriteStrategy]] = {
 # ══════════════════════════════════════════════════════════════════════
 
 
+def _checked_values(bench, values: dict) -> dict:
+    """Values given to :meth:`ExperimentRunner.record`, checked against the readouts' shapes."""
+    if not isinstance(values, dict):
+        raise ValueError("values must be a dict {readout name: value}")
+    checked = {}
+    for name, value in values.items():
+        readout = bench.readouts.get(name)
+        if readout is None:
+            raise ValueError(f"values: unknown readout {name!r}; the bench has {sorted(bench.readouts)}")
+        expected = () if readout.kind == DataKind.SCALAR else tuple(readout.shape or ())
+        array = np.asarray(value, dtype=np.float64)
+        if array.shape != expected:
+            raise ValueError(f"values[{name!r}]: shape {array.shape} does not match the readout's shape {expected}")
+        checked[name] = float(array) if expected == () else array
+    return checked
+
+
+def _plain(value):
+    """A controller value as YAML can store it (None when it cannot be read or is not a number or text)."""
+    if isinstance(value, (bool, np.bool_)):
+        return bool(value)
+    if isinstance(value, (int, float, np.integer, np.floating)):
+        return None if np.isnan(float(value)) else (int(value) if isinstance(value, (int, np.integer)) else float(value))
+    return value if isinstance(value, str) else None
+
+
+def _controller_snapshot(bench) -> dict:
+    """``{controller: {"value", "unit"}}`` for every controller of the bench, read now.
+
+    A controller that cannot be read (set-only, an instrument error) or a virtual one that was never set gets
+    ``value: None``; reading never stops the record.
+    """
+    snapshot = {}
+    for name, ctrl in bench.controllers.items():
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                value = _plain(ctrl.get())
+        except Exception:
+            value = None
+        snapshot[name] = {"value": value, "unit": getattr(ctrl, "unit", None)}
+    return snapshot
+
+
 class ExperimentRunner:
     """Executes experiment procedures and manages data flow to zarro.
 
@@ -863,10 +908,14 @@ class ExperimentRunner:
             _end(plotter, _status_of(exc))    # a run that fails anywhere still tells its viewers
             raise
 
-    async def _arun(self, proc: Procedure, plotter, print_summary: bool, save_plot: bool) -> Path:
+    async def _arun(self, proc: Procedure, plotter, print_summary: bool, save_plot: bool,
+                    given: dict | None = None) -> Path:
+        record = given is not None               # runner.record: one point, no progress bar, one line at the end
         try:
             from tqdm import tqdm
         except ImportError:
+            tqdm = None
+        if record:
             tqdm = None
 
         if print_summary:
@@ -890,11 +939,11 @@ class ExperimentRunner:
                 overwrite=False,
                 initialize_arrays=True,
             )
+            described = {**proc.to_dict(), "vault_layout": VAULT_LAYOUT}
+            if record:
+                described["kind"] = "record"
             (data_dir / "procedure.yaml").write_text(
-                yaml.safe_dump(
-                    {**proc.to_dict(), "vault_layout": VAULT_LAYOUT},
-                    sort_keys=False, allow_unicode=True,
-                )
+                yaml.safe_dump(described, sort_keys=False, allow_unicode=True)
             )
 
         if plotter is not None:
@@ -925,6 +974,7 @@ class ExperimentRunner:
         strategy_cls = _STRATEGY_MAP.get(proc.write_mode, PointwiseStrategy)
         strategy = strategy_cls(proc, writer, pbar, plotter,
                                 stop_event=self._sweep_stop)
+        strategy.given = given or {}
 
         stopped_early = False
         try:
@@ -964,11 +1014,77 @@ class ExperimentRunner:
                 plotter.save(data_dir)
 
         verb = "stopped" if stopped_early else "completed"
-        if no_save:
+        if record:
+            print(f"Recorded {', '.join(proc.readouts)} → {data_dir}")
+        elif no_save:
             print(f"Experiment '{proc.name}' {verb}. No data saved.")
         else:
             print(f"Experiment '{proc.name}' {verb}. Data saved to: {data_dir}")
         return data_dir
+
+    # ── Recording without a sweep ─────────────────────────────────────
+
+    def record(self, bench, *readouts: str, values: dict | None = None, name: str = "record",
+               tags=(), meta: dict | None = None, plotter=None) -> Path | None:
+        """Save one reading of some readouts as a run of its own, without a sweep.
+
+        Reads ``readouts`` now, and/or saves ``values`` you already have (``{readout: value}``,
+        each shaped like the readout), into a numbered run folder under ``bench.data_root``,
+        exactly like a run with no sweep axes: the readouts keep their units and trailing
+        dimensions, and :func:`orchid.vault.open_run` reads it back. ``procedure.yaml`` says
+        ``kind: record``; ``metadata.yaml`` holds the bench's metadata, ``controllers`` (the
+        value and unit of every controller at this moment) and ``meta``.
+
+        Parameters
+        ----------
+        bench : Bench
+            The bench the readouts belong to.
+        *readouts : str
+            Readouts to read now.
+        values : dict, optional
+            ``{readout name: value}`` to save as given instead of reading.
+        name : str
+            Name of the record (``procedure.yaml``; the folder name without experiment ids).
+        tags : list of str
+            Tags, as for a procedure.
+        meta : dict, optional
+            Extra metadata written to ``metadata.yaml`` (after the bench's metadata and the
+            controller snapshot, so its keys win).
+        plotter : optional
+            A plotter to show the record on; a serving bench shows it in the live viewer anyway.
+
+        Returns
+        -------
+        Path or None
+            The run folder (None if interrupted before it existed).
+
+        Raises
+        ------
+        ValueError
+            Nothing to record, an unknown readout, or a value whose shape does not match.
+        """
+        given = _checked_values(bench, values or {})
+        names = list(dict.fromkeys([*readouts, *given]))
+        if not names:
+            raise ValueError("record needs at least one readout to read, or values to save")
+        unknown = [n for n in names if n not in bench.readouts]
+        if unknown:
+            raise ValueError(f"unknown readout(s) {unknown}; the bench has {sorted(bench.readouts)}")
+        metadata = {"controllers": _controller_snapshot(bench), **(meta or {})}
+        proc = Procedure(name=name, bench=bench, sweeps=[], readouts=names, tags=list(tags), metadata=metadata)
+        self._run_state = {"writer": None, "pbar": None, "data_dir": None, "proc": proc, "plotter": plotter}
+        try:
+            return _run_coro(self._arecord(proc, plotter, given))
+        except (KeyboardInterrupt, asyncio.CancelledError):
+            return self._handle_interrupt()
+
+    async def _arecord(self, proc: Procedure, plotter, given: dict) -> Path:
+        plotter = _plotters(plotter, proc)
+        try:
+            return await self._arun(proc, plotter, False, True, given=given)
+        except BaseException as exc:
+            _end(plotter, _status_of(exc))
+            raise
 
     def stop(self) -> None:
         """Stop a running sweep after the current measurement point completes.

@@ -352,7 +352,7 @@ class Procedure:
             for rname in self.readouts
         ]
 
-        total_points = int(np.prod([s.length for s in self.sweeps])) if self.sweeps else 0
+        total_points = int(np.prod([s.length for s in self.sweeps]))      # 1 without sweeps: a single point
 
         hooks = {
             name: _describe_hook(getattr(self, name))

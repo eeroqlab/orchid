@@ -165,8 +165,7 @@ class LiveRun:
             self._counter = 0
 
     def _grid_shape(self) -> tuple[int, ...]:
-        if not self.axes:
-            raise StateError("a sweep needs at least one axis")
+        """The grid's shape; ``()`` for a sweep without axes (a single point, as ``runner.record`` makes)."""
         lengths: dict[int, int] = {}
         for axis in self.axes.values():
             if lengths.setdefault(axis.dim, axis.length) != axis.length:

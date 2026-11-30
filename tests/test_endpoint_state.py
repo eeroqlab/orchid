@@ -98,11 +98,16 @@ class TestConstruction:
         ([AxisInfo("x", 0, "V", np.arange(3.0)), AxisInfo("y", 0, "V", np.arange(4.0))], "length"),
         ([AxisInfo("x", 0, "V", np.arange(3.0)), AxisInfo("y", 2, "V", np.arange(4.0))], "dimension"),
         ([AxisInfo("x", 0, "V", np.arange(3.0)), AxisInfo("x", 1, "V", np.arange(4.0))], "duplicate"),
-        ([], "axis"),
     ])
     def test_inconsistent_axes_are_rejected(self, axes, message):
         with pytest.raises(StateError, match=message):
             LiveRun(run_id="r", kind="sweep", name="n", axes=axes, readouts=readouts()[:1], controllers_in_use=[])
+
+    def test_a_sweep_without_axes_is_a_single_point(self):
+        run = LiveRun(run_id="r", kind="sweep", name="n", axes=[], readouts=readouts()[:1], controllers_in_use=[])
+        assert (run.shape, run.total, run.done) == ((), 1, 0)
+        run.set_point((), {readouts()[0].name: 2.5})
+        assert run.done == 1 and run.data(readouts()[0].name) == 2.5
 
     def test_other_inconsistencies_are_rejected(self):
         with pytest.raises(StateError, match="kind"):

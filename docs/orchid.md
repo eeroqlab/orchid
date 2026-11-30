@@ -821,6 +821,37 @@ runner = ExperimentRunner(use_experiment_id=False)
 # saves to data/<procedure_name>/ instead
 ```
 
+#### Recording a single reading
+
+To save one reading without a sweep (a VNA trace you just took, the fridge temperature), use `runner.record`. It makes a run of its own with one point and no sweep axes, numbered like every other run:
+
+```python
+runner = ExperimentRunner()
+
+runner.record(bench, "S21", name="vna_check")                  # read S21 now and save it
+runner.record(bench, "S21", "T_mc", tags=["cooldown_3"],       # several readouts, tags,
+              meta={"note": "after anneal"})                   # and extra metadata
+
+data = bench["S21"]                                            # already measured: save it as it is
+runner.record(bench, values={"S21": data}, name="vna_check",
+              meta={"instruments": {"vna": {"power_dBm": -30, "ifbw_Hz": 1000}}})
+# Recorded S21 → data/0007
+```
+
+- Each readout is saved whole, with its units and trailing dimensions: `S21` above is one `(2, 801)` array over `component` × `freq`, so there is no need to split it into magnitude and phase or to save the frequencies yourself.
+- `values` takes `{readout name: value}`; each value must have the readout's shape (`()` for a scalar), in the order of its dimensions, or `record` refuses it before writing anything. A virtual readout listed next to a given value is computed from it.
+- `metadata.yaml` gets the bench's metadata, `controllers` (the value and unit of every controller at that moment; `null` for one that cannot be read) and then `meta`, whose keys win. `procedure.yaml` says `kind: record`.
+- It returns the run folder. With `bench.serve()` the live viewer shows it like any run.
+
+Read it back like any run:
+
+```python
+run = open_run("data/0007")
+run.values("S21")                     # (2, 801)
+run.values("S21", component="mag")    # (801,)
+run.to_xarray("S21")                  # dims (component, freq)
+```
+
 ---
 
 ### Step 6: Reading Data Back
@@ -3692,6 +3723,7 @@ Executes procedures and manages data flow to zarro. Internally delegates sweep e
 | `await arun_monitor(procedure, plotter=None, print_summary=False, save_plot=True) -> Path` | Run monitor (async) |
 | `stop_monitor() -> Path or None`        | Stop a background monitor and return its data path (None if there was none) |
 | `is_monitoring` *(property)*            | `True` if a background monitor is currently running |
+| `record(bench, *readouts, values=None, name="record", tags=(), meta=None, plotter=None) -> Path or None` | Save one reading without a sweep: reads `readouts` now and/or saves `values` (`{readout: value}`) as a one-point run (`kind: record`), with a `controllers` snapshot and `meta` in `metadata.yaml`. See [Recording a single reading](#recording-a-single-reading). |
 
 The run methods return the `Path` to the output data directory, or `None` when a run was interrupted before its directory existed; `run_monitor(..., background=True)` returns `None` at once (`stop_monitor()` gives the path).
 

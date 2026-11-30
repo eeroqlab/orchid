@@ -189,7 +189,8 @@ def schema_sections(run: LiveRun | None) -> list[tuple[str, list[tuple[str, str]
         return []
     info = [("Name", run.name), ("Type", run.kind)]
     if run.kind == "sweep":
-        info.append(("Grid", " × ".join(str(n) for n in run.shape) + f" = {run.total} points"))
+        info.append(("Grid", " × ".join(str(n) for n in run.shape) + f" = {run.total} points" if run.shape
+                     else "1 point (no sweep)"))
     if run.started is not None:
         info.append(("Started", time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(run.started))))
     if run.estimated_duration:

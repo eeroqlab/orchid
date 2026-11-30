@@ -397,3 +397,14 @@ Layouts saved before are translated when loaded.
     recreates its array with the 0.0 fill older vaults have); vault.Run.read docstring; pyproject's zarro note;
     docs/orchid.md (Data Backend: points not written yet, opening a run with plain xarray, the dimension names, and
     the warning about zarro.upgrade_vault on old snake runs).
+14. runner.py: ExperimentRunner.record(bench, *readouts, values=None, name="record", tags=(), meta=None)
+    Saves one reading without a sweep (replaces writing with ZarrWriter.dump by hand): reads the named readouts now
+    and/or saves values given as {readout: value} (shape-checked against the readout), as a one-point run with no
+    sweep axes through the normal run path: numbered folder, vault with the readouts' units and trailing dims,
+    procedure.yaml with kind: record, metadata.yaml with the bench metadata, a controllers snapshot (value and unit
+    of every controller; null when unreadable) and meta (its keys win). Virtual readouts are computed from given
+    values. One line of output, no progress bar.
+    procedure.py: total_points is 1 for a procedure without sweeps (was 0).
+    endpoint/state.py: a sweep without axes is a single point (shape ()), so a serving bench streams records;
+    viewer: such a run plots readouts with their own dimension, a number gets no default plot, the schema says
+    "1 point (no sweep)". tests/test_record.py; docs (Step 5 "Recording a single reading", ExperimentRunner table).

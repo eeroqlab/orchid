@@ -501,7 +501,7 @@ def default_panels(run: LiveRun | None) -> list[PanelSpec]:
     """The panels a run starts with, readout by readout: a number is a line against the innermost sweep axis (a
     heatmap with two or more; a line against time in a monitor), a readout with its own dimension a line against it
     (its first component), a 2-D readout without components a heatmap; a readout that is only components (a
-    lock-in's X and Y) gets one plot per component."""
+    lock-in's X and Y) gets one plot per component. In a run without sweep axes (a record) a number gets none."""
     if run is None:
         return []
     panels: list[PanelSpec] = []
@@ -513,6 +513,8 @@ def default_panels(run: LiveRun | None) -> list[PanelSpec]:
         else:
             kind = "heatmap" if len(own) >= 2 else "line"
         x, y = default_xy(run, info, kind)
+        if x is None:                    # a number in a run without sweep axes: nothing to plot it against
+            continue
         for component in (comp[1] if comp is not None and not own else [comp[1][0]] if comp is not None else [None]):
             ident = f"{kind}:{info.name}" + (f":{component}" if component is not None else "")
             panel = PanelSpec(ident, kind, "", info.name, x, y, component)
