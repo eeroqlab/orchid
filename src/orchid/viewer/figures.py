@@ -1,10 +1,15 @@
-"""Plotly figures for the viewer's panels, built from a :class:`LiveRun` (the sweep's stored positions
-already line up with the axis coordinates, so there is no scan-order logic here).
+"""Plotly figures for the viewer's panels, built from a :class:`LiveRun`: a line or a heatmap of what
+:func:`~orchid.viewer.model.plot_data` cuts out of the readout (the sweep's stored positions already line up
+with the axis coordinates, so there is no scan-order logic here). A line against time is drawn with the
+events strip above it.
 
 ``figure_for`` returns a plain dict (``data`` / ``layout``) ready for ``dcc.Graph``.
 """
 
 from __future__ import annotations
+
+import math
+import warnings
 
 import numpy as np
 import plotly.graph_objects as go
@@ -13,14 +18,16 @@ from plotly.subplots import make_subplots
 from ..endpoint.state import LiveRun
 from ..plotting._themes import plotly_template
 from .events import EventsView, chip_layout, event_origin, event_records, fmt_t, fmt_value, palette_for
-from .model import PanelSpec, resolve_index, slice_notes, validate
+from .model import (
+    MAX_TIME_ROWS, Dim, PanelSpec, PlotData, axis_title, coords, is_time_series, plot_data, validate, value_label,
+)
 from .rail import format_value
 
-__all__ = ["empty_figure", "figure_for"]
+__all__ = ["MAX_CELLS", "empty_figure", "figure_for"]
 
-
-def _label(name: str, unit) -> str:
-    return f"{name} ({unit})" if isinstance(unit, str) and unit else name
+MAX_CELLS = 250_000          # cells a heatmap sends; above this the axis that is not stacked (or time) is binned
+MAX_BLOCK_TICKS = 20         # labelled blocks along a stacked axis
+MAX_SEPARATORS = 60          # blocks of a stacked axis beyond which no separator lines are drawn
 
 
 def _base(theme: dict, panel_id: str, run_id: str | None) -> go.Figure:
@@ -42,97 +49,143 @@ def empty_figure(message: str, theme: dict) -> dict:
     return fig.to_dict()
 
 
-def _axis(run: LiveRun, name: str):
-    axis = run.axes.get(name)
-    if axis is None:
-        raise KeyError(name)
-    return axis
-
-
-def _range(values: np.ndarray):
-    lo, hi = float(np.min(values)), float(np.max(values))
+def _range(values) -> list | None:
+    if isinstance(values, list) or values is None or not len(values):      # labels: plotly places them itself
+        return None
+    lo, hi = float(np.nanmin(values)), float(np.nanmax(values))
     return [lo, hi] if hi > lo else None
 
 
-def _slice_title(run: LiveRun, panel: PanelSpec) -> str | None:
-    """Where the slice is, e.g. ``z = 20 T · y = 4 (latest)``; None when nothing is sliced."""
+def _slice_title(run: LiveRun, data: PlotData) -> str | None:
+    """Where the sliders are, e.g. ``B = 0.5 T (latest) · freq = 6e+09 Hz · t = 00:23.2 (latest)``."""
     parts = []
-    for axis, index, follows in slice_notes(run, panel):
-        unit = f" {axis.unit}" if axis.unit else ""
-        parts.append(f"{axis.name} = {axis.values[index]:.4g}{unit}" + (" (latest)" if follows else ""))
+    for dim, index, follows in data.notes:
+        latest = " (latest)" if follows else ""
+        if dim.source == "time":
+            parts.append("no samples yet" if data.times is None or not data.times.size
+                         else f"t = {fmt_t(float(data.times[index]) - event_origin(run))}{latest}")
+        elif isinstance(dim.values, list) and index < len(dim.values):
+            parts.append(f"{dim.name} = {dim.values[index]}")
+        elif dim.values is not None and index < len(dim.values):
+            unit = f" {dim.unit}" if dim.unit else ""
+            parts.append(f"{dim.name} = {float(dim.values[index]):.4g}{unit}{latest}")
+        else:
+            parts.append(f"{dim.name} #{index}{latest}")
     return " · ".join(parts) or None
 
 
-def _line(run: LiveRun, panel: PanelSpec, theme: dict) -> go.Figure:
-    axis = _axis(run, panel.axes[0])
-    info = run.readouts[panel.readout]
-    with run.lock:
-        y = np.array(run.data(panel.readout)[resolve_index(run, panel)], dtype=np.float64)
-        notes = _slice_title(run, panel)
-    fig = _base(theme, panel.id, run.run_id)
-    fig.add_scatter(x=axis.values, y=y, mode="lines+markers", connectgaps=False,
-                    line=dict(color=theme["traces"][0], width=1.5), marker=dict(size=4))
-    fig.update_xaxes(title_text=_label(axis.name, axis.unit), range=_range(axis.values))
-    fig.update_yaxes(title_text=_label(info.name, info.unit))
-    return _titled(fig, notes, theme)
+def _colorbar(text: str) -> dict:
+    return dict(title=dict(text=text, font=dict(size=11)), thickness=12)
 
 
-def _heatmap(run: LiveRun, panel: PanelSpec, theme: dict) -> go.Figure:
-    x_axis, y_axis = _axis(run, panel.axes[0]), _axis(run, panel.axes[1])
+def _time_axis(run: LiveRun, panel: PanelSpec, data: PlotData):
+    """Times from the run's first sample, kept to the window and thinned to MAX_TIME_ROWS for a heatmap; the
+    values cut the same way. Returns the new values and coordinates."""
+    t = data.times - event_origin(run) if data.times.size else data.times
+    keep = np.arange(t.size)
+    if t.size and panel.window is not None:
+        keep = keep[t >= t[-1] - panel.window]
+    if keep.size > MAX_TIME_ROWS:
+        keep = keep[np.unique(np.linspace(0, keep.size - 1, MAX_TIME_ROWS).round().astype(int))]
+    axis = 0 if data.y is not None and data.y.source == "time" else -1
+    return np.take(data.values, keep, axis=axis), t[keep]
+
+
+def _point_text(dim: Dim, values, i: int) -> str:
+    if isinstance(values, list):
+        return f"{dim.name} = {values[i]}"
+    unit = f" {dim.unit}" if dim.unit else ""
+    return f"{dim.name} = {float(values[i]):.4g}{unit}"
+
+
+def _stacked(fig: go.Figure, letter: str, dim: Dim) -> list[str]:
+    """Lay out a stacked axis: one label per point (``#42 · Vsd = -4.5 mV · Vgt = 0.1 V``, shown on hover), ticks
+    at the start of blocks naming the outer value, and a faint line between blocks. Returns the labels, which are
+    the axis's coordinates."""
+    outer, inner = dim.parts
+    outer_values, inner_values = coords(outer, False), coords(inner, False)
+    n = inner.size
+    labels = [f"#{k} · {_point_text(outer, outer_values, k // n)} · {_point_text(inner, inner_values, k % n)}"
+              for k in range(dim.size)]
+    starts = list(range(0, dim.size, n))
+    shown = starts[::max(1, math.ceil(len(starts) / MAX_BLOCK_TICKS))]
+    axis = dict(type="category", categoryorder="array", categoryarray=labels, tickmode="array",
+                tickvals=[labels[k] for k in shown], ticktext=[_point_text(outer, outer_values, k // n) for k in shown])
+    (fig.update_xaxes if letter == "x" else fig.update_yaxes)(**axis)
+    if len(starts) <= MAX_SEPARATORS:
+        for k in starts[1:]:
+            line = dict(type="line", layer="above", name="block-separator", line=dict(width=0.6, color="rgba(127,127,127,0.45)"))
+            if letter == "x":
+                fig.add_shape(**line, xref="x", yref="y domain", x0=k - 0.5, x1=k - 0.5, y0=0, y1=1)
+            else:
+                fig.add_shape(**line, xref="x domain", yref="y", x0=0, x1=1, y0=k - 0.5, y1=k - 0.5)
+    return labels
+
+
+def _bin(values: np.ndarray, axis: int, factor: int) -> np.ndarray:
+    """The mean of each ``factor`` neighbours along ``axis`` (the last group may be shorter; NaN is skipped)."""
+    n = values.shape[axis]
+    groups = math.ceil(n / factor)
+    pad = [(0, 0)] * values.ndim
+    pad[axis] = (0, groups * factor - n)
+    padded = np.pad(values.astype(np.float64), pad, constant_values=np.nan)
+    shape = list(values.shape)
+    shape[axis:axis + 1] = [groups, factor]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)             # a group with no measured point stays NaN
+        return np.nanmean(padded.reshape(shape), axis=axis + 1).astype(values.dtype)
+
+
+def _budget(z: np.ndarray, x, y, data: PlotData):
+    """Keep a heatmap within MAX_CELLS by binning the longer axis that is neither stacked nor time; returns the new
+    values and coordinates and a note for the title (None when nothing was binned)."""
+    if z.size <= MAX_CELLS:
+        return z, x, y, None
+    choices = [(z.shape[a], a, dim) for a, dim in ((1, data.x), (0, data.y)) if dim.source not in ("stack", "time")]
+    if not choices:
+        return z, x, y, None
+    _, axis, dim = max(choices, key=lambda c: c[0])
+    factor = math.ceil(z.size / MAX_CELLS)
+    old = x if axis == 1 else y
+    new = old[::factor] if isinstance(old, list) else _bin(np.asarray(old, dtype=np.float64), 0, factor)
+    x, y = (new, y) if axis == 1 else (x, new)
+    return _bin(z, axis, factor), x, y, f"{dim.name} binned ×{factor}"
+
+
+def _line(run: LiveRun, panel: PanelSpec, theme: dict, data: PlotData) -> go.Figure:
     info = run.readouts[panel.readout]
-    with run.lock:
-        z = np.array(run.data(panel.readout)[resolve_index(run, panel)], dtype=np.float32)
-        notes = _slice_title(run, panel)
-    if y_axis.dim > x_axis.dim:           # the array's rows follow the lower dimension: put y on the rows
-        z = z.T
+    as_index = "x" in panel.index_axes
     fig = _base(theme, panel.id, run.run_id)
-    fig.add_heatmap(x=x_axis.values, y=y_axis.values, z=z, colorscale=theme["colorscale"],
-                    colorbar=dict(title=dict(text=_label(info.name, info.unit), font=dict(size=11)), thickness=12),
+    x = _stacked(fig, "x", data.x) if data.x.source == "stack" else data.x_coords
+    y = data.values if data.values is not None else np.array([])
+    x = x if data.values is not None else []
+    points = data.x.source in ("axis", "stack")
+    fig.add_scatter(x=x, y=y, mode="lines+markers" if points else "lines", connectgaps=False,
+                    line=dict(color=theme["traces"][0], width=1.5), marker=dict(size=4 if data.x.source == "axis" else 2))
+    fig.update_xaxes(title_text=axis_title(data.x, as_index), range=_range(x) if data.x.source == "axis" else None)
+    fig.update_yaxes(title_text=value_label(info, panel.component))
+    return _titled(fig, _slice_title(run, data), theme)
+
+
+def _heatmap(run: LiveRun, panel: PanelSpec, theme: dict, data: PlotData) -> go.Figure:
+    info = run.readouts[panel.readout]
+    fig = _base(theme, panel.id, run.run_id)
+    z, x, y = data.values, data.x_coords, data.y_coords
+    if data.x.source == "stack":
+        x = _stacked(fig, "x", data.x)
+    if data.y.source == "stack":
+        y = _stacked(fig, "y", data.y)
+    if z is not None and "time" in (data.x.source, data.y.source):
+        z, t = _time_axis(run, panel, data)
+        x, y = (t, y) if data.x.source == "time" else (x, t)
+    if z is None:
+        z = np.full((len(y), len(x)), np.nan, np.float32)
+    z, x, y, binned = _budget(z, x, y, data)
+    fig.add_heatmap(x=x, y=y, z=z, colorscale=theme["colorscale"], colorbar=_colorbar(value_label(info, panel.component)),
                     hoverongaps=False)
-    fig.update_xaxes(title_text=_label(x_axis.name, x_axis.unit), range=_range(x_axis.values))
-    fig.update_yaxes(title_text=_label(y_axis.name, y_axis.unit), range=_range(y_axis.values))
-    return _titled(fig, notes, theme)
-
-
-def _trailing(run: LiveRun, readout: str, size: int):
-    """The x values and axis title of a trace's own axis: its values if it has them, else the index."""
-    info = run.readouts[readout]
-    dim = info.trailing_dims[0] if info.trailing_dims else None
-    x, title = np.arange(size, dtype=np.float64), "index"
-    if dim is not None:
-        title = _label(dim.name, dim.unit)
-        if dim.values is not None and not isinstance(dim.values, list) and len(dim.values) == size:
-            x = np.asarray(dim.values)
-    return x, title
-
-
-def _trace(run: LiveRun, panel: PanelSpec, theme: dict) -> go.Figure:
-    info = run.readouts[panel.readout]
-    with run.lock:
-        y = np.array(run.data(panel.readout)[resolve_index(run, panel)], dtype=np.float64)
-        notes = _slice_title(run, panel)
-    x, title = _trailing(run, panel.readout, y.size)
-    fig = _base(theme, panel.id, run.run_id)
-    fig.add_scatter(x=x, y=y, mode="lines", line=dict(color=theme["traces"][0], width=1.5))
-    fig.update_xaxes(title_text=title)
-    fig.update_yaxes(title_text=_label(info.name, info.unit))
-    return _titled(fig, notes, theme)
-
-
-def _trace_map(run: LiveRun, panel: PanelSpec, theme: dict) -> go.Figure:
-    axis = _axis(run, panel.axes[0])
-    info = run.readouts[panel.readout]
-    with run.lock:
-        z = np.array(run.data(panel.readout)[resolve_index(run, panel)], dtype=np.float32)
-        notes = _slice_title(run, panel)
-    x, x_title = _trailing(run, panel.readout, z.shape[-1])
-    fig = _base(theme, panel.id, run.run_id)
-    fig.add_heatmap(x=x, y=axis.values, z=z, colorscale=theme["colorscale"],
-                    colorbar=dict(title=dict(text=_label(info.name, info.unit), font=dict(size=11)), thickness=12),
-                    hoverongaps=False)
-    fig.update_xaxes(title_text=x_title)
-    fig.update_yaxes(title_text=_label(axis.name, axis.unit), range=_range(axis.values))
-    return _titled(fig, notes, theme)
+    fig.update_xaxes(title_text=axis_title(data.x, "x" in panel.index_axes), range=_range(x) if data.x.source == "axis" else None)
+    fig.update_yaxes(title_text=axis_title(data.y, "y" in panel.index_axes), range=_range(y) if data.y.source == "axis" else None)
+    return _titled(fig, " · ".join(t for t in (_slice_title(run, data), binned) if t) or None, theme)
 
 
 CHIP_WIDTH, CHIP_ROW, MAX_CHIP_ROWS = 96, 26, 3        # pixels: a label chip, the height of one row of them, rows kept
@@ -144,14 +197,12 @@ def _chip_text(event, theme: dict) -> str:
             f"<b>{fmt_value(event, short=True)}</b>  <span style='color:{theme['ink_faint']}'>{event.t:.1f}s</span>")
 
 
-def _monitor(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsView | None) -> go.Figure:
-    """A monitor plot: the reading against time with, above it, a strip with one marker per controller change.
+def _monitor(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsView | None, data: PlotData) -> go.Figure:
+    """A line against time: the reading with, above it, a strip with one marker per controller change.
     Selected events get a guide through the reading and, on the plot that ``view.chips`` is set for, a label chip."""
     view = view or EventsView()
     info = run.readouts[panel.readout]
-    with run.lock:
-        t = np.array(run.time, dtype=np.float64)
-        y = np.array(run.data(panel.readout), dtype=np.float64)
+    t, y = data.times, data.values
     origin = event_origin(run)
     t = t - origin if t.size else t
     hi = float(t[-1]) if t.size else 1.0
@@ -214,8 +265,8 @@ def _monitor(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsView | Non
     fig.update_xaxes(visible=False, range=[lo, hi], fixedrange=True, row=1, col=1)
     fig.update_yaxes(visible=False, range=[-0.1, 1.1], fixedrange=True, row=1, col=1)
     fig.update_xaxes(**axis, range=[lo, hi], fixedrange=True, exponentformat="SI", title_text="time (s)", row=2, col=1)
-    fig.update_yaxes(**template["yaxis"], fixedrange=True, exponentformat="SI", title_text=_label(info.name, info.unit), row=2, col=1)
-    return fig
+    fig.update_yaxes(**template["yaxis"], fixedrange=True, exponentformat="SI", title_text=value_label(info, panel.component), row=2, col=1)
+    return _titled(fig, _slice_title(run, data), theme)
 
 
 def _titled(fig: go.Figure, notes: str | None, theme: dict) -> go.Figure:
@@ -224,15 +275,13 @@ def _titled(fig: go.Figure, notes: str | None, theme: dict) -> go.Figure:
     return fig
 
 
-_BUILDERS = {"line": _line, "heatmap": _heatmap, "trace": _trace, "trace_map": _trace_map}
-
-
 def figure_for(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsView | None = None) -> dict:
     """The figure of one panel for the run as it is now (a message instead if the panel cannot show this run).
-    ``view`` carries the event selection for monitor plots."""
+    ``view`` carries the event selection for lines against time."""
     problem = validate(run, panel)
     if problem:
         return empty_figure(problem, theme)
-    if panel.kind == "monitor":
-        return _monitor(run, panel, theme, view).to_dict()
-    return _BUILDERS[panel.kind](run, panel, theme).to_dict()
+    data = plot_data(run, panel, np.float32 if panel.kind == "heatmap" else np.float64)
+    if is_time_series(panel):
+        return _monitor(run, panel, theme, view, data).to_dict()
+    return (_heatmap if panel.kind == "heatmap" else _line)(run, panel, theme, data).to_dict()

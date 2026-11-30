@@ -14,11 +14,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..endpoint.server import orchid_home
-from .model import PanelSpec
+from .model import PanelSpec, legacy_panel
 
 __all__ = ["Layout", "LayoutStore"]
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 COLUMN_CHOICES = (1, 2)
 
 
@@ -30,29 +30,43 @@ class Layout:
 
 
 def _panel_to_dict(panel: PanelSpec) -> dict:
-    return {"id": panel.id, "kind": panel.kind, "readout": panel.readout, "axes": list(panel.axes),
-            "slices": dict(panel.slices), "window": panel.window}
+    return {"id": panel.id, "kind": panel.kind, "readout": panel.readout, "component": panel.component, "x": panel.x,
+            "y": panel.y, "index_axes": list(panel.index_axes), "slices": dict(panel.slices), "window": panel.window}
 
 
 def _is_int(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def _optional_text(value) -> bool:
+    return value is None or (isinstance(value, str) and bool(value))
+
+
 def _panel_from_dict(entry) -> PanelSpec | None:
-    """A panel from one saved entry, or None if the entry is not usable."""
+    """A panel from one saved entry, or None if the entry is not usable. Entries of the earlier plot types
+    (``axes``, ``layer``, kinds like ``trace_map``) are translated."""
     if not isinstance(entry, dict):
         return None
-    ident, kind, readout, axes = entry.get("id"), entry.get("kind"), entry.get("readout"), entry.get("axes", [])
-    slices, window = entry.get("slices", {}), entry.get("window")
+    ident, kind, readout = entry.get("id"), entry.get("kind"), entry.get("readout")
+    slices, window, index_axes = entry.get("slices", {}), entry.get("window"), entry.get("index_axes", [])
     if not all(isinstance(v, str) and v for v in (ident, kind, readout)):
-        return None
-    if not isinstance(axes, list) or not all(isinstance(a, str) for a in axes):
         return None
     if not isinstance(slices, dict) or not all(isinstance(k, str) and _is_int(v) for k, v in slices.items()):
         return None
     if window is not None and (isinstance(window, bool) or not isinstance(window, (int, float))):
         return None
-    return PanelSpec(ident, kind, "", readout, tuple(axes), dict(slices), None if window is None else float(window))
+    if not isinstance(index_axes, list) or not all(isinstance(a, str) for a in index_axes):
+        return None
+    if "axes" in entry:                                       # saved by the earlier plot types
+        axes, layer = entry.get("axes"), entry.get("layer")
+        if not isinstance(axes, list) or not all(isinstance(a, str) for a in axes) or not _optional_text(layer):
+            return None
+        return legacy_panel(entry)
+    x, y, component = entry.get("x"), entry.get("y"), entry.get("component")
+    if not all(_optional_text(v) for v in (x, y, component)):
+        return None
+    return PanelSpec(ident, kind, "", readout, x, y, component, tuple(index_axes), dict(slices),
+                     None if window is None else float(window))
 
 
 class LayoutStore:
@@ -76,7 +90,7 @@ class LayoutStore:
             data = json.loads(self.path_for(name).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
-        if not isinstance(data, dict) or data.get("version") != FORMAT_VERSION or not isinstance(data.get("panels"), list):
+        if not isinstance(data, dict) or data.get("version") not in (1, FORMAT_VERSION) or not isinstance(data.get("panels"), list):
             return None
         columns = data.get("columns")
         panels = [p for p in map(_panel_from_dict, data["panels"]) if p is not None]

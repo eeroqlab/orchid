@@ -18,14 +18,17 @@ from .events import (
     EventsView, Selection, compare_rows, event_records, palette_for, select, selected_ids, visible_ids,
 )
 from .figures import empty_figure, figure_for
-from .model import data_dir_parts, display_time, panel_summary, shown_elapsed, slice_notes, summarize
+from .model import (
+    TIME, data_dir_parts, display_time, is_time_series, panel_summary, plot_data, shown_elapsed, slice_notes, summarize,
+)
 from .rail import left_rail_open, position_rows, progress, readout_rows, recent_events, schema_sections, stop_button
 from .state import ViewerState
 
 __all__ = ["create_app"]
 
 POLL_MS = 500
-_FIELD_LABELS = {"kind": "Plot type", "readout": "Readout", "x": "X axis", "y": "Y axis", "window": "Show"}
+_FIELD_LABELS = {"kind": "Plot type", "readout": "Readout", "component": "Component", "x": "X axis", "y": "Y axis",
+                 "window": "Show"}
 
 
 def _assets_dir() -> str:
@@ -134,16 +137,18 @@ def _slice_controls(run, panel):
     from dash import dcc, html
 
     rows = []
-    for axis, index, follows in slice_notes(run, panel):
-        key = {"panel": panel.id, "axis": axis.name}
+    for dim, index, follows in slice_notes(run, panel):
+        key = {"panel": panel.id, "axis": dim.id}
+        follow = (dcc.Checklist(id={"type": "lp-follow", **key}, options=[{"label": "latest", "value": "latest"}],
+                                value=["latest"] if follows else [], className="lp-slice-follow",
+                                labelClassName="lp-slice-follow-label")
+                  if dim.can_follow else html.Span(className="lp-slice-follow"))
         rows.append(html.Div(className="lp-slice", children=[
-            html.Span(axis.name + (f" ({axis.unit})" if axis.unit else ""), className="lp-slice-name"),
-            dcc.Checklist(id={"type": "lp-follow", **key}, options=[{"label": "latest", "value": "latest"}],
-                          value=["latest"] if follows else [], className="lp-slice-follow",
-                          labelClassName="lp-slice-follow-label"),
+            html.Span(dim.label, className="lp-slice-name"),
+            follow,
             html.Div(id={"type": "lp-sliderbox", **key}, className="lp-slice-slider" + (" lp-following" if follows else ""),
-                     children=[dcc.Slider(id={"type": "lp-slider", **key}, min=0, max=axis.length - 1, step=1, value=index,
-                                          marks=None, updatemode="mouseup")]),
+                     children=[dcc.Slider(id={"type": "lp-slider", **key}, min=0, max=max(dim.size - 1, 0), step=1,
+                                          value=index, marks=None, updatemode="mouseup")]),
             html.Div(id={"type": "lp-sink", **key}, style={"display": "none"}),
         ]))
     return rows
@@ -170,7 +175,7 @@ def _panel_divs(client, state: ViewerState):
             ]),
             html.Div(className="lp-graph", children=[dcc.Graph(
                 id={"type": "lp-graph", "index": p.id}, figure={}, style={"height": "100%"},
-                config={"responsive": True, "displaylogo": False, **({"displayModeBar": False} if p.kind == "monitor" else {})},
+                config={"responsive": True, "displaylogo": False, **({"displayModeBar": False} if is_time_series(p) else {})},
             )]),
             *_slice_controls(run, p),
         ])
@@ -191,15 +196,23 @@ def _builder_children(run, draft):
             ]),
         ])]
     choices = builder.options(run, draft)
-    kind = draft["kind"]
     fields = []
-    for name in builder.field_names(kind):
-        label = "Sweep axis" if (kind == "trace_map" and name == "x") else _FIELD_LABELS[name]
-        fields.append(html.Div(className="lp-builder-field", children=[
-            html.Div(label, className="lp-label"),
-            dcc.Dropdown(id={"type": "lp-field", "name": name}, options=choices[name], value=draft[name],
-                         clearable=False, searchable=False),
-        ]))
+    for name in builder.form_fields(run, draft):
+        if name == "kind":
+            control = dcc.RadioItems(id={"type": "lp-field", "name": "kind"}, options=choices["kind"], value=draft["kind"],
+                                     inline=True, className="lp-columns lp-kind", labelClassName="lp-columns-label",
+                                     inputStyle={"display": "none"})
+        else:
+            control = dcc.Dropdown(id={"type": "lp-field", "name": name}, options=choices[name], value=draft[name],
+                                   clearable=False, searchable=False)
+        if name in ("x", "y"):
+            control = html.Div(className="lp-axis-row", children=[control, dcc.Checklist(
+                id={"type": "lp-field", "name": f"index_{name}"}, options=[{"label": "index", "value": "on",
+                                                                            "disabled": draft[name] == TIME or str(draft[name]).startswith("stack:")}],
+                value=["on"] if name in draft["index"] else [], className="lp-index", inputClassName="lp-index-box",
+            )])
+        fields.append(html.Div(className="lp-builder-field", children=[html.Div(_FIELD_LABELS[name], className="lp-label"),
+                                                                        control]))
     editing = draft["target"] != "new"
     return [html.Div(className="lp-builder-card", children=[
         html.Div("Edit plot" if editing else "Add a plot", className="lp-builder-title"),
@@ -488,14 +501,14 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
             return [], no_update
         colours = THEMES.get(theme_name, THEMES[theme])
         panels = {p.id: p for p in state.panels}
-        top = next((p.id for p in state.panels if p.kind == "monitor"), None)      # only this plot carries the chips
+        top = next((p.id for p in state.panels if is_time_series(p)), None)      # only this plot carries the chips
         figures = []
         for graph in graphs:
             panel = panels.get(graph["id"]["index"])
             if panel is None or run is None:
                 figures.append(empty_figure("", colours))
                 continue
-            view = EventsView(tuple(chosen), panel.id == top, width) if panel.kind == "monitor" else None
+            view = EventsView(tuple(chosen), panel.id == top, width) if is_time_series(panel) else None
             figures.append(figure_for(run, panel, colours, view))
         return figures, stamp
 
@@ -550,10 +563,10 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
         records = event_records(run, palette_for(colours))
         by_id = {e.id: e for e in records}
         chosen = [i for i in selected_ids(Selection.from_dict(selection), run_id) if i in by_id]
-        top = next((p for p in state.panels if p.kind == "monitor"), None)
+        top = next((p for p in state.panels if is_time_series(p)), None)
         readout = top.readout if top is not None else next(
             (n for n, info in run.readouts.items() if info.kind == "scalar"), None) if run is not None else None
-        user = [run_id, chosen, filter_key, mode, theme_name, readout]                       # what the user changed
+        user = [run_id, chosen, filter_key, mode, theme_name, readout, repr(top)]                       # what the user changed
         live = [len(records), run.version if run is not None and len(chosen) >= 2 else 0]    # what the run changed
         stamp = {"user": user, "live": live}
         if stamp == seen:
@@ -563,12 +576,13 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
         visible = visible_ids(records, filter_key or "all")
         compare = []
         if len(chosen) >= 2 and readout is not None:
-            compare = events_ui.compare_children(compare_rows(run, readout, [by_id[i] for i in chosen], mode or "settled"))
+            values = plot_data(run, top).values if top is not None else None
+            compare = events_ui.compare_children(compare_rows(run, readout, [by_id[i] for i in chosen], mode or "settled", values))
         shown = len(visible)
         return (
             f"{shown} {'entry' if shown == 1 else 'entries'}",
             "vev-selbar" + ("" if chosen else " vev-hidden"), str(len(chosen)),
-            "vev-cmp" + ("" if compare else " vev-hidden"), f"Reading · {readout}" if readout else "Reading at selection",
+            "vev-cmp" + ("" if compare else " vev-hidden"), f"Reading · {readout}" + (f" · {top.component}" if top is not None and top.component else "") if readout else "Reading at selection",
             compare, events_ui.rows_children(records, set(chosen), visible), stamp,
         )
 
@@ -632,11 +646,10 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
                     return no_update, no_update
                 if trigger["name"] == "cancel" or draft is None or draft.get("target") == "none":
                     return None, no_update
-                what, readout, axes, window = builder.draft_args(draft)
                 if draft["target"] == "new":
-                    state.add(what, readout, axes, window)
+                    state.add(**builder.draft_args(draft))
                 else:
-                    state.update(draft["target"], what, readout, axes, window)
+                    state.update(draft["target"], **builder.draft_args(draft))
                 return None, tick
         except (ValueError, KeyError) as exc:
             if draft is not None and draft.get("target") != "none":
@@ -649,6 +662,7 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
     @app.callback(
         Output({"type": "lp-sliderbox", "panel": MATCH, "axis": MATCH}, "className"),
         Output({"type": "lp-slider", "panel": MATCH, "axis": MATCH}, "value"),
+        Output({"type": "lp-slider", "panel": MATCH, "axis": MATCH}, "max"),
         Input({"type": "lp-follow", "panel": MATCH, "axis": MATCH}, "value"),
         prevent_initial_call=True,
     )
@@ -657,13 +671,13 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
         try:
             if follow:
                 state.set_slice(key["panel"], key["axis"], None)
-                return "lp-slice-slider lp-following", no_update          # hidden: its position would be stale
+                return "lp-slice-slider lp-following", no_update, no_update     # hidden: its position would be stale
             panel = state.panel(key["panel"])
-            current = next(i for axis, i, _ in slice_notes(client.run, panel) if axis.name == key["axis"])
-            state.set_slice(key["panel"], key["axis"], current)       # pin where the latest point is now
-            return "lp-slice-slider", current
+            dim, current = next((d, i) for d, i, _ in slice_notes(client.run, panel) if d.id == key["axis"])
+            state.set_slice(key["panel"], key["axis"], current)       # pin where the latest point (or sample) is now
+            return "lp-slice-slider", current, max(dim.size - 1, 0)   # a monitor has more samples than when drawn
         except (KeyError, ValueError, StopIteration):
-            return no_update, no_update
+            return no_update, no_update, no_update
 
     @app.callback(
         Output({"type": "lp-sink", "panel": MATCH, "axis": MATCH}, "children"),
@@ -673,9 +687,11 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
     def slider_moved(index):
         key = ctx.triggered_id
         try:
-            if index is not None and key["axis"] in state.panel(key["panel"]).slices:
-                state.set_slice(key["panel"], key["axis"], index)        # only pinned axes: a following slider is disabled
-        except (KeyError, ValueError):
+            panel = state.panel(key["panel"])
+            dim = next(d for d, _, _ in slice_notes(client.run, panel) if d.id == key["axis"])
+            if index is not None and (key["axis"] in panel.slices or not dim.can_follow):
+                state.set_slice(key["panel"], key["axis"], index)        # a following slider is disabled
+        except (KeyError, ValueError, StopIteration):
             pass
         return no_update
 

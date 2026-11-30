@@ -56,6 +56,38 @@ def test_each_scenario_runs_and_the_viewer_can_show_it(name, tmp_path):
             assert "annotations" not in figure["layout"] or not figure["layout"]["annotations"], panel
         if expected == "completed" and run.kind == "sweep":
             assert run.written.all()
+        if name in OPENING_PLOTS:
+            assert [(p.kind, p.readout, p.component, p.x) for p in panels] == OPENING_PLOTS[name]
+    finally:
+        client.close()
+        bench.stop_serving()
+
+
+OPENING_PLOTS = {          # the scenarios with images and components open with these plots
+    "images": [("line", "current", None, "axis:Vgt"), ("line", "vna", "mag", "dim:freq"), ("line", "lockin", "X", "axis:Vgt"),
+               ("line", "lockin", "Y", "axis:Vgt")],
+    "vna_scan": [("line", "s21", "mag", "dim:freq")],
+    "camera": [("heatmap", "camera", None, "dim:x")],
+    "monitor": [("line", "current", None, "time"), ("line", "spectrum", None, "dim:freq"), ("line", "vna", "mag", "dim:freq")],
+}
+
+
+def test_the_vna_scan_saves_the_whole_image_and_plots_a_layer_against_the_gate(tmp_path):
+    from orchid.vault import open_run
+    from orchid.viewer.model import make_spec
+
+    bench, sim, client = serve(tmp_path)
+    try:
+        scenarios.run_one("vna_scan", args(), bench, sim)
+        assert client.wait(lambda c: c.run is not None and c.run.status is not None, 15)
+        run = client.run
+        assert run.data("s21").shape == (5, 9, 2, 801)
+        saved = open_run(run.data_dir).values("s21", component="phase")
+        assert saved.shape == (5, 9, 801) and (saved == run.data("s21")[:, :, 1]).all()
+        panel = make_spec(run, "heatmap", "s21", "dim:freq", "axis:Vgt", component="phase", slices={"axis:Vsd": 2})
+        figure = figure_for(run, panel, THEMES["orchid"])
+        assert figure["layout"]["title"]["text"] == "Vsd = 0 mV"
+        assert figure["data"][0]["colorbar"]["title"]["text"] == "s21 · phase (deg)"
     finally:
         client.close()
         bench.stop_serving()

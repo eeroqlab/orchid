@@ -1,109 +1,139 @@
-"""The plot builder's form, without web code. A *draft* is a plain dict (``target``: ``"new"`` or the id of
-the panel being edited; ``kind``, ``readout``, ``x``, ``y``, ``window``, optional ``error``); these
-functions keep it valid as fields change, and say what each dropdown offers.
+"""The plot builder's form, without web code. A *draft* is a plain dict: ``target`` (``"new"`` or the id of the
+panel being edited), ``kind`` (line | heatmap), ``readout``, ``component``, ``x``, ``y`` (dimension ids), ``index``
+(the plot axes drawn against the index), ``window`` and an optional ``error``. These functions keep it valid as
+fields change and say what each field offers.
 """
 
 from __future__ import annotations
 
-from .model import KIND_LABELS, PanelSpec, grid_axes, kinds_for, readouts_for
+from .model import (
+    KIND_LABELS, TIME, PanelSpec, component_dim, default_xy, dims_for, index_axes_for, kinds_for, readouts_for,
+)
 
-__all__ = ["WINDOWS", "change_field", "draft_args", "draft_for", "field_names", "new_draft", "options"]
+__all__ = ["WINDOWS", "change_field", "draft_args", "draft_for", "form_fields", "new_draft", "options"]
 
 WINDOWS = [(0, "All samples"), (30, "Last 30 s"), (60, "Last minute"), (300, "Last 5 min"), (1800, "Last 30 min")]
-_FIELDS = {
-    "line": ["kind", "readout", "x"], "heatmap": ["kind", "readout", "x", "y"], "trace": ["kind", "readout"],
-    "trace_map": ["kind", "readout", "x"], "monitor": ["kind", "readout", "window"],
-}
 
 
-def field_names(kind: str) -> list[str]:
-    """The form fields a plot type has, in order."""
-    return list(_FIELDS.get(kind, ["kind"]))
+def _info(run, draft: dict):
+    return run.readouts.get(draft.get("readout")) if draft.get("readout") is not None else None
+
+
+def form_fields(run, draft: dict) -> list[str]:
+    """The fields the form shows: plot type, readout, component (if the readout has one), x, y (heatmap), and the
+    window when time is on an axis. The index toggles sit next to x and y."""
+    info = _info(run, draft)
+    fields = ["kind", "readout"]
+    if info is not None and component_dim(info) is not None:
+        fields.append("component")
+    fields.append("x")
+    if draft["kind"] == "heatmap":
+        fields.append("y")
+    if TIME in (draft.get("x"), draft.get("y")):
+        fields.append("window")
+    return fields
 
 
 def _fill(run, draft: dict) -> dict:
-    """Make a draft consistent: a readout and axes that fit its kind (keeping the current ones if they do)."""
+    """Make a draft consistent: a readout, component and axes that fit its kind (keeping the current ones if they do)."""
     kind = draft["kind"]
     readouts = [r.name for r in readouts_for(run, kind)]
     draft["readout"] = draft.get("readout") if draft.get("readout") in readouts else (readouts[0] if readouts else None)
-    dims = {a.name: a.dim for a in grid_axes(run)} if run.kind != "monitor" else {}
-    names = list(dims)
-    x, y = draft.get("x"), draft.get("y")
-    if "x" not in field_names(kind) or not names:
-        draft["x"] = draft["y"] = None
-    else:
-        x = x if x in dims else (names[-1] if kind == "heatmap" else names[0])
-        if "y" in field_names(kind):
-            if y not in dims or dims[y] == dims[x]:
-                others = [n for n in reversed(names) if dims[n] != dims[x]]
-                y = others[0] if others else None
-        else:
-            y = None
-        draft["x"], draft["y"] = x, y
-    draft["window"] = draft.get("window", 0) if kind == "monitor" else None
+    info = _info(run, draft)
+    comp = component_dim(info) if info is not None else None
+    draft["component"] = (draft.get("component") if draft.get("component") in comp[1] else comp[1][0]) if comp else None
+    dims = {d.id: d for d in dims_for(run, info)} if info is not None else {}
+    x_default, y_default = default_xy(run, info, kind) if info is not None else (None, None)
+    x = draft.get("x") if draft.get("x") in dims else x_default
+    y = None
+    if kind == "heatmap" and x is not None:
+        y = draft.get("y")
+        if y not in dims or dims[y].groups & dims[x].groups:
+            choices = [y_default] + [d for d in dims if d != y_default]
+            y = next((d for d in choices if d is not None and not dims[d].groups & dims[x].groups), None)
+    draft["x"], draft["y"] = x, y
+    on_axis = {"x": x, "y": y}
+    draft["index"] = [a for a in index_axes_for(kind)
+                      if a in (draft.get("index") or []) and on_axis[a] in dims and dims[on_axis[a]].can_index]
+    draft["window"] = (draft.get("window") or 0) if TIME in (x, y) else 0
     return draft
 
 
 def new_draft(run, kind: str | None = None, target: str = "new") -> dict | None:
-    """A fresh draft for ``run`` (None without a run)."""
+    """A fresh draft for ``run`` (None without a run or with nothing to plot)."""
     if run is None:
         return None
     kinds = kinds_for(run)
     kind = kind if kind in kinds else (kinds[0] if kinds else None)
     if kind is None:
         return None
-    return _fill(run, {"target": target, "kind": kind, "readout": None, "x": None, "y": None, "window": 0})
+    return _fill(run, {"target": target, "kind": kind, "readout": None, "component": None, "x": None, "y": None,
+                       "index": [], "window": 0})
 
 
 def draft_for(run, panel: PanelSpec) -> dict:
     """The draft that edits an existing panel."""
-    draft = {"target": panel.id, "kind": panel.kind, "readout": panel.readout, "window": int(panel.window or 0),
-             "x": panel.axes[0] if panel.axes else None, "y": panel.axes[1] if len(panel.axes) > 1 else None}
+    draft = {"target": panel.id, "kind": panel.kind, "readout": panel.readout, "component": panel.component,
+             "x": panel.x, "y": panel.y, "index": list(panel.index_axes), "window": int(panel.window or 0)}
     return _fill(run, draft)
 
 
 def change_field(run, draft: dict, name: str, value) -> dict:
-    """A copy of the draft with one field changed (ignored if the run cannot offer that value) and the
-    others kept consistent. Choosing a heatmap axis the other axis uses swaps the two."""
+    """A copy of the draft with one field changed (ignored if the run cannot offer that value) and the others kept
+    consistent. A new readout starts from its own default axes. Choosing for x what y shows (or the other way
+    round) swaps the two. ``index_x`` / ``index_y`` take
+    the value of a checkbox list: ticked when it is not empty."""
     new = {k: v for k, v in draft.items() if k != "error"}
+    info = _info(run, new)
     if name == "kind":
         if value in kinds_for(run):
             new["kind"] = value
     elif name == "readout":
-        if value in [r.name for r in readouts_for(run, new["kind"])]:
-            new["readout"] = value
+        if value in [r.name for r in readouts_for(run, new["kind"])] and value != new.get("readout"):
+            new["readout"], new["x"], new["y"], new["index"] = value, None, None, []   # start from its own axes
+    elif name == "component":
+        comp = component_dim(info) if info is not None else None
+        if comp is not None and value in comp[1]:
+            new["component"] = value
     elif name in ("x", "y"):
-        if value in {a.name for a in grid_axes(run)}:
-            dims = {a.name: a.dim for a in grid_axes(run)}
+        dims = {d.id: d for d in dims_for(run, info)} if info is not None else {}
+        if value in dims:
             other = "y" if name == "x" else "x"
-            if new.get(other) is not None and dims[new[other]] == dims[value]:
+            if new.get(other) in dims and dims[new[other]].groups & dims[value].groups:
                 new[other] = new.get(name)
             new[name] = value
+    elif name in ("index_x", "index_y"):
+        axis = name[-1]
+        chosen = [a for a in new.get("index") or [] if a != axis]
+        new["index"] = chosen + [axis] if value else chosen
     elif name == "window":
         if value in [v for v, _ in WINDOWS]:
             new["window"] = value
     return _fill(run, new)
 
 
-def draft_args(draft: dict) -> tuple[str, str | None, tuple[str, ...], float | None]:
-    """``(kind, readout, axes, window)`` as the viewer state's ``add`` / ``update`` take them."""
-    fields = field_names(draft["kind"])
-    axes = tuple(draft[f] for f in ("x", "y") if f in fields and draft.get(f) is not None)
-    window = float(draft["window"]) if draft["kind"] == "monitor" and draft.get("window") else None
-    return draft["kind"], draft["readout"], axes, window
-
-
-def _axis_label(axis) -> str:
-    return f"{axis.name} ({axis.unit})" if axis.unit else axis.name
+def draft_args(draft: dict) -> dict:
+    """The keyword arguments the viewer state's ``add`` / ``update`` take."""
+    return {"kind": draft["kind"], "readout": draft["readout"], "x": draft.get("x"), "y": draft.get("y"),
+            "component": draft.get("component"), "index_axes": tuple(draft.get("index") or ()),
+            "window": float(draft["window"]) if draft.get("window") else None}
 
 
 def options(run, draft: dict) -> dict[str, list[dict]]:
-    """What each dropdown offers for this draft: ``{"kind": [...], "readout": [...], "x": [...], ...}``."""
-    axes = [{"label": _axis_label(a), "value": a.name} for a in grid_axes(run)] if run.kind != "monitor" else []
+    """What each field offers for this draft: ``{"kind": [...], "readout": [...], "component": [...], "x": [...], ...}``."""
+    info = _info(run, draft)
+    comp = component_dim(info) if info is not None else None
+    components = []
+    if comp is not None:
+        _, labels, units = comp
+        components = [{"label": label + (f" ({units[i]})" if units and units[i] else ""), "value": label}
+                      for i, label in enumerate(labels)]
+    dims = [{"label": d.label, "value": d.id} for d in dims_for(run, info)] if info is not None else []
     return {
         "kind": [{"label": KIND_LABELS[k], "value": k} for k in kinds_for(run)],
         "readout": [{"label": r.name + (f" ({r.unit})" if isinstance(r.unit, str) and r.unit else ""), "value": r.name}
                     for r in readouts_for(run, draft["kind"])],
-        "x": axes, "y": axes,
+        "component": components,
+        "x": dims, "y": dims,
         "window": [{"label": label, "value": value} for value, label in WINDOWS],
     }

@@ -144,8 +144,11 @@ def act(app, trigger, draft=None, tick=0, values=None, panels=()):
         return [{"id": {"type": kind, "index": i}, "property": prop, "value": value} for i in ids]
     fields = []
     if draft and draft.get("kind"):
-        from orchid.viewer.builder import field_names
-        fields = [{"id": {"type": "lp-field", "name": n}, "property": "value", "value": draft.get(n)} for n in field_names(draft["kind"])]
+        from orchid.viewer.builder import form_fields
+        names = form_fields(state.client.run, draft) if state.client.run is not None else ["kind"]
+        fields = [{"id": {"type": "lp-field", "name": n}, "property": "value", "value": draft.get(n)} for n in names]
+        fields += [{"id": {"type": "lp-field", "name": f"index_{n}"}, "property": "value",
+                    "value": ["on"] if n in (draft.get("index") or []) else []} for n in ("x", "y") if n in names]
     buttons = [{"id": {"type": "lp-bbtn", "name": n}, "property": "n_clicks", "value": 0} for n in ("apply", "cancel")]
     inputs = [
         {"id": "lp-add", "property": "n_clicks", "value": 0}, pattern("lp-edit", "n_clicks"), pattern("lp-remove", "n_clicks"),
@@ -196,7 +199,7 @@ def test_add_opens_a_draft_and_apply_adds_the_panel_and_closes_the_form():
 
 def test_a_bad_draft_stays_open_with_the_reason():
     app, _ = app_with_run()
-    bad = {"target": "new", "kind": "line", "readout": "ghost", "x": "x", "y": None, "window": 0}
+    bad = {"target": "new", "kind": "line", "readout": "ghost", "x": "axis:x", "y": None, "window": 0}
     draft, tick = act(app, ({"type": "lp-bbtn", "name": "apply"}, "n_clicks"), draft=bad, values=1)
     assert "not in this run" in draft["error"] and tick == "unchanged"
 
@@ -205,7 +208,7 @@ def test_cancel_closes_the_form_without_changes():
     app, _ = app_with_run()
     count = len(app.orchid_state.panels)
     draft, tick = act(app, ({"type": "lp-bbtn", "name": "cancel"}, "n_clicks"),
-                      draft={"target": "new", "kind": "line", "readout": "s", "x": "x", "y": None, "window": 0}, values=1)
+                      draft={"target": "new", "kind": "line", "readout": "s", "x": "axis:x", "y": None, "window": 0}, values=1)
     assert draft is None and len(app.orchid_state.panels) == count
 
 
@@ -216,7 +219,7 @@ def test_edit_opens_the_draft_of_that_panel_and_apply_updates_it_in_place():
     draft, _ = act(app, ({"type": "lp-edit", "index": target}, "n_clicks"), values=1)
     assert draft["target"] == target and draft["kind"] == "heatmap"
     draft["kind"], draft["y"] = "line", None
-    draft, tick = act(app, ({"type": "lp-bbtn", "name": "apply"}, "n_clicks"), draft={**draft, "x": "x"}, values=1)
+    draft, tick = act(app, ({"type": "lp-bbtn", "name": "apply"}, "n_clicks"), draft={**draft, "x": "axis:x"}, values=1)
     assert state.panels[0].id == target and state.panels[0].kind == "line"
 
 
@@ -256,7 +259,7 @@ def slider_post(app, which, key, value):
     if which == "follow":
         k = next(k for k in app.callback_map if "lp-sliderbox" in k)
         outputs = [{"id": {"type": "lp-sliderbox", **key}, "property": "className"},
-                   {"id": {"type": "lp-slider", **key}, "property": "value"}]
+                   {"id": {"type": "lp-slider", **key}, "property": "value"}, {"id": {"type": "lp-slider", **key}, "property": "max"}]
         inputs = [{"id": {"type": "lp-follow", **key}, "property": "value", "value": value}]
         changed = json.dumps({"type": "lp-follow", **key}, sort_keys=True, separators=(",", ":")) + ".value"
     else:
@@ -274,15 +277,15 @@ def slider_post(app, which, key, value):
 def test_unfollowing_pins_where_the_latest_point_is_and_following_again_releases():
     app, _ = app_with_run()
     state = app.orchid_state
-    panel = state.add("line", "s", ["x"])                       # y is free; the latest point is at y index 2
-    key = {"panel": panel.id, "axis": "y"}
+    panel = state.add("line", "s", "axis:x")                    # y is free; the latest point is at y index 2
+    key = {"panel": panel.id, "axis": "axis:y"}
     response = slider_post(app, "follow", key, [])
     box = json.dumps({"type": "lp-sliderbox", **key}, sort_keys=True, separators=(",", ":"))
     slider = json.dumps({"type": "lp-slider", **key}, sort_keys=True, separators=(",", ":"))
-    assert response[box] == {"className": "lp-slice-slider"} and response[slider] == {"value": 2}
-    assert state.panel(panel.id).slices == {"y": 2}
+    assert response[box] == {"className": "lp-slice-slider"} and response[slider] == {"value": 2, "max": 2}
+    assert state.panel(panel.id).slices == {"axis:y": 2}
     slider_post(app, "slider", key, 1)
-    assert state.panel(panel.id).slices == {"y": 1}
+    assert state.panel(panel.id).slices == {"axis:y": 1}
     response = slider_post(app, "follow", key, ["latest"])
     assert response[box] == {"className": "lp-slice-slider lp-following"} and slider not in response
     assert state.panel(panel.id).slices == {}
@@ -291,8 +294,8 @@ def test_unfollowing_pins_where_the_latest_point_is_and_following_again_releases
 def test_a_slider_that_is_following_does_not_pin():
     app, _ = app_with_run()
     state = app.orchid_state
-    panel = state.add("line", "s", ["x"])
-    slider_post(app, "slider", {"panel": panel.id, "axis": "y"}, 1)
+    panel = state.add("line", "s", "axis:x")
+    slider_post(app, "slider", {"panel": panel.id, "axis": "axis:y"}, 1)
     assert state.panel(panel.id).slices == {}
 
 
@@ -420,7 +423,7 @@ def select_post(app, trigger, value, selection=None, mods=None, filter_key="all"
     return reply.get_json()["response"].get("vev-selection", {}).get("data", "unchanged")
 
 
-def strip_click(event_id, panel_id="monitor:s"):
+def strip_click(event_id, panel_id="line:s"):
     return {"points": [{"curveNumber": 1, "pointNumber": event_id, "customdata": event_id}]}
 
 
@@ -568,11 +571,11 @@ def figures_post(app, selection=None, width=900):
 def test_selected_events_get_guides_on_every_monitor_plot_and_chips_on_the_top_one_only():
     app, _ = monitor_app()
     figures = figures_post(app, {"run": "m1", "ids": [0, 2], "anchor": 2})
-    assert list(figures) == ["monitor:s", "monitor:u"]
+    assert list(figures) == ["line:s", "line:u"]
     for figure in figures.values():
         assert len([s for s in figure["layout"]["shapes"] if s.get("name") == "event-guide"]) == 2
     chips = {k: [a for a in f["layout"].get("annotations", []) if a.get("name") == "event-chip"] for k, f in figures.items()}
-    assert len(chips["monitor:s"]) == 2 and chips["monitor:u"] == []
+    assert len(chips["line:s"]) == 2 and chips["line:u"] == []
 
 
 def test_a_selection_from_another_run_draws_nothing():
@@ -646,7 +649,7 @@ def test_the_toggle_flips_what_is_shown_and_remembers_it():
 
 def test_the_plot_list_names_each_plot_and_says_what_it_is():
     app, _ = app_with_run()
-    app.orchid_state.add("line", "s", ["x"])
+    app.orchid_state.add("line", "s", "axis:x")
     response = call(app, "lp-plots", [("lp-poll", "n_intervals", 1), ("lp-tick", "data", 0)], [("lp-structure", "data", "idle")])
     text = text_of(response["lp-plot-list"]["children"])
     assert "s (A)" in text and "Heatmap · y × x" in text and "Line · x" in text

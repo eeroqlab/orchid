@@ -13,7 +13,7 @@ import threading
 from dataclasses import replace
 
 from .layout import COLUMN_CHOICES, Layout, LayoutStore
-from .model import PanelSpec, default_panels, free_axes, make_spec, panel_title, validate
+from .model import PanelSpec, default_panels, make_spec, panel_title, resolve_own, slider_dims, validate
 
 __all__ = ["ViewerState"]
 
@@ -82,12 +82,13 @@ class ViewerState:
     def _adopt(self, run, saved: Layout) -> list[PanelSpec]:
         kept = []
         for panel in saved.panels:
+            panel = resolve_own(run, panel)
             problem = validate(run, panel)
             if problem:
                 self.notes.append(f"A saved plot was left out: {problem}.")
                 continue
-            axes = {a.name: a for a in free_axes(run, panel)}
-            pins = {k: v for k, v in panel.slices.items() if k in axes and 0 <= v < axes[k].length}
+            dims = {d.id: d for d in slider_dims(run, panel)}
+            pins = {k: v for k, v in panel.slices.items() if k in dims and 0 <= v < dims[k].size}
             kept.append(replace(panel, title=panel_title(run, panel), slices=pins))
         if saved.panels and not kept:
             self.notes.append("None of the saved plots fit this run; showing the default plots.")
@@ -112,21 +113,24 @@ class ViewerState:
         if run is not None:
             self.error = self.store.save(run.name, Layout(list(self._panels), self._columns, list(self._hidden)))
 
-    def add(self, kind: str, readout: str, axes=(), window=None) -> PanelSpec:
+    def add(self, kind: str, readout: str, x=None, y=None, *, component=None, index_axes=(), window=None) -> PanelSpec:
         with self.lock:
             run = self._run()
-            panel = make_spec(run, kind, readout, axes, window=window, existing_ids=[p.id for p in self._panels])
+            panel = make_spec(run, kind, readout, x, y, component=component, index_axes=index_axes, window=window,
+                              existing_ids=[p.id for p in self._panels])
             self._panels.append(panel)
             self._bump(structure=True)
             self._save()
             return panel
 
-    def update(self, panel_id: str, kind: str, readout: str, axes=(), window=None) -> PanelSpec:
+    def update(self, panel_id: str, kind: str, readout: str, x=None, y=None, *, component=None, index_axes=(),
+               window=None) -> PanelSpec:
         """Change a panel in place (same id and position); pins on axes that are still free are kept."""
         with self.lock:
             run = self._run()
             index, old = self._find(panel_id)
-            panel = make_spec(run, kind, readout, axes, window=window, slices=old.slices, id=panel_id)
+            panel = make_spec(run, kind, readout, x, y, component=component, index_axes=index_axes, window=window,
+                              slices=old.slices, id=panel_id)
             self._panels[index] = panel
             self._bump(structure=True)
             self._save()
@@ -185,12 +189,12 @@ class ViewerState:
             return True
 
     def set_slice(self, panel_id: str, axis: str, index: int | None) -> bool:
-        """Pin ``axis`` of a panel at ``index`` (clamped to the axis), or None to follow the latest point.
-        True if that changed anything."""
+        """Pin the slider ``axis`` (a dimension id) of a panel at ``index`` (clamped), or None to follow the latest
+        point. True if that changed anything."""
         with self.lock:
             run = self._run()
             _, panel = self._find(panel_id)
-            free = {a.name: a for a in free_axes(run, panel)}
+            free = {d.id: d for d in slider_dims(run, panel)}
             if axis not in free:
                 raise ValueError(f"axis {axis!r} has no slider on this plot")
             slices = dict(panel.slices)
@@ -199,7 +203,7 @@ class ViewerState:
                     return False
                 del slices[axis]
             else:
-                pin = min(max(int(index), 0), free[axis].length - 1)
+                pin = min(max(int(index), 0), max(free[axis].size - 1, 0))
                 if slices.get(axis) == pin:
                     return False
                 slices[axis] = pin

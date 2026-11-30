@@ -1368,7 +1368,7 @@ The viewer shows **one run at a time** and never browses old data. Use [`BrowseA
 
 **Stop.** One click asks the experiment to stop. The button reads *Stopping…* until the current point (or monitor sample) is done, then *Stopped*. The data measured so far is saved in every write mode and the run is recorded with `status: "stopped"`. Stop is disabled when nothing is running or the connection is lost.
 
-**Plots.** A new run starts with default plots: a line (one sweep axis) or a heatmap (two or more axes) per scalar readout, the current trace of a trace readout, a time series per scalar of a monitor, at most six. You can change them freely, see the next section.
+**Plots.** A new run starts with default plots, at most six, readout by readout: a number is a line against the innermost sweep axis (a heatmap of the two innermost axes when there are two or more; a line against time in a monitor); a readout with its own dimension (a trace's `freq`) is a line against it, its first component if it has components (a VNA's `mag`); a 2-D readout without components (a camera frame) is a heatmap of its two dimensions; a readout that is only components (a lock-in's `X`, `Y`) gets one plot per component. You can change them freely, see the next section.
 
 **Right rail, Info.** *Now* (where the sweep is: value and `i/n` per axis), *Readouts* (the latest value of every scalar readout; "Choose readouts shown" hides some), and the **measurement schema**: name, type, grid size, start time, estimated duration, write mode, scan order, tags, every axis (points, range, unit), every readout (kind, shape, unit) with its trailing dimensions (an axis's points and range, the layers with their units, e.g. `mag (dB), phase (deg)`) and the controllers in use.
 
@@ -1376,20 +1376,46 @@ The viewer shows **one run at a time** and never browses old data. Use [`BrowseA
 
 Everything about the view is in the **left rail**. It is open on windows 1300 px wide or more and collapses to a thin strip on narrower ones; the « / » button changes that and the choice is remembered. It opens by itself while you add or edit a plot.
 
-* **＋ Add plot** opens a small form: plot type, readout, axes. **Edit** (in the list, or on a plot's own header) opens the same form for an existing plot; ✕ removes it.
+* **＋ Add plot** opens a small form, filled in from the top: **Plot type** (*Line* or *Heatmap*), **Readout**, **Component** (only for a readout with a `"component"` dimension), **X axis** and, for a heatmap, **Y axis**, each with an *index* toggle, and **Show** (the time window) when time is on an axis. **Edit** (in the list, or on a plot's own header) opens the same form for an existing plot; ✕ removes it.
 * **Layout:** one or two columns, and *Reset layout* to get the default plots back.
 
-| Plot type | Needs | Shows |
-|-----------|-------|-------|
-| **Line** | a scalar readout, one sweep axis | the readout against the axis |
-| **Heatmap** | a scalar readout, two sweep axes | the readout over the plane; the first axis is across, the second down |
-| **Current trace** | a trace readout | the trace at the chosen point |
-| **Trace map** | a trace readout, one sweep axis | the trace against the sweep axis (e.g. a spectrum against gate voltage) |
-| **Time series** | a scalar readout of a monitor run | the reading against time; the window can be *all samples*, 30 s, 1 min, 5 min or 30 min |
+There are two plot types: a **line** draws the readout's value against x, a **heatmap** against x and y. What can go on x and y depends on the run and the readout:
 
-One readout per plot. Image readouts cannot be plotted yet (they are listed in the schema).
+| Run | Choices for x and y |
+|-----|---------------------|
+| sweep | every controller swept (both controllers of a parametric sweep), the readout's own dimensions (`freq`, a camera's `x` and `y`; unnamed ones are `index`, or `row` and `column`), then two sweep axes stacked into one (`Vsd ▸ Vgt`) |
+| monitor | `time`, then the readout's own dimensions |
 
-**Sliders and "latest".** In a scan with three or more axes every axis a plot does not show gets a *latest* checkbox. Ticked, the plot follows the newest point. Untick it and a slider appears, pinned where the latest point was; move it to look at another slice. The plot's title always says where the slice is, for example `B = 0.5 T · Vsd = 2 mV (latest)`.
+Every dimension that is not on x or y gets a **slider** under the plot (see below), so any slice can be shown: for example, with a VNA readout `S21` over `freq` in a sweep of `Vgt` and `Vsd`,
+
+| You want | Plot type | X | Y | Sliders |
+|----------|-----------|---|---|---------|
+| the trace at the latest point | Line | `freq` | | `Vsd`, `Vgt` (latest) |
+| the trace against the gate | Heatmap | `freq` | `Vgt` | `Vsd` |
+| the magnitude at one frequency over the plane | Heatmap | `Vgt` | `Vsd` | `freq` |
+| the magnitude at one frequency against the gate | Line | `Vgt` | | `Vsd`, `freq` |
+| every trace of the scan at once | Heatmap | `freq` | `Vsd ▸ Vgt` | none |
+| the whole scan at one frequency, unrolled | Line | `Vsd ▸ Vgt` | | `freq` |
+
+and in a monitor: the latest trace (Line, x = `freq`, a time slider), the trace against time (Heatmap, `freq` × `time`), one frequency against time (Line, x = `time`, a `freq` slider). A line against time has the events strip above it (see [the Events tab](#monitor-runs-the-events-tab)); with time on an axis the window can be *all samples*, 30 s, 1 min, 5 min or 30 min, and a heatmap past 1000 samples is thinned (the first and latest are always kept).
+
+**Stacked axes.** `Vsd ▸ Vgt` joins two sweep axes into one axis of `len(Vsd) × len(Vgt)` points: the first (outer) axis in blocks, the second (inner) running within each block, so a 3-D data set fits in one heatmap (all of a VNA scan's traces, or every Coulomb-diamond plane of a `B`, `Vsd`, `Vgt` scan). The axis is the combined index: ticks at the start of the blocks name the outer value (`Vsd = -4.5 mV`), faint lines separate the blocks, and hovering a point names both values (`#42 · Vsd = -4.5 mV · Vgt = 0.1 V`). Both orders are offered (`Vsd ▸ Vgt`, `Vgt ▸ Vsd`); axes that move together (a parametric sweep) are not stacked, and neither are time or a readout's own dimension. Both stacked axes leave the sliders; the index toggle does not apply.
+
+A heatmap sends at most 250 000 cells to the browser: above that, the axis that is not stacked (nor time) is binned, neighbouring points averaged, and the title says so (`freq binned ×3`). Points along a stacked axis are never binned.
+
+**Components.** A readout with a trailing dimension named `"component"` (at any position: `S21` with `mag` and `phase`, a lock-in with `X` and `Y`) shows one component at a time; pick it in the **Component** field. Titles and colour bars use the component's own unit from `data_units`, e.g. `S21 · mag (dB)`. A dimension of labels with another name is an ordinary dimension: labelled ticks on an axis, or a slider that shows the labels.
+
+**Index.** Tick *index* next to X or Y to draw that axis against the point number instead of its coordinate values (titles say `freq index`, `Vgt index`). Use it when the values are missing, change from run to run, or are stored as a component of the data rather than as an axis (an old `["f", "mag", "phase"]` image, where the frequency is itself a component: plot `mag` against the index, or `f` as its own component). Time has no index option.
+
+Plot type, component, axes, index choices, pins and window are saved with the layout. A derived value (the minimum of a trace, a ratio of two components) is still a [virtual readout](#virtual-readouts):
+
+```python
+bench.add_virtual_readout("S21_min", sources=["S21"], transform=lambda d: float(d["S21"][0].min()), unit="dB")
+```
+
+List the image too (`readouts=["S21", "S21_min"]`): a virtual readout's sources must be recorded. The `images`, `vna_scan`, `camera` and `layers` scenarios of the examples show all of this.
+
+**Sliders and "latest".** Every dimension a plot does not show gets a slider. A sweep axis and a monitor's time also get a *latest* checkbox: ticked, the plot follows the newest point (or sample); untick it and the slider appears, pinned where the latest point was; move it to look at another slice. A readout's own dimension (`freq`) has no *latest*: its slider starts at the first point. The plot's title always says where the slices are, for example `B = 0.5 T · Vsd = 2 mV (latest) · freq = 6e+09 Hz`.
 
 **Layouts are remembered per procedure name.** Every change is saved in `~/.orchid/viewer/` (or `$ORCHID_HOME/viewer/`), so the next run with the same name opens your plots. Plots that do not fit the new run (a readout or axis that is gone, a sweep plot for a monitor) are left out with a note; if none fit, the defaults are used. Hidden readouts in the rail are saved the same way.
 
@@ -1428,7 +1454,7 @@ On the bench side, `bench.serve(port=None, **options)` listens on **127.0.0.1 on
 
 #### Examples to try
 
-`examples/live_viewer_scenarios.py` runs simulated experiments built to exercise the viewer: 1D, 2D (snake), 3D with sliders, parametric axes, traces, images, monitors with events, a slow run to try Stop, a failing run, and a stress test. In one terminal:
+`examples/live_viewer_scenarios.py` runs simulated experiments built to exercise the viewer: 1D, 2D (snake), 3D with sliders, parametric axes, traces, images with layers, camera frames, a lock-in's layers, monitors with traces and events, a slow run to try Stop, a failing run, and a stress test. In one terminal:
 
 ```bash
 python examples/live_viewer_scenarios.py list
@@ -1451,6 +1477,10 @@ and `orchid-viewer` in another. Options: `--repeat`, `--speed 0.2`, `--quick`, `
 | `port 8765 is already in use` when serving | Another bench is serving on this machine, or an old session still is. Call `stop_serving()` there, or use `bench.serve(port=...)`. |
 | `orchid-viewer: command not found` | `pip install -e . --no-deps`, or use `python -m orchid.viewer`. |
 | The plots of an old run are still there | By design: the last run stays until the next one starts. |
+| A plot asks to *choose one* of the components | The readout has a `"component"` dimension; pick one in **Edit** → *Component*. |
+| A heatmap title says `freq binned ×3` | The heatmap had more than 250 000 cells, so neighbouring points of that axis are averaged; plot fewer points (a smaller stack, or one block) to see every point. |
+| The x axis of a trace jumps from run to run | Its values change between runs; tick *index* next to the axis in **Edit**. |
+| Plots saved before the line/heatmap form | Translated when the layout is loaded (a "current trace" becomes a line against the trace's axis, a "trace map" a heatmap, and so on) and saved in the new form at the next change. |
 | A saved plot is missing, with a note | Its readout or axis is not in this run, so it was left out; add it again or *Reset layout*. |
 | Stop seems to do nothing | The experiment stops after the current point (or monitor sample). A long single readout delays it. |
 | The page misbehaves after upgrading orchid | Reload the browser tab; an open page keeps the old callbacks. |
@@ -2497,7 +2527,7 @@ proc = Procedure(name="cube", bench=bench, readouts=["signal", "S21"], sweeps=[
 ])
 ```
 
-The default heatmap shows the plane of the newest point and follows it. Untick *latest* under a plot to pin an axis and move its slider, or add a **Trace map** of `S21` against `B`. Next time you run a procedure called `"cube"` your plots are there already.
+The default heatmap shows the plane of the newest point and follows it. Untick *latest* under a plot to pin an axis and move its slider, or add a heatmap of `S21` with `freq` on x and `B` on y. Next time you run a procedure called `"cube"` your plots are there already.
 
 #### Use another port
 
@@ -3542,13 +3572,12 @@ A web page (default `http://127.0.0.1:8054`) that follows the runs of a bench th
 
 #### Plot types and what they need
 
-| `kind` | Readout | Axes | Notes |
-|--------|---------|------|-------|
-| `line` | scalar | 1 | other axes: slider or *latest* |
-| `heatmap` | scalar | 2 | first axis across, second down |
-| `trace` | trace | 0 | the trace at the chosen point |
-| `trace_map` | trace | 1 | trace against the axis |
-| `monitor` | scalar | 0 | monitor runs only; window all / 30 s / 1 min / 5 min / 30 min |
+| `kind` | Draws | Needs | Index on |
+|--------|-------|-------|----------|
+| `line` | the value against `x` | one dimension to choose (every readout of a sweep or monitor has one) | x |
+| `heatmap` | the value against `x` and `y` | two dimensions that do not move together | x, y |
+
+A panel is `PanelSpec(id, kind, title, readout, x, y=None, component=None, index_axes=(), slices={}, window=None)`. `x` and `y` are dimension ids: `axis:<controller>`, `dim:<name>` (the readout's own dimension; `dim:#<position>` without a name), `stack:<outer>,<inner>` (two sweep axes joined) or `time`. `component` is required for a readout with a `"component"` dimension and refused otherwise. `slices` pins sliders by the same ids (a sweep axis by the first controller on its dimension). `window` (seconds) needs time on an axis; time cannot be an index. A saved layout entry has these fields (format version 2); layouts of the earlier plot types (version 1, `axes` and `layer`) are translated on load.
 
 ### LiveClient
 

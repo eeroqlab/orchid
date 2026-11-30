@@ -290,4 +290,84 @@ Needs the zarro with TrailingDim (newer than 0.2.4).
     test_trailing_dims rewritten (TypeErrors with replacements, layers anywhere, data_units in the vault and
     to_xarray, fewer dims than axes, label updates, save/load and old-file translation); endpoint tests check
     data_units on the wire and the version mismatch; plotting mocks describe layers with TrailingDim.
+8. viewer: image readouts and layers are plotted
+    model.py: a readout's layer dimension (the TrailingDim with labels, at any position) is found by layer_axis();
+    PanelSpec gains layer (one label: an image becomes a trace, a trace a number) and index_axes ("x", "y": drawn
+    against the index instead of the coordinates). New plot types "image" (Current image: the whole 2-D value) and,
+    for monitors, "time_map" (a trace against time); monitors also take "trace" (the latest sample) and "image".
+    Validation says why ("choose a layer", "has no layers", "takes no layer", "has no y axis ..."). Titles carry the
+    layer and its data_unit ("vna · mag (dB)"). Default plots: a layered trace one line/heatmap/time series per
+    layer, a plain trace its current trace (monitors too), a layered image the trace of its first layer, any other
+    image its current image. kinds_for offers only the types that have a readout to show.
+    figures.py: layers sliced at any trailing position, index on every axis with coordinates, the current image
+    (labels as rows), the monitor's latest trace, the time map (window; thinned to 1000 rows, latest kept).
+    events.py: the compare panel reads the top monitor plot's layer.
+    builder.py, app.py: a Layer dropdown (labels with units) when the plot shows one layer; "Plot against index"
+    checkboxes (x axis, y axis); draft_args returns (kind, readout, axes, window, layer, index_axes).
+    state.py add/update and layout.py store layer and index_axes (damaged entries are skipped).
+    examples: `images` shows the VNA layer and a lock-in's X/Y (new readout lockin); new scenario `camera` (a 2-D
+    frame with x/y in um, readout camera); `monitor` adds vna, `events` adds spectrum; `layers` now compares the
+    layer plotted directly with the virtual trace. docs/orchid.md: plot types, Layers, Plot against index,
+    troubleshooting and the plot type reference. tests: test_viewer_layers.py (new), test_viewer_image_layers.py
+    (end to end against a real bench), opening plots of the scenarios in test_examples.py, old expectations updated.
 
+
+Changes made on 2026.11.30
+Live viewer: one plot form, line or heatmap (replaces the seven plot types of 2026.11.29, item 8)
+
+What changes for you: Add plot asks, from the top, for the plot type (Line or Heatmap), the readout, its component
+(only for a readout with a "component" trailing dimension), the x axis and, for a heatmap, the y axis (each with an
+"index" toggle), and the time window when time is on an axis. x and y can be any controller swept, any of the
+readout's own dimensions (freq, a camera's x and y), or time in a monitor; every other dimension gets a slider.
+    Current trace       ->  Line, x = freq
+    Trace map           ->  Heatmap, x = freq, y = Vgt
+    Current image       ->  Heatmap, x = the frame's x, y = its y
+    Time series         ->  Line, x = time
+    Time map            ->  Heatmap, x = freq, y = time
+    (new)               ->  Line, x = Vgt, freq on a slider; Heatmap, x = Vgt, y = Vsd, freq on a slider
+Layouts saved before are translated when loaded.
+
+1. viewer/model.py
+    PanelSpec(id, kind, title, readout, x, y, component, index_axes, slices, window); kind is line | heatmap; x, y and
+    slice keys are dimension ids (axis:<controller>, dim:<name> or dim:#<position>, time). Dim describes a dimension
+    (id, name, unit, values, size, source, position); dims_for() lists the choices for a readout, own_dims() a
+    readout's own dimensions without its component, component_dim() finds the dimension named "component" (by name,
+    anywhere; other label dimensions are ordinary axes). slider_dims() / slice_notes(): every dimension not shown is a
+    slider; sweep axes and time follow the latest point unless pinned, a readout's own dimension starts at index 0.
+    plot_data() cuts one slice out of any readout (component picked, sliders indexed, rows on y), replacing the
+    per-type extraction. default_xy() / default_panels() as before in substance. legacy_panel() / resolve_own()
+    translate the earlier plot types.
+2. viewer/figures.py
+    Two builders, line and heatmap, on plot_data(); a line against time keeps the events strip; time on a heatmap
+    axis follows the window and is thinned to 1000 samples (first and latest kept, either axis).
+3. viewer/builder.py, app.py, assets/viewer.css
+    Form fields kind (a Line | Heatmap switch), readout, component, x, y with "index" checkboxes, window. A new readout
+    starts from its own default axes; choosing for x what y shows swaps them. draft_args() returns keyword arguments.
+    Sliders for a readout's own dimension have no "latest"; a monitor's time slider gets its range when pinned.
+    The events compare panel reads what the top line-against-time plot shows (component or slice).
+4. viewer/state.py, layout.py
+    add/update(kind, readout, x, y, component=, index_axes=, window=); set_slice takes dimension ids. Layout format
+    version 2 (x, y, component); version 1 entries (axes, layer, old kinds) are translated, own dimensions filled in
+    when the run is known.
+5. viewer/events.py
+    compare_rows(..., values=None): the reading per sample can be passed in (was layer=).
+6. examples
+    New scenario vna_scan in live_viewer_scenarios.py: a 2D scan (Vsd x Vgt) of a VNA readout s21, a (2, 801) image
+    (mag, phase) over 4-8 GHz. Scenario texts and examples/README.md use the new form.
+7. docs/orchid.md
+    Building your own plots (the form, what can go on x and y, a table of slices for a VNA scan, components, index,
+    sliders), troubleshooting, the plot type reference (PanelSpec, dimension ids, layout format).
+8. tests
+    test_viewer_panels.py and test_viewer_builder.py rewritten; test_viewer_components.py replaces
+    test_viewer_layers.py; figure, layout, app, model, end-to-end and example tests use the new fields;
+    test_examples.py checks the vna_scan data and a phase heatmap at a pinned Vsd.
+9. viewer: stacked axes (model.py, figures.py, builder.py, app.py)
+    X or Y can be two sweep axes joined into one, "Vsd ▸ Vgt" (id stack:Vsd,Vgt): len(Vsd) * len(Vgt) points, the
+    outer axis in blocks. Every ordered pair of sweep axes that do not move together is offered; both leave the
+    sliders; the index toggle does not apply. Dim.parts / Dim.groups (a dimension can cover two groups; "move
+    together" checks use the overlap), stacked_dims(); plot_data() orders the kept axes rows first and reshapes, so
+    a stacked axis is one reshape. The figure labels each point "#42 · Vsd = -4.5 mV · Vgt = 0.1 V" (a category
+    axis, shown on hover), ticks the start of each block with the outer value (at most 20) and draws separators
+    (up to 60 blocks). Heatmaps keep within 250 000 cells by averaging neighbouring points of the axis that is not
+    stacked or time; the title says "freq binned ×3". tests/test_viewer_stacked.py; docs (Stacked axes, the VNA
+    table, dimension ids, troubleshooting), the vna_scan scenario text.

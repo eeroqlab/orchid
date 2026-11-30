@@ -184,19 +184,22 @@ class CompareRow:
     delta: float | None          # change from the previous row, None for the first or when a value is missing
 
 
-def compare_rows(run: LiveRun, readout: str, events: list[Event], mode: str) -> list[CompareRow]:
+def compare_rows(run: LiveRun, readout: str, events: list[Event], mode: str, values=None) -> list[CompareRow]:
     """The reading at each selected event, in time order, and the change from one to the next.
 
     ``mode="event"`` takes the sample nearest the event. ``mode="settled"`` takes the median of the second half of
     the stretch after the event, up to the next event of the run (at most a few seconds): that is the value the
-    event led to rather than the one it interrupted."""
+    event led to rather than the one it interrupted. ``values``: the reading per sample to use instead of the readout's
+    own (a component, or a trace at a fixed point)."""
     if not events:
         return []
     origin = event_origin(run)
     with run.lock:
         t = np.array(run.time, dtype=np.float64) - origin
-        y = np.array(run.data(readout), dtype=np.float64)
+        y = np.array(run.data(readout) if values is None else values, dtype=np.float64)
         all_times = sorted(e["time"] - origin for e in run.events)
+    t = t[: min(t.size, y.size)]
+    y = y[: t.size]
     rows, previous = [], None
     for event in sorted(events, key=lambda e: e.t):
         value = _reading(t, y, event.t, all_times, mode)

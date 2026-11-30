@@ -9,7 +9,7 @@ import pytest
 
 from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo
 from orchid.viewer.layout import Layout, LayoutStore
-from orchid.viewer.model import PanelSpec, default_panels, validate
+from orchid.viewer.model import TIME, PanelSpec, default_panels, validate
 from orchid.viewer.state import ViewerState
 
 Z = AxisInfo("z", 0, "T", np.arange(3.0))
@@ -34,8 +34,8 @@ def cube(name="cube", run_id="r1", readouts=(S, U), axes=(Z, X, Y)):
     return LiveRun(run_id=run_id, kind="sweep", name=name, axes=list(axes), readouts=list(readouts), started=1.0)
 
 
-def spec(kind, readout, axes=(), **kwargs):
-    return PanelSpec(kwargs.pop("id", "p1"), kind, "", readout, tuple(axes), **kwargs)
+def spec(kind, readout, x=None, y=None, **kwargs):
+    return PanelSpec(kwargs.pop("id", "p1"), kind, "", readout, x, y, **kwargs)
 
 
 @pytest.fixture
@@ -45,23 +45,23 @@ def store(tmp_path):
 
 class TestStore:
     def test_a_layout_survives_a_round_trip(self, store):
-        layout = Layout([spec("line", "s", ["x"], slices={"z": 1}), spec("heatmap", "u", ["y", "x"], id="p2")], columns=1)
+        layout = Layout([spec("line", "s", "axis:x", slices={"axis:z": 1}), spec("heatmap", "u", "axis:y", "axis:x", id="p2")], columns=1)
         assert store.save("my scan", layout) is None
         loaded = store.load("my scan")
         assert loaded.columns == 1
-        assert [(p.id, p.kind, p.readout, p.axes, p.slices) for p in loaded.panels] == [
-            ("p1", "line", "s", ("x",), {"z": 1}), ("p2", "heatmap", "u", ("y", "x"), {}),
+        assert [(p.id, p.kind, p.readout, p.x, p.y, p.slices) for p in loaded.panels] == [
+            ("p1", "line", "s", "axis:x", None, {"axis:z": 1}), ("p2", "heatmap", "u", "axis:y", "axis:x", {}),
         ]
 
     def test_the_monitor_window_is_saved(self, store):
-        store.save("m", Layout([spec("monitor", "s", window=30.0)]))
+        store.save("m", Layout([spec("line", "s", TIME, window=30.0)]))
         assert store.load("m").panels[0].window == 30.0
 
     def test_an_unknown_name_has_no_layout(self, store):
         assert store.load("never saved") is None
 
     def test_layouts_of_different_names_are_independent(self, store):
-        store.save("a", Layout([spec("trace", "s")]))
+        store.save("a", Layout([spec("line", "s", "axis:x")]))
         store.save("b", Layout([]))
         assert len(store.load("a").panels) == 1 and store.load("b").panels == []
 
@@ -94,7 +94,7 @@ class TestStore:
         assert store.path_for("a b") == store.path_for("a b")
 
     def test_saving_leaves_no_temporary_files(self, store):
-        store.save("x", Layout([spec("trace", "s")]))
+        store.save("x", Layout([spec("line", "s", "axis:x")]))
         store.save("x", Layout([]))
         assert [p.suffix for p in store.directory.iterdir()] == [".json"]
 
@@ -140,11 +140,11 @@ class TestStateWhenARunStarts:
         client = FakeClient(cube(run_id="r1"))
         state = ViewerState(client, store)
         state.sync()
-        state.update(state.panels[0].id, "line", "s", ["x"])
+        state.update(state.panels[0].id, "line", "s", "axis:x")
         state.set_columns(1)
         client.run = cube(run_id="r2")
         assert state.sync() is True
-        assert [(p.kind, p.readout, p.axes) for p in state.panels][0] == ("line", "s", ("x",))
+        assert [(p.kind, p.readout, p.x) for p in state.panels][0] == ("line", "s", "axis:x")
         assert state.columns == 1 and state.notes == []
 
     def test_a_fresh_state_object_finds_the_layout_a_previous_viewer_saved(self, store):
@@ -168,8 +168,8 @@ class TestStateWhenARunStarts:
         client = FakeClient(cube(run_id="r1"))
         state = ViewerState(client, store)
         state.sync()
-        state.add("line", "u", ["x"])
-        state.add("line", "s", ["x"])
+        state.add("line", "u", "axis:x")
+        state.add("line", "s", "axis:x")
         client.run = cube(run_id="r2", readouts=(S,))               # u is gone
         state.sync()
         assert "u" not in [p.readout for p in state.panels]
@@ -182,7 +182,7 @@ class TestStateWhenARunStarts:
         state.sync()
         for p in list(state.panels):
             state.remove(p.id)
-        state.add("heatmap", "u", ["y", "x"])
+        state.add("heatmap", "u", "axis:y", "axis:x")
         client.run = cube(run_id="r2", readouts=(S,))
         state.sync()
         assert [p.id for p in state.panels] == [p.id for p in default_panels(client.run)]
@@ -202,7 +202,7 @@ class TestStateWhenARunStarts:
         client = FakeClient(cube(run_id="r1"))
         state = ViewerState(client, store)
         state.sync()
-        state.add("line", "u", ["x"])
+        state.add("line", "u", "axis:x")
         client.run = cube(run_id="r2", readouts=(S,))
         state.sync()
         assert state.notes
@@ -214,13 +214,13 @@ class TestStateWhenARunStarts:
         client = FakeClient(cube(run_id="r1"))
         state = ViewerState(client, store)
         state.sync()
-        state.add("line", "s", ["x"])
-        state.set_slice(state.panels[-1].id, "z", 2)
+        state.add("line", "s", "axis:x")
+        state.set_slice(state.panels[-1].id, "axis:z", 2)
         smaller = AxisInfo("z", 0, "T", np.arange(2.0))
         client.run = cube(run_id="r2", axes=(smaller, X, Y))
         state.sync()
         panel = state.panels[-1]
-        assert validate(client.run, panel) is None and "z" not in panel.slices
+        assert validate(client.run, panel) is None and "axis:z" not in panel.slices
 
 
 class TestEditing:
@@ -233,32 +233,32 @@ class TestEditing:
     def test_add_gives_a_valid_panel_with_a_fresh_id_and_saves(self, store):
         state, client = self.make(store)
         before = {p.id for p in state.panels}
-        panel = state.add("line", "s", ["x"])
+        panel = state.add("line", "s", "axis:x")
         assert panel.id not in before and state.panels[-1] == panel
         assert store.load("cube").panels[-1].id == panel.id
 
     def test_add_with_a_bad_request_raises_and_changes_nothing(self, store):
         state, _ = self.make(store)
         version = state.version
-        with pytest.raises(ValueError, match="needs 2 axes"):
-            state.add("heatmap", "s", ["x"])
+        with pytest.raises(ValueError, match="needs a y axis"):
+            state.add("heatmap", "s", "axis:x")
         assert state.version == version
 
     def test_update_keeps_the_id_and_position_and_compatible_pins(self, store):
         state, _ = self.make(store)
-        first = state.add("line", "s", ["x"])
-        state.add("heatmap", "u", ["y", "x"])
-        state.set_slice(first.id, "z", 2)
-        state.set_slice(first.id, "y", 1)
-        changed = state.update(first.id, "line", "u", ["y"])           # y is shown now, z stays free
+        first = state.add("line", "s", "axis:x")
+        state.add("heatmap", "u", "axis:y", "axis:x")
+        state.set_slice(first.id, "axis:z", 2)
+        state.set_slice(first.id, "axis:y", 1)
+        changed = state.update(first.id, "line", "u", "axis:y")           # y is shown now, z stays free
         assert changed.id == first.id and changed.readout == "u"
-        assert changed.slices == {"z": 2}
+        assert changed.slices == {"axis:z": 2}
         assert [p.id for p in state.panels].index(first.id) == len(default_panels(cube()))
 
     def test_update_of_an_unknown_panel_is_an_error(self, store):
         state, _ = self.make(store)
         with pytest.raises(KeyError):
-            state.update("nope", "line", "s", ["x"])
+            state.update("nope", "line", "s", "axis:x")
 
     def test_remove(self, store):
         state, _ = self.make(store)
@@ -278,7 +278,7 @@ class TestEditing:
     def test_reset_brings_back_the_defaults_and_saves_them(self, store):
         state, client = self.make(store)
         state.remove(state.panels[0].id)
-        state.add("line", "s", ["x"])
+        state.add("line", "s", "axis:x")
         state.reset()
         assert [p.id for p in state.panels] == [p.id for p in default_panels(client.run)]
         assert [p.id for p in store.load("cube").panels] == [p.id for p in state.panels]
@@ -286,7 +286,7 @@ class TestEditing:
     def test_editing_without_a_run_is_refused(self, store):
         state = ViewerState(FakeClient(), store)
         with pytest.raises(ValueError, match="no run"):
-            state.add("line", "s", ["x"])
+            state.add("line", "s", "axis:x")
 
     def test_a_failing_save_is_reported_not_raised(self, tmp_path):
         blocker = tmp_path / "file"
@@ -302,32 +302,32 @@ class TestSlicesAndVersions:
         client = FakeClient(cube())
         state = ViewerState(client, store)
         state.sync()
-        panel = state.add("line", "s", ["x"])
+        panel = state.add("line", "s", "axis:x")
         return state, panel
 
     def test_pinning_and_following_again(self, store):
         state, panel = self.make(store)
-        assert state.set_slice(panel.id, "z", 1) is True
-        assert state.panel(panel.id).slices == {"z": 1}
-        assert store.load("cube").panels[-1].slices == {"z": 1}
-        assert state.set_slice(panel.id, "z", None) is True
+        assert state.set_slice(panel.id, "axis:z", 1) is True
+        assert state.panel(panel.id).slices == {"axis:z": 1}
+        assert store.load("cube").panels[-1].slices == {"axis:z": 1}
+        assert state.set_slice(panel.id, "axis:z", None) is True
         assert state.panel(panel.id).slices == {}
 
     def test_setting_the_same_slice_again_changes_nothing(self, store):
         state, panel = self.make(store)
-        state.set_slice(panel.id, "z", 1)
+        state.set_slice(panel.id, "axis:z", 1)
         version = state.version
-        assert state.set_slice(panel.id, "z", 1) is False and state.version == version
-        assert state.set_slice(panel.id, "y", None) is False
+        assert state.set_slice(panel.id, "axis:z", 1) is False and state.version == version
+        assert state.set_slice(panel.id, "axis:y", None) is False
 
     def test_a_pin_is_clamped_to_the_axis(self, store):
         state, panel = self.make(store)
-        state.set_slice(panel.id, "z", 99)
-        assert state.panel(panel.id).slices == {"z": 2}
-        state.set_slice(panel.id, "z", -5)
-        assert state.panel(panel.id).slices == {"z": 0}
+        state.set_slice(panel.id, "axis:z", 99)
+        assert state.panel(panel.id).slices == {"axis:z": 2}
+        state.set_slice(panel.id, "axis:z", -5)
+        assert state.panel(panel.id).slices == {"axis:z": 0}
 
-    @pytest.mark.parametrize("axis", ["x", "ghost"])
+    @pytest.mark.parametrize("axis", ["axis:x", "ghost"])
     def test_only_free_axes_can_be_pinned(self, store, axis):
         state, panel = self.make(store)
         with pytest.raises(ValueError, match="slider"):
@@ -336,7 +336,7 @@ class TestSlicesAndVersions:
     def test_a_slice_changes_the_data_version_but_not_the_structure(self, store):
         state, panel = self.make(store)
         structure, version = state.structure_version, state.version
-        state.set_slice(panel.id, "z", 1)
+        state.set_slice(panel.id, "axis:z", 1)
         assert state.structure_version == structure and state.version > version
 
     def test_edits_change_both_versions(self, store):
@@ -360,7 +360,7 @@ class TestHiddenReadouts:
 
     @pytest.mark.parametrize("bad", ["s", [1, 2], {"a": 1}, None, ["s", 3]])
     def test_a_damaged_hidden_entry_is_ignored(self, store, bad):
-        store.save("x", Layout([spec("trace", "s")], hidden=["s"]))
+        store.save("x", Layout([spec("line", "s", "axis:x")], hidden="axis:s"))
         data = json.loads(store.path_for("x").read_text())
         data["rail_hidden"] = bad
         store.path_for("x").write_text(json.dumps(data))
@@ -409,7 +409,7 @@ class TestHiddenReadouts:
         state = ViewerState(FakeClient(cube()), store)
         state.sync()
         state.set_rail_hidden(["u"])
-        state.add("line", "s", ["x"])
+        state.add("line", "s", "axis:x")
         assert store.load("cube").hidden == ["u"]
 
     def test_resetting_the_plots_does_not_touch_the_rail(self, store):

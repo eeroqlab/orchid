@@ -4,6 +4,36 @@
 
 #lp-root { min-height: 100vh; background: var(--surface); color: var(--ink); font-family: var(--font); }
 
+/* Dash 4's own controls (sliders, dropdowns, checkboxes, radio items) read these variables; point them at the
+   theme's tokens so they follow the theme instead of Dash's default purple. Dropdown menus render inside #lp-root. */
+#lp-root {
+  --Dash-Fill-Interactive-Strong: var(--accent);
+  --Dash-Fill-Interactive-Weak: var(--accent-soft);
+  --Dash-Fill-Inverse-Strong: var(--panel);
+  --Dash-Fill-Primary-Hover: color-mix(in srgb, var(--ink) 5%, transparent);
+  --Dash-Fill-Primary-Active: color-mix(in srgb, var(--ink) 9%, transparent);
+  --Dash-Fill-Disabled: color-mix(in srgb, var(--ink) 10%, transparent);
+  --Dash-Text-Strong: var(--ink);
+  --Dash-Text-Primary: var(--ink);
+  --Dash-Text-Weak: var(--ink-mute);
+  --Dash-Text-Disabled: var(--ink-faint);
+  --Dash-Stroke-Strong: var(--ink-faint);
+  --Dash-Stroke-Weak: var(--hairline);
+  --Dash-Shading-Weak: color-mix(in srgb, var(--ink) 18%, transparent);
+  --Dash-Shading-Strong: color-mix(in srgb, var(--ink) 30%, transparent);
+  --Dash-Tooltip-Background-Color: var(--panel);
+  --Dash-Tooltip-Border-Color: var(--hairline);
+}
+#lp-root .dash-dropdown, #lp-root .dash-dropdown-content, #lp-root .dash-slider-container {
+  font-family: var(--font); border-radius: var(--radius);
+}
+#lp-root .dash-dropdown-content { background: var(--panel); border-color: var(--hairline); }
+#lp-root .dash-slider-track { background: var(--hairline); }
+#lp-root .dash-slider-range { background: var(--accent); }
+#lp-root .dash-slider-thumb { background: var(--accent); border-color: var(--panel); }
+#lp-root input[type="checkbox"], #lp-root input[type="radio"] { accent-color: var(--accent); }
+#lp-root.theme-console { color-scheme: dark; }            /* native boxes and scrollbars dark on the dark theme */
+
 .lp-main { display: flex; flex-direction: column; height: calc(100vh - var(--d-header)); min-width: 0; }
 .lp-main .lp-body { flex: 1 1 auto; height: auto; min-height: 0; }
 
@@ -67,6 +97,11 @@
 .lp-builder-fields { display: flex; flex-wrap: wrap; gap: 14px; }
 .lp-builder-field { min-width: 170px; flex: 0 1 220px; }
 .lp-builder-field .lp-label { margin-bottom: 4px; }
+.lp-axis-row { display: flex; align-items: center; gap: 10px; }
+.lp-axis-row > :first-child { flex: 1 1 auto; min-width: 0; }
+.lp-index { display: flex; gap: 14px; font-size: 12px; color: var(--ink); flex: 0 0 auto; }
+.lp-index label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.lp-index-box { accent-color: var(--accent); margin: 0; }
 .lp-builder-buttons { display: flex; gap: 8px; margin-top: 12px; }
 .lp-builder-error { margin-top: 10px; color: var(--err); font-size: 12px; }
 .lp-builder-note { color: var(--ink-mute); font-size: 12px; }

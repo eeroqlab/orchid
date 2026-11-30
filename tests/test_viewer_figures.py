@@ -1,4 +1,5 @@
-"""Figures of panels with slices, the trace map and the monitor window."""
+"""Figures of panels: lines and heatmaps over sweep axes and a readout's own dimension, sliders, the monitor window
+and the events strip of a line against time."""
 
 import base64
 
@@ -9,7 +10,7 @@ from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
 from orchid.plotting._themes import THEMES
 from orchid.viewer.events import DARK_PALETTE, EventsView
 from orchid.viewer.figures import figure_for
-from orchid.viewer.model import PanelSpec
+from orchid.viewer.model import TIME, PanelSpec
 
 THEME = THEMES["orchid"]
 Z = AxisInfo("z", 0, "T", np.array([10.0, 20.0, 30.0]))
@@ -40,8 +41,8 @@ def cube():
     return run
 
 
-def panel(kind, readout, axes=(), **kwargs):
-    return PanelSpec("p", kind, "t", readout, tuple(axes), **kwargs)
+def panel(kind, readout, x=None, y=None, **kwargs):
+    return PanelSpec("p", kind, "t", readout, x, y, **kwargs)
 
 
 def title(fig):
@@ -50,70 +51,70 @@ def title(fig):
 
 class TestLineAndHeatmapSlices:
     def test_a_line_follows_the_latest_point_in_the_other_axes(self):
-        fig = figure_for(cube(), panel("line", "s", ["x"]), THEME)          # latest point is (2, 3, 4)
+        fig = figure_for(cube(), panel("line", "s", "axis:x"), THEME)          # latest point is (2, 3, 4)
         np.testing.assert_allclose(arr(fig["data"][0]["x"]), X.values)
         np.testing.assert_allclose(arr(fig["data"][0]["y"]), 200 + 10 * np.arange(4) + 4)
 
     def test_a_pinned_slice_stays_put(self):
-        fig = figure_for(cube(), panel("line", "s", ["x"], slices={"z": 0, "y": 2}), THEME)
+        fig = figure_for(cube(), panel("line", "s", "axis:x", slices={"axis:z": 0, "axis:y": 2}), THEME)
         np.testing.assert_allclose(arr(fig["data"][0]["y"]), 10 * np.arange(4) + 2)
 
     def test_a_line_along_another_axis(self):
-        fig = figure_for(cube(), panel("line", "s", ["z"], slices={"x": 1, "y": 3}), THEME)
+        fig = figure_for(cube(), panel("line", "s", "axis:z", slices={"axis:x": 1, "axis:y": 3}), THEME)
         np.testing.assert_allclose(arr(fig["data"][0]["x"]), Z.values)
         np.testing.assert_allclose(arr(fig["data"][0]["y"]), 100 * np.arange(3) + 13)
         assert fig["layout"]["xaxis"]["title"]["text"] == "z (T)"
 
     def test_the_title_says_where_the_slice_is(self):
-        fig = figure_for(cube(), panel("line", "s", ["x"], slices={"z": 1}), THEME)
+        fig = figure_for(cube(), panel("line", "s", "axis:x", slices={"axis:z": 1}), THEME)
         assert title(fig) == "z = 20 T · y = 4 (latest)"
 
     def test_following_axes_are_marked_latest_and_pinned_ones_are_not(self):
-        assert title(figure_for(cube(), panel("line", "s", ["x"], slices={"z": 0, "y": 0}), THEME)) == "z = 10 T · y = 0"
-        assert "(latest)" in title(figure_for(cube(), panel("line", "s", ["x"]), THEME))
+        assert title(figure_for(cube(), panel("line", "s", "axis:x", slices={"axis:z": 0, "axis:y": 0}), THEME)) == "z = 10 T · y = 0"
+        assert "(latest)" in title(figure_for(cube(), panel("line", "s", "axis:x"), THEME))
 
     def test_no_title_when_there_is_nothing_to_slice(self):
         run = LiveRun(run_id="r", kind="sweep", name="n", axes=[AxisInfo("x", 0, "V", np.arange(3.0))], readouts=[S])
-        assert title(figure_for(run, panel("line", "s", ["x"]), THEME)) is None
+        assert title(figure_for(run, panel("line", "s", "axis:x"), THEME)) is None
 
     def test_heatmap_with_the_axes_either_way_round(self):
         run = cube()
-        a = figure_for(run, panel("heatmap", "s", ["y", "x"], slices={"z": 1}), THEME)     # y across, x down
+        a = figure_for(run, panel("heatmap", "s", "axis:y", "axis:x", slices={"axis:z": 1}), THEME)     # y across, x down
         za = arr(a["data"][0]["z"])
         assert za.shape == (4, 5) and za[2, 3] == 100 + 20 + 3
-        b = figure_for(run, panel("heatmap", "s", ["x", "y"], slices={"z": 1}), THEME)     # x across, y down (transposed)
+        b = figure_for(run, panel("heatmap", "s", "axis:x", "axis:y", slices={"axis:z": 1}), THEME)     # x across, y down (transposed)
         zb = arr(b["data"][0]["z"])
         assert zb.shape == (5, 4) and zb[3, 2] == 100 + 20 + 3
         np.testing.assert_allclose(arr(b["data"][0]["x"]), X.values)
         np.testing.assert_allclose(arr(b["data"][0]["y"]), Y.values)
 
     def test_heatmap_over_the_outer_and_middle_axes_with_y_slice_following(self):
-        fig = figure_for(cube(), panel("heatmap", "s", ["x", "z"]), THEME)
+        fig = figure_for(cube(), panel("heatmap", "s", "axis:x", "axis:z"), THEME)
         z = arr(fig["data"][0]["z"])
         assert z.shape == (3, 4) and z[1, 2] == 100 + 20 + 4          # y follows the latest point: index 4
 
     def test_a_pin_beyond_the_axis_is_clamped_not_an_error(self):
-        fig = figure_for(cube(), panel("line", "s", ["x"], slices={"z": 99}), THEME)
+        fig = figure_for(cube(), panel("line", "s", "axis:x", slices={"axis:z": 99}), THEME)
         np.testing.assert_allclose(arr(fig["data"][0]["y"]), 200 + 10 * np.arange(4) + 4)
 
 
-class TestTraces:
+class TestAReadoutsOwnDimension:
     def test_the_current_trace_follows_the_latest_point(self):
-        fig = figure_for(cube(), panel("trace", "tr"), THEME)
+        fig = figure_for(cube(), panel("line", "tr", "dim:freq"), THEME)
         np.testing.assert_allclose(arr(fig["data"][0]["y"]), 200 + 34 + np.arange(6.0))
         assert title(fig) == "z = 30 T (latest) · x = 3 V (latest) · y = 4 (latest)"
 
     def test_a_pinned_trace_shows_that_point_even_if_the_run_moved_on(self):
-        fig = figure_for(cube(), panel("trace", "tr", slices={"z": 0, "x": 1, "y": 2}), THEME)
+        fig = figure_for(cube(), panel("line", "tr", "dim:freq", slices={"axis:z": 0, "axis:x": 1, "axis:y": 2}), THEME)
         np.testing.assert_allclose(arr(fig["data"][0]["y"]), 12 + np.arange(6.0))
 
     def test_a_pinned_point_that_is_not_measured_yet_is_an_empty_trace(self):
         run = LiveRun(run_id="r", kind="sweep", name="n", axes=[AxisInfo("x", 0, "V", np.arange(3.0))], readouts=[T])
-        fig = figure_for(run, panel("trace", "tr", slices={"x": 2}), THEME)
+        fig = figure_for(run, panel("line", "tr", "dim:freq", slices={"axis:x": 2}), THEME)
         assert np.isnan(arr(fig["data"][0]["y"])).all()
 
     def test_trace_map_shows_the_trace_against_a_sweep_axis(self):
-        fig = figure_for(cube(), panel("trace_map", "tr", ["x"], slices={"z": 1}), THEME)      # y follows: 4
+        fig = figure_for(cube(), panel("heatmap", "tr", "dim:freq", "axis:x", slices={"axis:z": 1}), THEME)      # y follows: 4
         (trace,) = fig["data"]
         z = arr(trace["z"])
         assert trace["type"] == "heatmap" and z.shape == (4, 6)
@@ -127,7 +128,7 @@ class TestTraces:
     def test_trace_map_of_a_line_scan_has_no_slice_title_and_nan_where_not_measured(self):
         run = LiveRun(run_id="r", kind="sweep", name="n", axes=[AxisInfo("x", 0, "V", np.arange(3.0))], readouts=[T])
         run.set_point((0,), {"tr": np.ones(6)})
-        fig = figure_for(run, panel("trace_map", "tr", ["x"]), THEME)
+        fig = figure_for(run, panel("heatmap", "tr", "dim:freq", "axis:x"), THEME)
         z = arr(fig["data"][0]["z"])
         assert z.shape == (3, 6) and (z[0] == 1).all() and np.isnan(z[1:]).all()
         assert title(fig) is None
@@ -135,12 +136,12 @@ class TestTraces:
     def test_a_trace_map_without_axis_values_uses_the_index(self):
         bare = ReadoutInfo("tr", "trace", shape=(3,))
         run = LiveRun(run_id="r", kind="sweep", name="n", axes=[AxisInfo("x", 0, "V", np.arange(2.0))], readouts=[bare])
-        fig = figure_for(run, panel("trace_map", "tr", ["x"]), THEME)
+        fig = figure_for(run, panel("heatmap", "tr", "dim:#0", "axis:x"), THEME)
         np.testing.assert_allclose(arr(fig["data"][0]["x"]), [0, 1, 2])
         assert fig["layout"]["xaxis"]["title"]["text"] == "index"
 
 
-class TestMonitorWindow:
+class TestTimeWindow:
     @staticmethod
     def monitor(n=101):
         run = LiveRun(run_id="m", kind="monitor", name="mon", readouts=[S], started=1000.0)
@@ -149,33 +150,33 @@ class TestMonitorWindow:
         return run
 
     def test_all_samples_without_a_window(self):
-        fig = figure_for(self.monitor(), panel("monitor", "s"), THEME)
+        fig = figure_for(self.monitor(), panel("line", "s", TIME), THEME)
         assert len(arr(fig["data"][0]["x"])) == 101
 
     def test_a_window_shows_only_the_last_seconds_on_the_same_time_scale(self):
-        fig = figure_for(self.monitor(), panel("monitor", "s", window=30.0), THEME)
+        fig = figure_for(self.monitor(), panel("line", "s", TIME, window=30.0), THEME)
         x, y = arr(fig["data"][0]["x"]), arr(fig["data"][0]["y"])
         assert x[0] == 70.0 and x[-1] == 100.0 and y[0] == 70.0 and y[-1] == 100.0
 
     def test_a_window_longer_than_the_run_shows_everything(self):
-        fig = figure_for(self.monitor(10), panel("monitor", "s", window=3600.0), THEME)
+        fig = figure_for(self.monitor(10), panel("line", "s", TIME, window=3600.0), THEME)
         assert len(arr(fig["data"][0]["x"])) == 10
 
     def test_a_window_on_an_empty_monitor(self):
         run = LiveRun(run_id="m", kind="monitor", name="mon", readouts=[S])
-        assert len(arr(figure_for(run, panel("monitor", "s", window=30.0), THEME)["data"][0]["x"])) == 0
+        assert len(arr(figure_for(run, panel("line", "s", TIME, window=30.0), THEME)["data"][0]["x"])) == 0
 
 
 class TestInvalidPanels:
     def test_a_panel_the_run_cannot_show_gives_the_reason(self):
-        fig = figure_for(cube(), panel("heatmap", "s", ["x"]), THEME)
-        assert "needs 2 axes" in fig["layout"]["annotations"][0]["text"]
-        fig = figure_for(cube(), panel("line", "ghost", ["x"]), THEME)
+        fig = figure_for(cube(), panel("heatmap", "s", "axis:x"), THEME)
+        assert fig["layout"]["annotations"][0]["text"] == "a heatmap needs a y axis"
+        fig = figure_for(cube(), panel("line", "ghost", "axis:x"), THEME)
         assert fig["layout"]["annotations"][0]["text"] == "readout 'ghost' is not in this run"
 
 
 class TestEventStrip:
-    """Monitor plots: a strip of markers above the trace, guides and chips for the selected events, a now marker."""
+    """Lines against time: a strip of markers above the trace, guides and chips for the selected events, a now marker."""
 
     @staticmethod
     def monitor(events, samples=101):
@@ -201,7 +202,7 @@ class TestEventStrip:
 
     def figure(self, events, view=None, **panel_options):
         run = self.monitor(events)
-        return figure_for(run, panel("monitor", "s", **panel_options), THEME, view)
+        return figure_for(run, panel("line", "s", TIME, **panel_options), THEME, view)
 
     def test_the_strip_has_a_marker_per_event_at_its_time_with_its_id(self):
         fig = self.figure([(10.0, "Vgt", 0.25, "V"), (50.0, "RF", True), (60.0, "RF", False)])
@@ -301,15 +302,15 @@ class TestEventStrip:
 
     def test_sweeps_have_no_strip(self):
         run = LiveRun(run_id="r", kind="sweep", name="n", axes=[AxisInfo("x", 0, "V", np.arange(3.0))], readouts=[S])
-        fig = figure_for(run, panel("line", "s", ["x"]), THEME)
+        fig = figure_for(run, panel("line", "s", "axis:x"), THEME)
         assert not [t for t in fig["data"] if t.get("name") == "events"]
 
     def test_a_dark_theme_uses_the_lighter_colours(self):
-        fig = figure_for(self.monitor([(10.0, "a", 1.0)]), panel("monitor", "s"), THEMES["console"])
+        fig = figure_for(self.monitor([(10.0, "a", 1.0)]), panel("line", "s", TIME), THEMES["console"])
         assert self.strip(fig)["marker"]["color"][0] in DARK_PALETTE
 
     def test_a_monitor_without_samples_still_draws(self):
         run = LiveRun(run_id="m", kind="monitor", name="mon", readouts=[S], started=1000.0)
         run.add_event(1005.0, "a", 1.0)
-        fig = figure_for(run, panel("monitor", "s"), THEME, EventsView(selected=(0,), chips=True, width=900))
+        fig = figure_for(run, panel("line", "s", TIME), THEME, EventsView(selected=(0,), chips=True, width=900))
         assert len(arr(fig["data"][0]["x"])) == 0

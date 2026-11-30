@@ -124,26 +124,27 @@ class TestHeaderTexts:
 class TestDefaultPanels:
     def test_a_1d_sweep_gets_a_line_per_scalar_readout(self):
         panels = default_panels(sweep([X], [S, ReadoutInfo("t", "scalar")]))
-        assert [(p.kind, p.readout, p.axes) for p in panels] == [("line", "s", ("x",)), ("line", "t", ("x",))]
+        assert [(p.kind, p.readout, p.x, p.y) for p in panels] == [("line", "s", "axis:x", None), ("line", "t", "axis:x", None)]
 
     def test_a_2d_sweep_gets_heatmaps_with_the_inner_axis_on_x(self):
         (panel,) = default_panels(sweep([X, Y], [S]))
-        assert (panel.kind, panel.readout, panel.axes) == ("heatmap", "s", ("y", "x"))
+        assert (panel.kind, panel.readout, panel.x, panel.y) == ("heatmap", "s", "axis:y", "axis:x")
 
     def test_a_3d_sweep_shows_the_last_two_axes(self):
         (panel,) = default_panels(sweep([Z, AxisInfo("x", 1, "V", np.arange(4.0)), AxisInfo("y", 2, None, np.arange(3.0))], [S]))
-        assert (panel.kind, panel.axes) == ("heatmap", ("y", "x"))
+        assert (panel.kind, panel.x, panel.y) == ("heatmap", "axis:y", "axis:x")
 
-    def test_a_trace_readout_gets_the_current_trace(self):
+    def test_a_trace_readout_gets_a_line_against_its_own_axis(self):
         panels = default_panels(sweep([X], [S, T]))
-        assert [(p.kind, p.readout) for p in panels] == [("line", "s"), ("trace", "tr")]
+        assert [(p.kind, p.readout, p.x) for p in panels] == [("line", "s", "axis:x"), ("line", "tr", "dim:freq")]
 
-    def test_image_readouts_are_left_for_the_plot_builder(self):
-        assert [p.readout for p in default_panels(sweep([X], [S, IMG]))] == ["s"]
+    def test_an_image_readout_gets_a_heatmap_of_its_two_dimensions(self):
+        panels = default_panels(sweep([X], [S, IMG]))
+        assert [(p.kind, p.readout, p.x, p.y) for p in panels] == [("line", "s", "axis:x", None), ("heatmap", "img", "dim:#1", "dim:#0")]
 
-    def test_a_monitor_gets_a_time_series_per_scalar(self):
+    def test_a_monitor_gets_a_line_against_time_per_scalar_and_the_latest_trace(self):
         run = LiveRun(run_id="m", kind="monitor", name="mon", readouts=[S, T])
-        assert [(p.kind, p.readout) for p in default_panels(run)] == [("monitor", "s")]
+        assert [(p.kind, p.readout, p.x) for p in default_panels(run)] == [("line", "s", "time"), ("line", "tr", "dim:freq")]
 
     def test_there_are_at_most_six_and_ids_are_unique_and_stable(self):
         many = [ReadoutInfo(f"r{i}", "scalar") for i in range(9)]
@@ -151,8 +152,7 @@ class TestDefaultPanels:
         assert len(panels) == 6 and len({p.id for p in panels}) == 6
         assert [p.id for p in default_panels(sweep([X], many))] == [p.id for p in panels]
 
-    def test_a_run_with_nothing_plottable_has_no_panels(self):
-        assert default_panels(sweep([X], [IMG])) == []
+    def test_no_run_no_panels(self):
         assert default_panels(None) == []
 
     def test_titles_name_the_readout_and_its_unit(self):
@@ -235,7 +235,7 @@ class TestFigures:
 
     def test_a_trace_figure_before_any_point_has_its_axis_and_no_values(self):
         run = sweep([X], [T])
-        fig = figure_for(run, [p for p in default_panels(run) if p.kind == "trace"][0], self.theme)
+        fig = figure_for(run, [p for p in default_panels(run) if p.readout == "tr"][0], self.theme)
         assert len(arr(fig["data"][0]["x"])) == 5 and np.isnan(arr(fig["data"][0]["y"])).all()
 
     def test_monitor_series_is_seconds_since_the_first_sample(self):
@@ -260,7 +260,7 @@ class TestFigures:
     def test_a_panel_for_something_the_run_does_not_have_gives_a_message_not_an_error(self):
         run = sweep([X], [S])
         fig = empty_figure("gone", self.theme)
-        assert figure_for(run, PanelSpec("p", "line", "nope", "nope", ("x",)), self.theme)["layout"]["annotations"][0]["text"] \
+        assert figure_for(run, PanelSpec("p", "line", "nope", "nope", "axis:x"), self.theme)["layout"]["annotations"][0]["text"] \
             == "readout 'nope' is not in this run"
         assert fig["layout"]["annotations"][0]["text"] == "gone"
 
