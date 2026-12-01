@@ -11,15 +11,16 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 
 from ..plotting._themes import THEMES, build_theme_picker
 from . import builder, events_ui
 from .events import (
     EventsView, Selection, compare_rows, event_records, palette_for, select, selected_ids, visible_ids,
 )
-from .figures import empty_figure, figure_for
+from .figures import empty_figure, figure_for, payload_estimate
 from .model import (
-    TIME, data_dir_parts, display_time, is_time_series, panel_summary, plot_data, shown_elapsed, slice_notes, summarize,
+    TIME, data_dir_parts, data_key, display_time, is_time_series, panel_summary, plot_data, shown_elapsed, slice_notes, summarize,
 )
 from .rail import left_rail_open, position_rows, progress, readout_rows, recent_events, schema_sections, stop_button
 from .state import ViewerState
@@ -27,6 +28,36 @@ from .state import ViewerState
 __all__ = ["create_app"]
 
 POLL_MS = 500
+BIG_FIGURE_BYTES = 250_000       # figures this large are refreshed at most every BIG_FIGURE_INTERVAL s while a run goes
+BIG_FIGURE_INTERVAL = 2.0
+
+
+def refresh_plan(run, panels: list, seen, page: list, now: float) -> tuple[set, dict]:
+    """Which panels need a new figure, and what the browser should remember.
+
+    ``page`` is what changes every figure at once (the run object, the structure, the theme, slider pins, the event
+    selection, the plot width): when it differs from the last time, every panel is redrawn. Otherwise a panel is
+    redrawn when its :func:`~orchid.viewer.model.data_key` changed, except that while the run is going a figure of
+    more than BIG_FIGURE_BYTES waits until BIG_FIGURE_INTERVAL seconds after its last redraw (it stays due until then).
+    ``seen`` is what this returned last time (``{"page": ..., "panels": {id: {"key": ..., "at": ...}}}``).
+    """
+    known = seen if isinstance(seen, dict) and seen.get("page") == page else {}
+    before = known.get("panels") or {}
+    running = run is not None and run.status is None
+    redraw, panels_seen = set(), {}
+    for panel in panels:
+        key = data_key(run, panel) if run is not None else None
+        last = before.get(panel.id)
+        if last is not None and last.get("key") == key:
+            panels_seen[panel.id] = last
+            continue
+        if (last is not None and running and now - float(last.get("at", 0)) < BIG_FIGURE_INTERVAL
+                and payload_estimate(run, panel) > BIG_FIGURE_BYTES):
+            panels_seen[panel.id] = last                 # still due: redrawn on a later poll
+            continue
+        redraw.add(panel.id)
+        panels_seen[panel.id] = {"key": key, "at": now}
+    return redraw, {"page": page, "panels": panels_seen}
 _FIELD_LABELS = {"kind": "Plot type", "readout": "Readout", "component": "Component", "x": "X axis", "y": "Y axis",
                  "window": "Show", "colormap": "Colours"}
 
@@ -498,24 +529,29 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
         state.sync()
         run = client.run
         chosen = selected_ids(Selection.from_dict(selection), run.run_id if run is not None else None)
-        stamp = [client.version, structure, theme_name, state.version, chosen, width]
         graphs = ctx.outputs_list[0]
-        if stamp == seen:
-            return [no_update] * len(graphs), no_update
         if not graphs:                    # panels are not on the page yet; the structure change calls us again
             return [], no_update
-        colours = THEMES.get(theme_name, THEMES[theme])
+        page = [id(run) if run is not None else None, structure, theme_name, state.version, chosen, width]
         panels = {p.id: p for p in state.panels}
+        shown = [panels[g["id"]["index"]] for g in graphs if g["id"]["index"] in panels]
+        redraw, remembered = refresh_plan(run, shown, seen, page, time.time())
+        missing = [g for g in graphs if g["id"]["index"] not in panels]
+        if not redraw and not missing and remembered == seen:
+            return [no_update] * len(graphs), no_update
+        colours = THEMES.get(theme_name, THEMES[theme])
         top = next((p.id for p in state.panels if is_time_series(p)), None)      # only this plot carries the chips
         figures = []
         for graph in graphs:
             panel = panels.get(graph["id"]["index"])
             if panel is None or run is None:
                 figures.append(empty_figure("", colours))
-                continue
-            view = EventsView(tuple(chosen), panel.id == top, width) if is_time_series(panel) else None
-            figures.append(figure_for(run, panel, colours, view))
-        return figures, stamp
+            elif panel.id not in redraw:
+                figures.append(no_update)
+            else:
+                view = EventsView(tuple(chosen), panel.id == top, width) if is_time_series(panel) else None
+                figures.append(figure_for(run, panel, colours, view))
+        return figures, remembered
 
     # ── events: selection and the log ─────────────────────────────────
 

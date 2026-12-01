@@ -408,3 +408,14 @@ Layouts saved before are translated when loaded.
     endpoint/state.py: a sweep without axes is a single point (shape ()), so a serving bench streams records;
     viewer: such a run plots readouts with their own dimension, a number gets no default plot, the schema says
     "1 point (no sweep)". tests/test_record.py; docs (Step 5 "Recording a single reading", ExperimentRunner table).
+15. viewer: cheaper refreshes while a run goes (figures.py, model.py, app.py, endpoint/state.py)
+    Figures are built as plain dicts with the same go.Figure calls (_Figure: update_layout / update_xaxes /
+    update_yaxes / add_scatter / add_heatmap / add_shape / add_annotation / to_dict; numeric arrays as Plotly typed
+    arrays, the default template and the theme layout cached), which skips Plotly's per-property validation: 0.1-0.9
+    ms per figure instead of ~15 ms (the stacked VNA heatmap 5 ms instead of 36 ms), output identical (checked on 24
+    cases in two themes; a test compares _Figure with go.Figure). A panel is redrawn only when model.data_key() changes
+    (its slider positions, LiveRun.last_write() of the grid region it shows or a monitor's sample count, events for a
+    line against time, the run's end status); the page (run, structure, theme, slider pins, selection, width) still
+    redraws everything. app.refresh_plan() decides; figures larger than BIG_FIGURE_BYTES (250 kB, from
+    figures.payload_estimate) wait BIG_FIGURE_INTERVAL (2 s) between redraws while the run goes. The browser keeps the
+    keys in lp-seen, so every tab is correct on its own. tests/test_viewer_refresh.py; docs (Refreshing).

@@ -14,7 +14,7 @@ from ..endpoint.state import LiveRun
 
 __all__ = [
     "COLORMAPS", "KIND_LABELS", "MAX_DEFAULT_PANELS", "MAX_TIME_ROWS", "TIME", "Dim", "PanelSpec", "PlotData", "Summary", "axis_title",
-    "STACK_MARK", "component_dim", "coords", "data_dir_parts", "default_panels", "default_xy", "dim_name", "dims_for", "display_time",
+    "STACK_MARK", "component_dim", "coords", "data_dir_parts", "data_key", "default_panels", "default_xy", "dim_name", "dims_for", "display_time",
     "elapsed_text", "grid_axes", "index_axes_for", "is_time_series", "kinds_for", "legacy_panel", "make_spec", "own_dims",
     "panel_summary", "panel_title", "plot_data", "readouts_for", "resolve_own", "shown_elapsed", "shows_time", "slice_notes",
     "slider_dims", "stacked_dims", "summarize", "validate", "value_label",
@@ -435,6 +435,25 @@ def plot_data(run: LiveRun, panel: PanelSpec, dtype=np.float64) -> PlotData:
         values = values.reshape((y.size, x.size) if y is not None else (x.size,))   # joins a stacked axis
     return PlotData(values, x, y, coords(x, "x" in panel.index_axes, times),
                     None if y is None else coords(y, "y" in panel.index_axes, times), notes, times)
+
+
+def data_key(run: LiveRun, panel: PanelSpec) -> list:
+    """Changes exactly when the panel's picture may have changed for data reasons: where its sliders are, when the
+    part of the run it shows was last written (a monitor: its sample count, unless time is pinned on a slider and not
+    on an axis), the events a line against time marks, and how the run ended. JSON-friendly, for the browser to keep."""
+    with run.lock:
+        notes = slice_notes(run, panel)
+        pins = [[dim.id, int(index)] for dim, index, _ in notes]
+        if run.kind == "monitor":
+            pinned = any(dim.source == "time" and not follows for dim, _, follows in notes)
+            written = 0 if pinned and not shows_time(panel) else run.last_write()
+            events = len(run.events) if is_time_series(panel) else 0
+            return [pins, written, events, run.status]
+        region = [slice(None)] * len(run.shape)
+        for dim, index, _ in notes:
+            if dim.source == "axis":
+                region[dim.position] = index
+        return [pins, run.last_write(tuple(region)), run.status]
 
 
 def panel_title(run: LiveRun, panel: PanelSpec) -> str:

@@ -11,29 +11,156 @@ from __future__ import annotations
 import math
 import warnings
 
+import copy
+import functools
+
 import numpy as np
 import plotly.colors
-import plotly.graph_objects as go
-from plotly.subplots import make_subplots
+import plotly.io as pio
+from _plotly_utils.utils import to_typed_array_spec
 
 from ..endpoint.state import LiveRun
 from ..plotting._themes import plotly_template
 from .events import EventsView, chip_layout, event_origin, event_records, fmt_t, fmt_value, palette_for
 from .model import (
-    MAX_TIME_ROWS, Dim, PanelSpec, PlotData, axis_title, coords, is_time_series, plot_data, validate, value_label,
+    MAX_TIME_ROWS, Dim, PanelSpec, PlotData, axis_title, coords, dims_for, is_time_series, plot_data, validate,
+    value_label,
 )
 from .rail import format_value
 
-__all__ = ["MAX_CELLS", "empty_figure", "figure_for"]
+__all__ = ["MAX_CELLS", "empty_figure", "figure_for", "payload_estimate"]
 
 MAX_CELLS = 250_000          # cells a heatmap sends; above this the axis that is not stacked (or time) is binned
 MAX_BLOCK_TICKS = 20         # labelled blocks along a stacked axis
 MAX_SEPARATORS = 60          # blocks of a stacked axis beyond which no separator lines are drawn
 
 
-def _base(theme: dict, panel_id: str, run_id: str | None) -> go.Figure:
-    fig = go.Figure()
-    fig.update_layout(**plotly_template(theme))
+class _Figure:
+    """A Plotly figure as a plain dict, built with the few ``_Figure`` methods the viewer uses.
+
+    ``_Figure`` validates every property, which costs ~12 ms per figure even when almost empty; the viewer
+    builds up to six of them twice a second. This keeps the same calls and produces the same dict (numeric arrays as
+    Plotly's typed arrays, the default template included) without the validation. ``title_text`` is the only
+    "magic underscore" name the viewer uses and the only one expanded; ``None`` removes a property, as in Plotly.
+    """
+
+    def __init__(self, layout: dict | None = None):
+        self.data: list[dict] = []
+        self.layout: dict = layout if layout is not None else {}
+
+    @staticmethod
+    def _props(kwargs: dict) -> dict:
+        props = dict(kwargs)
+        if "title_text" in props:
+            props["title"] = {**(props.get("title") or {}), "text": props.pop("title_text")}
+        return props
+
+    def update_layout(self, **kwargs) -> "_Figure":
+        _merge(self.layout, self._props(kwargs))
+        return self
+
+    def _update_axes(self, letter: str, row, kwargs) -> None:
+        if row is None:
+            names = [k for k in self.layout if k == f"{letter}axis" or (k.startswith(f"{letter}axis") and k[5:].isdigit())]
+            names = names or [f"{letter}axis"]
+        else:
+            names = [f"{letter}axis" if row == 1 else f"{letter}axis{row}"]
+        for name in names:
+            _merge(self.layout.setdefault(name, {}), self._props(kwargs))
+
+    def update_xaxes(self, row=None, col=None, **kwargs) -> "_Figure":
+        self._update_axes("x", row, kwargs)
+        return self
+
+    def update_yaxes(self, row=None, col=None, **kwargs) -> "_Figure":
+        self._update_axes("y", row, kwargs)
+        return self
+
+    def _add_trace(self, kind: str, row, kwargs) -> None:
+        trace = {"type": kind}
+        _merge(trace, self._props(kwargs))
+        if row is not None:                      # as make_subplots: row 1 is x/y, row 2 x2/y2
+            suffix = "" if row == 1 else str(row)
+            trace["xaxis"], trace["yaxis"] = f"x{suffix}", f"y{suffix}"
+        self.data.append(trace)
+
+    def add_scatter(self, row=None, col=None, **kwargs) -> "_Figure":
+        self._add_trace("scatter", row, kwargs)
+        return self
+
+    def add_heatmap(self, row=None, col=None, **kwargs) -> "_Figure":
+        self._add_trace("heatmap", row, kwargs)
+        return self
+
+    def add_shape(self, **kwargs) -> "_Figure":
+        self.layout.setdefault("shapes", []).append(self._props(kwargs))
+        return self
+
+    def add_annotation(self, **kwargs) -> "_Figure":
+        self.layout.setdefault("annotations", []).append(self._props(kwargs))
+        return self
+
+    def to_dict(self) -> dict:
+        return {"data": [_encoded(trace) for trace in self.data], "layout": self.layout}
+
+
+def _merge(target: dict, updates: dict) -> None:
+    """Plotly's update: nested dicts merge, anything else replaces, None removes."""
+    for key, value in updates.items():
+        if value is None:
+            target.pop(key, None)
+        elif isinstance(value, dict) and isinstance(target.get(key), dict):
+            _merge(target[key], value)
+        else:
+            target[key] = copy.deepcopy(value) if isinstance(value, dict) else value
+
+
+def _encoded(value):
+    """Numeric numpy arrays as Plotly's typed arrays (base64), as ``_Figure.to_dict`` sends them."""
+    if isinstance(value, np.ndarray) and value.dtype.kind in "fiu":
+        return to_typed_array_spec(value)
+    if isinstance(value, dict):
+        return {k: _encoded(v) for k, v in value.items()}
+    return value
+
+
+@functools.lru_cache(maxsize=8)
+def _default_template(name: str) -> dict:
+    """Plotly's default template as JSON (it is part of every figure ``_Figure`` makes)."""
+    return pio.templates[name].to_plotly_json() if name else {}
+
+
+_THEME_LAYOUTS: dict[int, tuple[dict, dict]] = {}       # id(theme) -> (theme, its Plotly layout)
+
+
+def _theme_layout(theme: dict) -> dict:
+    cached = _THEME_LAYOUTS.get(id(theme))
+    if cached is None or cached[0] is not theme:
+        cached = _THEME_LAYOUTS[id(theme)] = (theme, plotly_template(theme))
+    return cached[1]
+
+
+def _layout(theme: dict, skeleton: dict | None = None) -> dict:
+    """A fresh layout: the subplot skeleton (if any), Plotly's default template and the theme."""
+    layout = copy.deepcopy(skeleton) if skeleton else {}
+    template = _default_template(pio.templates.default or "")
+    if template:
+        layout["template"] = template                      # shared, never changed
+    _merge(layout, copy.deepcopy(_theme_layout(theme)))
+    return layout
+
+
+# The two-row layout of a line against time (event strip above, reading below), as make_subplots builds it.
+_MONITOR_SKELETON = {
+    "xaxis": {"anchor": "y", "domain": [0.0, 1.0], "matches": "x2", "showticklabels": False},
+    "yaxis": {"anchor": "x", "domain": [0.92096, 1.0]},
+    "xaxis2": {"anchor": "y2", "domain": [0.0, 1.0]},
+    "yaxis2": {"anchor": "x2", "domain": [0.0, 0.90896]},
+}
+
+
+def _base(theme: dict, panel_id: str, run_id: str | None) -> _Figure:
+    fig = _Figure(_layout(theme))
     fig.update_layout(uirevision=f"{run_id}:{panel_id}", showlegend=False)
     fig.update_xaxes(exponentformat="SI")          # 1.2G, not 1.2B
     fig.update_yaxes(exponentformat="SI")
@@ -99,7 +226,7 @@ def _point_text(dim: Dim, values, i: int) -> str:
     return f"{dim.name} = {float(values[i]):.4g}{unit}"
 
 
-def _stacked(fig: go.Figure, letter: str, dim: Dim) -> list[str]:
+def _stacked(fig: _Figure, letter: str, dim: Dim) -> list[str]:
     """Lay out a stacked axis: one label per point (``#42 · Vsd = -4.5 mV · Vgt = 0.1 V``, shown on hover), ticks
     at the start of blocks naming the outer value, and a faint line between blocks. Returns the labels, which are
     the axis's coordinates."""
@@ -161,7 +288,7 @@ def _colorscale(panel: PanelSpec, theme: dict) -> list:
     return scale
 
 
-def _line(run: LiveRun, panel: PanelSpec, theme: dict, data: PlotData) -> go.Figure:
+def _line(run: LiveRun, panel: PanelSpec, theme: dict, data: PlotData) -> _Figure:
     info = run.readouts[panel.readout]
     as_index = "x" in panel.index_axes
     fig = _base(theme, panel.id, run.run_id)
@@ -176,7 +303,7 @@ def _line(run: LiveRun, panel: PanelSpec, theme: dict, data: PlotData) -> go.Fig
     return _titled(fig, _slice_title(run, data), theme)
 
 
-def _heatmap(run: LiveRun, panel: PanelSpec, theme: dict, data: PlotData) -> go.Figure:
+def _heatmap(run: LiveRun, panel: PanelSpec, theme: dict, data: PlotData) -> _Figure:
     info = run.readouts[panel.readout]
     fig = _base(theme, panel.id, run.run_id)
     z, x, y = data.values, data.x_coords, data.y_coords
@@ -206,7 +333,7 @@ def _chip_text(event, theme: dict) -> str:
             f"<b>{fmt_value(event, short=True)}</b>  <span style='color:{theme['ink_faint']}'>{event.t:.1f}s</span>")
 
 
-def _monitor(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsView | None, data: PlotData) -> go.Figure:
+def _monitor(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsView | None, data: PlotData) -> _Figure:
     """A line against time: the reading with, above it, a strip with one marker per controller change.
     Selected events get a guide through the reading and, on the plot that ``view.chips`` is set for, a label chip."""
     view = view or EventsView()
@@ -229,9 +356,8 @@ def _monitor(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsView | Non
                                          max_rows=MAX_CHIP_ROWS, left=64, right=24)
     rows = max((p.row for p in placements), default=-1) + 1
 
-    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.08, 0.92], vertical_spacing=0.012)
+    fig = _Figure(_layout(theme, _MONITOR_SKELETON))
     template = plotly_template(theme)
-    fig.update_layout(**template)
     fig.update_layout(uirevision=f"{run.run_id}:{panel.id}", showlegend=False, hovermode="closest", clickmode="event",
                       dragmode=False, margin=dict(l=64, r=24, t=28 + rows * CHIP_ROW + (6 if hidden else 0), b=46))
 
@@ -278,10 +404,29 @@ def _monitor(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsView | Non
     return _titled(fig, _slice_title(run, data), theme)
 
 
-def _titled(fig: go.Figure, notes: str | None, theme: dict) -> go.Figure:
+def _titled(fig: _Figure, notes: str | None, theme: dict) -> _Figure:
     if notes:
         fig.update_layout(title=dict(text=notes, x=0.01, xanchor="left", font=dict(size=11, color=theme["ink_mute"])))
     return fig
+
+
+def payload_estimate(run: LiveRun, panel: PanelSpec) -> int:
+    """Roughly how many bytes the panel's figure sends: heatmap cells (after the cell budget and time thinning) at
+    4 bytes, line points at 16 (x and y). Used to refresh big figures less often while a run is going."""
+    info = run.readouts.get(panel.readout)
+    if info is None:
+        return 0
+    dims = {d.id: d for d in dims_for(run, info)}
+    x, y = dims.get(panel.x), dims.get(panel.y)
+    if x is None:
+        return 0
+
+    def size(dim):
+        return min(dim.size, MAX_TIME_ROWS) if dim.source == "time" and panel.kind == "heatmap" else dim.size
+
+    if panel.kind == "heatmap" and y is not None:
+        return min(size(x) * size(y), MAX_CELLS) * 4
+    return size(x) * 16
 
 
 def figure_for(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsView | None = None) -> dict:

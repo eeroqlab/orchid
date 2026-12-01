@@ -115,8 +115,11 @@ def test_figures_are_sent_when_the_data_changed_and_skipped_when_it_did_not():
     figure = sent[graph_key]["figure"]
     assert figure["data"][0]["type"] == "heatmap" and figure["layout"]["paper_bgcolor"]
     assert ask(sent["lp-seen"]["data"]) == {}                   # same data, same theme: nothing to send
-    client.version += 1                                          # something arrived
-    assert ask(sent["lp-seen"]["data"]) != {}
+    client.version += 1                                          # an update that did not touch this plot
+    assert ask(sent["lp-seen"]["data"]) == {}
+    client.run.set_point((2, 0), {"s": 3.0})                     # a new point in the heatmap
+    again = ask(sent["lp-seen"]["data"])
+    assert again[graph_key]["figure"]["data"][0]["type"] == "heatmap"
 
 
 def test_an_idle_page_with_no_panels_gets_no_figures_and_no_error():

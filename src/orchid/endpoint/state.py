@@ -195,6 +195,15 @@ class LiveRun:
             return self._buffers[name][: self._n]
         return self._arrays[name]
 
+    def last_write(self, region=Ellipsis) -> int:
+        """When ``region`` of a sweep's grid was last written (a write counter, 0 if never); a monitor's sample
+        count. Lets a viewer tell whether the part of the run a plot shows has changed."""
+        with self.lock:
+            if self.kind == "monitor":
+                return self._n
+            stamps = self._stamp[region]
+            return int(np.max(stamps)) if np.size(stamps) else 0
+
     def __repr__(self) -> str:
         shape = "x".join(map(str, self.shape)) or "growing"
         return f"LiveRun({self.run_id!r}, {self.kind}, {self.name!r}, {shape}, {self.state}, done={self.done})"
