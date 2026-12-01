@@ -1,6 +1,7 @@
 /* Orchid live viewer: the small browser-side helpers the Dash callbacks call (see viewer/app.py).
    Nothing here talks to the server: it tracks the Shift key, binds Esc and background clicks to the Clear button,
-   reports the plot width (for chip placement), and links hovering a marker with its row in the event log. */
+   closes the Appearance menu when you turn to something else, reports the plot width (for chip placement), and
+   links hovering a marker with its row in the event log. */
 (function () {
   if (window.orchidViewer) return;
   var shift = false, inited = false, overLog = false, lastPaused = null, lastWidth = null, lastWindow = null, lastPointClick = 0, bound = new WeakSet(), hoverRow = null;
@@ -9,6 +10,16 @@
     if (!el) return false;
     if (el.tagName === 'TEXTAREA') return true;
     return el.tagName === 'INPUT' && ['text', 'search', 'number', 'email', 'url', 'password'].indexOf(el.type) >= 0;
+  }
+
+  // the Appearance menu is a <details>: it stays open until its summary is clicked again, so close it when a press
+  // or the keyboard focus lands outside it, and on Esc (focus goes back to its summary)
+  function closeMenus(target) {
+    var open = document.querySelectorAll('details.lp-appearance[open]');
+    for (var i = 0; i < open.length; i++) {
+      if (!target || !open[i].contains(target)) open[i].open = false;
+    }
+    return open.length > 0;
   }
 
   function clearSelection() {
@@ -91,8 +102,18 @@
       document.addEventListener('mousedown', update, true);
       document.addEventListener('click', update, true);
       document.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape' && !isTextField(document.activeElement)) clearSelection();
+        if (e.key !== 'Escape') return;
+        var menu = document.querySelector('details.lp-appearance[open]');
+        if (menu) {                                                    // Esc closes the menu first, nothing else
+          menu.open = false;
+          var summary = menu.querySelector('summary');
+          if (summary && menu.contains(document.activeElement)) summary.focus();
+          return;
+        }
+        if (!isTextField(document.activeElement)) clearSelection();
       });
+      document.addEventListener('pointerdown', function (e) { closeMenus(e.target); }, true);
+      document.addEventListener('focusin', function (e) { closeMenus(e.target); });
       // a click on empty plot area clears the selection: Plotly only reports clicks on points, so a click
       // inside a plot that has an event strip and did not hit a point (no plotly_click just before) is one
       document.addEventListener('click', function (e) {

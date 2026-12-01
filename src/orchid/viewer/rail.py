@@ -234,6 +234,17 @@ def left_rail_open(preference, width, editing: bool) -> bool:
     return width is None or width >= LEFT_RAIL_MIN_WIDTH
 
 
+RIGHT_RAIL_MIN_WIDTH = 1000      # window width (px) from which the right rail is open unless the user chose otherwise
+
+
+def right_rail_open(preference, width) -> bool:
+    """Whether the right rail (Info, Events) is shown open: the user's choice (``"open"`` / ``"collapsed"``) if there is
+    one, else open unless the window is narrow (and before the width is known)."""
+    if preference in ("open", "collapsed"):
+        return preference == "open"
+    return width is None or width >= RIGHT_RAIL_MIN_WIDTH
+
+
 # ── the Stop button ───────────────────────────────────────────────────
 
 def stop_button(client, requested_for: str | None) -> tuple[str, bool, bool]:

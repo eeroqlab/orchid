@@ -16,6 +16,7 @@ from orchid.viewer.figures import figure_for
 from orchid.viewer.layout import LayoutStore
 from orchid.viewer.model import TIME, PanelSpec
 from orchid.viewer.state import ViewerState
+from test_viewer_app import send
 
 THEME = THEMES["orchid"]
 CSS = (Path(viewer_app.__file__).resolve().parent.parent / "assets" / "viewer.css").read_text()
@@ -96,14 +97,14 @@ class TestUndo:
         victim = state.panels[0]
         state.remove(victim.id)
         toast = next(k for k in app.callback_map if "lp-toast-text" in k)
-        reply = app.server.test_client().post("/_dash-update-component", json={
+        reply = send(app, {
             "output": toast, "outputs": [{"id": "lp-toast", "property": "className"}, {"id": "lp-toast-text", "property": "children"}],
             "inputs": [{"id": "lp-poll", "property": "n_intervals", "value": 1}, {"id": "lp-tick", "property": "data", "value": 1}],
             "state": [{"id": "lp-toast", "property": "className", "value": "lp-toast vev-hidden"}], "changedPropIds": ["lp-poll.n_intervals"],
         }).get_json()["response"]
         assert reply["lp-toast"]["className"] == "lp-toast" and reply["lp-toast-text"]["children"] == f"Removed {victim.title}"
         undo = next(k for k in app.callback_map if "lp-undo-btn" not in k and "lp-tick.data@" in k)
-        reply = app.server.test_client().post("/_dash-update-component", json={
+        reply = send(app, {
             "output": undo, "outputs": [{"id": "lp-tick", "property": "data"}, {"id": "lp-toast", "property": "className"}],
             "inputs": [{"id": "lp-undo-btn", "property": "n_clicks", "value": 1}],
             "state": [{"id": "lp-tick", "property": "data", "value": 4}], "changedPropIds": ["lp-undo-btn.n_clicks"],
@@ -145,7 +146,7 @@ class TestPlotStates:
         monkeypatch.setattr(viewer_app, "figure_for", flaky)
         key = next(k for k in app.callback_map if "lp-seen" in k and "lp-graph" in k)
         graphs = [{"type": "lp-graph", "index": p.id} for p in panels]
-        reply = app.server.test_client().post("/_dash-update-component", json={
+        reply = send(app, {
             "output": key, "outputs": [[{"id": g, "property": "figure"} for g in graphs], {"id": "lp-seen", "property": "data"}],
             "inputs": [{"id": "lp-poll", "property": "n_intervals", "value": 1}, {"id": "lp-structure", "property": "data", "value": "x"},
                        {"id": "lp-theme-radio", "property": "value", "value": "orchid"}, {"id": "vev-selection", "property": "data", "value": None},

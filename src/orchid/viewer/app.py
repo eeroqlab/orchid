@@ -5,6 +5,10 @@ The page polls twice a second. A poll only costs something when something change
 looked: the panels are rebuilt when the run or the layout changed (``structure``), the figures are rebuilt
 and sent when data, layout, slices or theme changed, and the header texts are cheap. Edits (add, edit,
 remove, columns, reset, sliders) change the :class:`ViewerState`, which saves them per procedure name.
+
+Each tab looks at one run: the live one, or an earlier one the client still holds (the Runs list at the top of
+the left rail). The choice is the tab's ``lp-view`` store; every callback reads it as its last ``State`` and finds
+the run with :func:`_viewed`.
 """
 
 from __future__ import annotations
@@ -12,6 +16,7 @@ from __future__ import annotations
 import logging
 import os
 import time
+from dataclasses import replace
 
 from ..plotting._themes import THEMES, build_theme_picker
 from . import builder, events_ui
@@ -20,9 +25,9 @@ from .events import (
 )
 from .figures import empty_figure, failed_figure, figure_for, payload_estimate
 from .model import (
-    TIME, data_dir_parts, data_key, display_time, is_time_series, panel_summary, plot_data, shown_elapsed, slice_notes, summarize,
+    _FINISHED, TIME, data_dir_parts, data_key, display_time, is_time_series, panel_summary, plot_data, shown_elapsed, slice_notes, summarize,
 )
-from .rail import left_rail_open, position_rows, progress, readout_rows, recent_events, schema_sections, stop_button
+from .rail import left_rail_open, position_rows, right_rail_open, progress, readout_rows, recent_events, schema_sections, stop_button
 from .state import ViewerState
 
 __all__ = ["create_app"]
@@ -79,13 +84,162 @@ def _toggle_children(is_open: bool):
     return _icon("collapse" if is_open else "expand")
 
 
+def _right_toggle_children(is_open: bool):
+    """The right rail's toggle points the other way: » folds it to the right edge, « brings it back."""
+    return _icon("expand" if is_open else "collapse")
+
+
+class _Viewing:
+    """The client as one tab sees it: ``run`` is the run the tab looks at; everything else is the client's."""
+
+    def __init__(self, client, run):
+        self._client, self.run = client, run
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)
+
+    @property
+    def live(self) -> bool:
+        return self.run is self._client.run
+
+
+def _viewed(client, state: ViewerState, view) -> _Viewing:
+    """The run a tab chose (``view`` is its ``lp-view`` store), or the live run: for no choice, and for a run that is
+    no longer in memory (one let go stays reachable while Undo can still bring it back)."""
+    run_id = view.get("run_id") if isinstance(view, dict) else None
+    run = None
+    if run_id is not None:
+        find = getattr(client, "find", None)
+        run = find(run_id) if find is not None else None
+        if run is None:
+            run = next((r for r in state.recently_released() if r.run_id == run_id), None)
+    return _Viewing(client, run if run is not None else client.run)
+
+
+def _size(nbytes: int) -> str:
+    for unit, scale in (("GB", 1e9), ("MB", 1e6), ("kB", 1e3)):
+        if nbytes >= scale:
+            return f"{nbytes / scale:.1f} {unit}"
+    return f"{nbytes} B"
+
+
+def _run_status(run, live: bool) -> str:
+    if run.status is None:
+        return "running" if live else "ended"
+    return _FINISHED[run.status][0].lower()
+
+
+def _run_row(client, run, section: str, selected: bool, can_keep: bool):
+    """One run in the Runs list: a button that shows it (the whole row: name, start time and status) and, at its end,
+    the row's action over the memory the run takes. ``section`` is "live", "recent" or "kept": the live row follows
+    the live run (``lp-run-pick`` id "live") and offers a Keep toggle; a recent row offers Keep; a kept row offers ×."""
+    from dash import html
+
+    live = section == "live"
+    going = live and run.status is None
+    when = time.strftime("%H:%M", time.localtime(run.started)) if run.started else "—"
+    size = "" if going and run.kind == "monitor" else _size(run.nbytes)      # a monitor grows while it runs
+    dot = [html.Span(className="lp-dot lp-dot-pulse lp-run-dot")] if going else []
+    key = {"type": "lp-run-keep", "run": run.run_id}
+    if section == "kept":
+        action = html.Button(_icon("x"), id=key, n_clicks=0, title="Stop keeping this run in memory",
+                             **{"aria-label": f"Stop keeping {run.name} in memory"},
+                             className="lp-btn lp-btn-sm lp-btn-ghost lp-run-keep lp-run-remove")
+    else:
+        kept = client.is_kept(run.run_id)                    # only the live run can be kept and still be in its section
+        action = html.Button([_icon("check"), "Kept"] if kept else "Keep", id=key, n_clicks=0,
+                             title="Stop keeping this run in memory" if kept else "Keep this run in memory" if can_keep
+                             else "Remove a kept run first", disabled=not kept and not can_keep,
+                             **{"aria-pressed": "true" if kept else "false"},
+                             className="lp-btn lp-btn-sm lp-btn-ghost lp-run-keep" + (" lp-run-kept" if kept else ""))
+    return html.Div(className="lp-run", children=[
+        html.Button(id={"type": "lp-run-pick", "run": "live" if live else run.run_id}, n_clicks=0,
+                    className="lp-run-pick", title="Follow the live run" if live else "Show this run",
+                    **{"aria-pressed": "true" if selected else "false"},
+                    children=[html.Span(className="lp-run-line", children=[*dot, html.Span(run.name, className="lp-run-title")]),
+                              html.Span(f"{when} · {_run_status(run, going)}", className="lp-run-sub")]),
+        html.Div(className="lp-run-side", children=[action, html.Span(size, className="lp-run-size")]),
+    ])
+
+
+def _run_sections(client) -> list[tuple[str, list]]:
+    """The runs in memory by section, each once: Live (the run going now; a kept one stays here until it ends),
+    Recent (finished, not kept: the latest and the one before it, which drop off by themselves) and Kept."""
+    current, previous = client.run, client.previous
+    going = current is not None and current.status is None
+    kept_ids = {r.run_id for r in client.kept}
+    finished = [previous] if going else [current, previous]
+    recent = [r for r in finished if r is not None and r.run_id not in kept_ids]
+    kept = [r for r in client.kept if not (going and r is current)]
+    return [("live", [current] if going else []), ("recent", recent), ("kept", kept)]
+
+
+def _runs_list(client, viewing: _Viewing):
+    """The Runs list under the Runs card's title: Live, Recent and Kept (empty sections are left out), the run this
+    tab shows marked; Clear all under the kept runs; at the bottom how many runs are kept and the memory all the runs
+    take. Empty when the client keeps no earlier runs (the card is then hidden)."""
+    from dash import html
+
+    limit = getattr(client, "keep_runs", 0)
+    if not limit or client.run is None:
+        return []
+    can_keep = len(client.kept) < limit
+    body = []
+    for section, runs in _run_sections(client):
+        if not runs:
+            continue
+        group = [html.Div(section.capitalize(), className="lp-label lp-runs-label"),
+                 *[_run_row(client, r, section, r is viewing.run, can_keep) for r in runs]]
+        if section == "kept":
+            group.append(html.Div(className="lp-runs-clear", children=[html.Button(
+                "Clear all", id={"type": "lp-runs-clear", "index": 0}, n_clicks=0, className="lp-link-btn",
+                title="Stop keeping every kept run")]))
+        body.append(html.Div(className="lp-runs-group", children=group))
+    if not can_keep:
+        body.append(html.Div("All kept places are used. Remove a kept run to keep another.", className="lp-rail-note"))
+    body.append(html.Div(className="lp-runs-total", children=[
+        html.Span(f"{len(client.kept)} of {limit} kept"),
+        html.Span(f"{_size(sum(r.nbytes for r in client.held_runs()))} total"),
+    ]))
+    return body
+
+
+def _runs_stamp(client, viewing: _Viewing) -> list:
+    """What the Runs list shows, without the live run's growing numbers (so rows are not rebuilt under the pointer
+    or the keyboard focus while a run goes)."""
+    return [[r.run_id, r.status, client.is_kept(r.run_id), r is viewing.run, r is client.run]
+            for r in client.held_runs()] if getattr(client, "keep_runs", 0) else []
+
+
+def _plots_for(client, run) -> str:
+    """The Plots card's note on whose plots these are (plots belong to the procedure name); only with earlier runs."""
+    return f"for ‘{run.name}’" if run is not None and getattr(client, "keep_runs", 0) else ""
+
+
+def _view_notice(client, viewing: _Viewing, view) -> tuple[str, str, str]:
+    """``(className, text, button label)`` of the line that says this tab is not on the live run."""
+    hidden = "lp-notice lp-view-notice vev-hidden", "", "Back to live"
+    if not isinstance(view, dict) or view.get("run_id") is None:
+        return hidden
+    if viewing.run is None or viewing.run.run_id != view["run_id"]:
+        return "lp-notice lp-view-notice", f"‘{view.get('name', 'That run')}’ is no longer in memory; showing the live run.", "OK"
+    if viewing.live:                     # the latest run, chosen from its row: no newer run to go back to yet
+        return hidden
+    run, text = viewing.run, f"Viewing an earlier run: ‘{viewing.run.name}’"
+    if run.started:
+        text += time.strftime(", started %H:%M", time.localtime(run.started))
+    live = client.run
+    if live is not None and live.run_id != view.get("live"):
+        return "lp-notice lp-view-notice", f"{text}. A new run started: ‘{live.name}’.", "Show it"
+    return "lp-notice lp-view-notice", f"{text}.", "Back to live"
+
+
 def _assets_dir() -> str:
     return os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets")
 
 
-def _signature(client, state: ViewerState) -> str:
+def _signature(run, state: ViewerState) -> str:
     """What the panels on the page are made of: the run and the layout version."""
-    run = client.run
     return "idle" if run is None else f"{run.run_id}|{state.structure_version}"
 
 
@@ -128,13 +282,13 @@ def _header(theme_name: str):
     ])
 
 
-def _plot_list(client, state: ViewerState):
+def _plot_list(run, state: ViewerState):
     """The plots on screen, one line each with Edit and remove (the same actions as on the plots' own headers)."""
     from dash import html
 
-    panels = state.panels
+    panels = state.panels_for(run)
     if not panels:
-        return [html.Div("No plots yet." if client.run is not None else "Waiting for a run…", className="lp-rail-note")]
+        return [html.Div("No plots yet." if run is not None else "Waiting for a run…", className="lp-rail-note")]
     return [
         html.Div(className="lp-plotlist-item", children=[
             html.Div(className="lp-plotlist-text", children=[
@@ -151,12 +305,13 @@ def _plot_list(client, state: ViewerState):
 
 
 def _left_rail(client, state: ViewerState, is_open: bool):
-    """The left rail: what is on screen (the plot list and the form that adds or edits a plot) and how it is laid out.
-    Collapsed it is a narrow strip with a button that opens it and one that adds a plot."""
+    """The left rail, two cards: Runs (which run this tab shows; hidden without earlier runs) and Plots (the plot list,
+    the form that adds or edits a plot, and the layout). Collapsed it is a narrow strip with a button that opens it
+    and one that adds a plot."""
     from dash import dcc, html
 
-    def head(title):
-        return html.Div(className="lp-group-head", children=[html.Span(title, className="lp-group-title")])
+    def head(title, right=None):
+        return html.Div(className="lp-group-head", children=[html.Span(title, className="lp-group-title"), *([right] if right else [])])
 
     return html.Div(id="lp-left", className="lp-left" + ("" if is_open else " lp-left-collapsed"), children=[
         html.Button(_toggle_children(is_open), id="lp-left-toggle", className="lp-left-toggle", n_clicks=0,
@@ -165,20 +320,27 @@ def _left_rail(client, state: ViewerState, is_open: bool):
         html.Button(_icon("plus"), id="lp-add-mini", className="lp-left-mini", n_clicks=0, title="Add a plot",
                     **{"aria-label": "Add a plot"}),
         html.Div(className="lp-left-body", children=[
-            html.Div(className="lp-left-section", children=[
-                head("Plots"),
-                html.Button([_icon("plus"), "Add plot"], id="lp-add", className="lp-btn lp-btn-primary lp-left-add", n_clicks=0),
-                html.Div(id="lp-plot-list", className="lp-plot-list", children=_plot_list(client, state)),
+            html.Div(className="lp-left-card lp-runs-card", children=[
+                head("Runs"),
+                html.Div(id="lp-runs", className="lp-runs", children=_runs_list(client, _Viewing(client, client.run))),
+                html.Div(id="lp-runs-error", className="lp-rail-note lp-runs-error", role="status", **{"aria-live": "polite"}),
             ]),
-            html.Div(id="lp-builder", className="lp-builder", children=[]),
-            html.Div(className="lp-left-section", children=[
-                head("Layout"),
-                dcc.RadioItems(
-                    id="lp-columns", value=state.columns, inline=True, className="lp-columns",
-                    options=[{"label": "1 column", "value": 1}, {"label": "2 columns", "value": 2}],
-                    labelClassName="lp-columns-label", inputClassName="lp-sr-radio",
-                ),
-                html.Button("Reset layout", id="lp-reset", className="lp-btn lp-btn-ghost lp-left-reset", n_clicks=0),
+            html.Div(className="lp-left-card lp-plots-card", children=[
+                html.Div(className="lp-left-section", children=[
+                    head("Plots", html.Span(_plots_for(client, client.run), id="lp-plots-for", className="lp-group-right lp-plots-for")),
+                    html.Button([_icon("plus"), "Add plot"], id="lp-add", className="lp-btn lp-btn-primary lp-left-add", n_clicks=0),
+                    html.Div(id="lp-plot-list", className="lp-plot-list", children=_plot_list(client.run, state)),
+                ]),
+                html.Div(id="lp-builder", className="lp-builder", children=[]),
+                html.Div(className="lp-left-section", children=[
+                    head("Layout"),
+                    dcc.RadioItems(
+                        id="lp-columns", value=state.columns, inline=True, className="lp-columns",
+                        options=[{"label": "1 column", "value": 1}, {"label": "2 columns", "value": 2}],
+                        labelClassName="lp-columns-label", inputClassName="lp-sr-radio",
+                    ),
+                    html.Button("Reset layout", id="lp-reset", className="lp-btn lp-btn-ghost lp-left-reset", n_clicks=0),
+                ]),
             ]),
         ]),
     ])
@@ -205,10 +367,10 @@ def _slice_controls(run, panel):
     return rows
 
 
-def _panel_divs(client, state: ViewerState):
+def _panel_divs(run, state: ViewerState):
     from dash import dcc, html
 
-    run, panels = client.run, state.panels
+    panels = state.panels_for(run)
     if not panels:
         text = ("Waiting for a run…" if run is None else
                 "No plots. Click ＋ Add plot, or Reset layout for the default plots.")
@@ -312,18 +474,17 @@ def _group(title: str, rows, right: str | None = None):
     return html.Div([html.Div(head, className="lp-group-head"), *[_kv(k, v) for k, v in rows]])
 
 
-def _rail_live(client, state: ViewerState):
+def _rail_live(run, state: ViewerState):
     """The part of the rail that changes with the data: where the sweep is, the latest values, recent events."""
     from dash import html
 
-    run = client.run
     if run is None:
         return []
     groups = []
     position = position_rows(run)
     if position:
         groups.append(_group("Now", position))
-    rows = readout_rows(run, state.hidden_readouts)
+    rows = readout_rows(run, state.hidden_for(run))
     if rows:
         groups.append(_group("Readouts", rows))
     elif any(info.kind == "scalar" for info in run.readouts.values()):
@@ -334,15 +495,14 @@ def _rail_live(client, state: ViewerState):
     return groups
 
 
-def _rail_static(client, state: ViewerState):
+def _rail_static(run, state: ViewerState):
     """The part of the rail that only changes with the run: the measurement schema and the readout choice."""
     from dash import dcc, html
 
-    run = client.run
     if run is None:
         return []
     scalars = [info.name for info in run.readouts.values() if info.kind == "scalar"]
-    hidden = set(state.hidden_readouts)
+    hidden = set(state.hidden_for(run))
     parts = [html.Details(className="lp-rail-details", open=True, children=[
         html.Summary("Measurement"),
         *[_group(title, rows) for title, rows in schema_sections(run)],
@@ -383,15 +543,22 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
             html.Div(className="lp-main", children=[
                 html.Div(className="lp-progress", children=[html.Div(id="lp-progress-fill", className="lp-progress-fill")]),
                 html.Div(id="lp-notice-slot"),
+                html.Div(id="lp-view-notice", className="lp-notice lp-view-notice vev-hidden", children=[
+                    html.Span(id="lp-view-text", className="lp-view-text"),
+                    html.Button("Back to live", id="lp-back-live", n_clicks=0, className="lp-btn lp-btn-sm"),
+                ]),
                 html.Div(id="lp-toast", className="lp-toast vev-hidden", role="status", **{"aria-live": "polite"}, children=[
                     html.Span(id="lp-toast-text", className="lp-toast-text"),
                     html.Button("Undo", id="lp-undo-btn", n_clicks=0, className="lp-btn lp-btn-sm"),
                 ]),
-                html.Div(className="lp-body", children=[
+                html.Div(id="lp-body", className="lp-body", children=[
                     _left_rail(client, state, left_rail_open(None, None, False)),
                     html.Div(id="lp-plots", className=f"lp-plots-grid lp-cols-{state.columns}",
-                             children=_panel_divs(client, state)),
+                             children=_panel_divs(client.run, state)),
                     html.Div(id="lp-rail", className="lp-rail" if client.run is not None else "", children=[
+                        html.Button(_right_toggle_children(True), id="lp-right-toggle", className="lp-left-toggle lp-right-toggle",
+                                    n_clicks=0, title="Show or hide the run details",
+                                    **{"aria-label": "Show or hide the run details"}),
                         html.Div(id="lp-rail-tabs", className=_rail_views(client.run, _default_tab(client.run))[0], children=[
                             dcc.RadioItems(
                                 id="lp-rail-tab", value=_default_tab(client.run), className="lp-columns",
@@ -400,15 +567,17 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
                             ),
                         ]),
                         html.Div(id="lp-rail-info", className=_rail_views(client.run, _default_tab(client.run))[1], children=[
-                            html.Div(id="lp-rail-live", className="lp-rail-live", children=_rail_live(client, state)),
-                            html.Div(id="lp-rail-static", className="lp-rail-static", children=_rail_static(client, state)),
+                            html.Div(id="lp-rail-live", className="lp-rail-live", children=_rail_live(client.run, state)),
+                            html.Div(id="lp-rail-static", className="lp-rail-static", children=_rail_static(client.run, state)),
                         ]),
                         events_ui.events_panel(_rail_views(client.run, _default_tab(client.run))[2]),
                     ]),
                 ]),
             ]),
             dcc.Interval(id="lp-poll", interval=POLL_MS, n_intervals=0),
-            dcc.Store(id="lp-structure", data=_signature(client, state)),
+            dcc.Store(id="lp-structure", data=_signature(client.run, state)),
+            dcc.Store(id="lp-view", data=None),               # the run this tab shows: None for the live run
+            dcc.Store(id="lp-runs-seen", data=None),
             dcc.Store(id="lp-seen", data=None),
             dcc.Store(id="lp-rail-seen", data=None),
             dcc.Store(id="vev-selection", data=None),
@@ -420,6 +589,7 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
             dcc.Store(id="vev-bind", data=""),
             dcc.Store(id="lp-draft", data=None),
             dcc.Store(id="lp-left-pref", data=None, storage_type="local"),        # "open" / "collapsed": the user's choice
+            dcc.Store(id="lp-right-pref", data=None, storage_type="local"),       # the same for the right rail
             dcc.Store(id="lp-win-width", data=None),
             dcc.Store(id="lp-tick", data=0),
         ])
@@ -437,11 +607,15 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
         Output("lp-dot", "className"), Output("lp-status-text", "children"), Output("lp-notice-slot", "children"),
         Output("lp-progress-text", "children"), Output("lp-progress-fill", "style"), Output("lp-progress-fill", "className"),
         Output("lp-stop-btn", "children"), Output("lp-stop-btn", "disabled"), Output("lp-stop-btn", "className"),
-        Input("lp-poll", "n_intervals"),
+        Input("lp-poll", "n_intervals"), State("lp-view", "data"),
     )
-    def refresh_header(_):
+    def refresh_header(_, view=None):
         state.sync()
-        run, summary = client.run, summarize(client)
+        viewing = _viewed(client, state, view)
+        run, summary = viewing.run, summarize(viewing)
+        if run is not None and not viewing.live:              # an earlier run: how it ended, whatever the live run does
+            label, dot = _FINISHED[run.status] if run.status is not None else ("Ended", "idle")
+            summary = replace(summary, label=label, dot=dot)
         parts = data_dir_parts(run.data_dir) if run is not None else None
         if parts is None:
             info = []
@@ -452,18 +626,20 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
         notices = []
         if summary.detail:
             notices.append(html.Div(summary.detail, className="lp-notice" + (" lp-notice-err" if summary.dot == "err" else "")))
-        notices += [html.Div(note, className="lp-notice") for note in state.notes]
+        notices += [html.Div(note, className="lp-notice") for note in state.notes_for(run)]
         if state.error:
             notices.append(html.Div(state.error, className="lp-notice lp-notice-err"))
-        prog = progress(run, display_time(client))
+        prog = progress(run, display_time(viewing))
         fraction = prog.fraction if prog is not None and prog.fraction is not None else 0.0
         fill_class = "lp-progress-fill" + (" lp-progress-err" if run is not None and run.status in ("error", "interrupted") else "")
         stop_label, stop_disabled, stop_done = stop_button(client, state.stop_requested)
+        elapsed = shown_elapsed(viewing) if viewing.live or run.status is not None else "--:--"
         return (
-            run.name if run is not None else "—", info, shown_elapsed(client),
+            run.name if run is not None else "—", info, elapsed,
             f"lp-dot lp-dot-{summary.dot}", summary.label, notices,
             prog.text if prog is not None else "—", {"transform": f"scaleX({fraction:.4f})"}, fill_class,
-            _stop_children(stop_label, stop_done), stop_disabled, _stop_class(stop_done),
+            _stop_children(stop_label, stop_done), stop_disabled,
+            _stop_class(stop_done) + ("" if viewing.live else " vev-hidden"),     # Stop is for the live run only
         )
 
     @app.callback(
@@ -483,17 +659,19 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
     @app.callback(
         Output("lp-plots", "children"), Output("lp-plots", "className"), Output("lp-structure", "data"),
         Output("lp-columns", "value"), Output("lp-rail", "className"), Output("lp-rail-static", "children"),
-        Output("lp-rail-tab", "value"), Output("lp-plot-list", "children"),
-        Input("lp-poll", "n_intervals"), Input("lp-tick", "data"), State("lp-structure", "data"),
+        Output("lp-rail-tab", "value"), Output("lp-plot-list", "children"), Output("lp-plots-for", "children"),
+        Input("lp-poll", "n_intervals"), Input("lp-tick", "data"), State("lp-structure", "data"), State("lp-view", "data"),
     )
-    def refresh_structure(_, __, shown):
+    def refresh_structure(_, __, shown, view=None):
         state.sync()
-        signature = _signature(client, state)
+        run = _viewed(client, state, view).run
+        signature = _signature(run, state)
         if signature == shown:
-            return (no_update,) * 8
-        return (_panel_divs(client, state), f"lp-plots-grid lp-cols-{state.columns}", signature, state.columns,
-                "lp-rail" if client.run is not None else "", _rail_static(client, state), _default_tab(client.run),
-                _plot_list(client, state))
+            return (no_update,) * 9
+        columns = state.columns_for(run)
+        return (_panel_divs(run, state), f"lp-plots-grid lp-cols-{columns}", signature, columns,
+                "lp-rail" if run is not None else "", _rail_static(run, state), _default_tab(run),
+                _plot_list(run, state), _plots_for(client, run))
 
     @app.callback(
         Output("lp-left", "className"), Output("lp-left-toggle", "children"),
@@ -514,32 +692,50 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
         return "collapsed" if left_rail_open(preference, width, False) else "open"
 
     @app.callback(
-        Output("lp-rail-tabs", "className"), Output("lp-rail-info", "className"), Output("lp-rail-events", "className"),
-        Input("lp-rail-tab", "value"), Input("lp-structure", "data"),
+        Output("lp-body", "className"), Output("lp-right-toggle", "children"),
+        Input("lp-right-pref", "data"), Input("lp-win-width", "data"),
     )
-    def show_rail_tab(tab, _):
-        return _rail_views(client.run, tab)
+    def show_right_rail(preference, width):
+        is_open = right_rail_open(preference, width)
+        return "lp-body" + ("" if is_open else " lp-right-collapsed"), _right_toggle_children(is_open)
+
+    @app.callback(
+        Output("lp-right-pref", "data"), Input("lp-right-toggle", "n_clicks"),
+        State("lp-right-pref", "data"), State("lp-win-width", "data"),
+        prevent_initial_call=True,
+    )
+    def toggle_right_rail(clicks, preference, width):
+        if not clicks:
+            return no_update
+        return "collapsed" if right_rail_open(preference, width) else "open"
+
+    @app.callback(
+        Output("lp-rail-tabs", "className"), Output("lp-rail-info", "className"), Output("lp-rail-events", "className"),
+        Input("lp-rail-tab", "value"), Input("lp-structure", "data"), State("lp-view", "data"),
+    )
+    def show_rail_tab(tab, _, view=None):
+        return _rail_views(_viewed(client, state, view).run, tab)
 
     @app.callback(
         Output("lp-rail-live", "children"), Output("lp-rail-seen", "data"),
-        Input("lp-poll", "n_intervals"), State("lp-rail-seen", "data"),
+        Input("lp-poll", "n_intervals"), State("lp-rail-seen", "data"), State("lp-view", "data"),
     )
-    def refresh_rail(_, seen):
+    def refresh_rail(_, seen, view=None):
         state.sync()
-        run = client.run
+        run = _viewed(client, state, view).run
         stamp = [client.version, state.version, run.run_id if run is not None else None]
         if stamp == seen:
             return no_update, no_update
-        return _rail_live(client, state), stamp
+        return _rail_live(run, state), stamp
 
     @app.callback(
-        Output("lp-rail-sink", "children"), Input("lp-rail-show", "value"), prevent_initial_call=True,
+        Output("lp-rail-sink", "children"), Input("lp-rail-show", "value"), State("lp-view", "data"), prevent_initial_call=True,
     )
-    def readouts_chosen(shown):
-        run = client.run
+    def readouts_chosen(shown, view=None):
+        run = _viewed(client, state, view).run
         if run is not None and shown is not None:
             try:
-                state.set_rail_hidden([n for n, info in run.readouts.items() if info.kind == "scalar" and n not in shown])
+                state.set_rail_hidden([n for n, info in run.readouts.items() if info.kind == "scalar" and n not in shown], run=run)
             except ValueError:
                 pass
         return no_update
@@ -548,24 +744,25 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
         Output({"type": "lp-graph", "index": ALL}, "figure"), Output("lp-seen", "data"),
         Input("lp-poll", "n_intervals"), Input("lp-structure", "data"), Input("lp-theme-radio", "value"),
         Input("vev-selection", "data"), Input("lp-plot-width", "data"),
-        State("lp-seen", "data"),
+        State("lp-seen", "data"), State("lp-view", "data"),
     )
-    def refresh_figures(_, structure, theme_name, selection, width, seen):
+    def refresh_figures(_, structure, theme_name, selection, width, seen, view=None):
         state.sync()
-        run = client.run
+        run = _viewed(client, state, view).run
         chosen = selected_ids(Selection.from_dict(selection), run.run_id if run is not None else None)
         graphs = ctx.outputs_list[0]
         if not graphs:                    # panels are not on the page yet; the structure change calls us again
             return [], no_update
         page = [id(run) if run is not None else None, structure, theme_name, state.version, chosen, width]
-        panels = {p.id: p for p in state.panels}
+        all_panels = state.panels_for(run)
+        panels = {p.id: p for p in all_panels}
         shown = [panels[g["id"]["index"]] for g in graphs if g["id"]["index"] in panels]
         redraw, remembered = refresh_plan(run, shown, seen, page, time.time())
         missing = [g for g in graphs if g["id"]["index"] not in panels]
         if not redraw and not missing and remembered == seen:
             return [no_update] * len(graphs), no_update
         colours = THEMES.get(theme_name, THEMES[theme])
-        top = next((p.id for p in state.panels if is_time_series(p)), None)      # only this plot carries the chips
+        top = next((p.id for p in all_panels if is_time_series(p)), None)      # only this plot carries the chips
         figures = []
         for graph in graphs:
             panel = panels.get(graph["id"]["index"])
@@ -588,12 +785,12 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
         Output("vev-selection", "data"),
         Input({"type": "lp-graph", "index": ALL}, "clickData"), Input({"type": "vev-row", "id": ALL}, "n_clicks"),
         Input("vev-clear", "n_clicks"),
-        State("vev-selection", "data"), State("vev-mods", "data"), State("vev-filter", "value"),
+        State("vev-selection", "data"), State("vev-mods", "data"), State("vev-filter", "value"), State("lp-view", "data"),
         prevent_initial_call=True,
     )
-    def update_selection(_clicks, _rows, _clear, selection, mods, filter_key):
+    def update_selection(_clicks, _rows, _clear, selection, mods, filter_key, view=None):
         trigger = ctx.triggered_id
-        run = client.run
+        run = _viewed(client, state, view).run
         if trigger is None or run is None:
             return no_update
         run_id = run.run_id
@@ -624,16 +821,17 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
         Output("vev-rows", "children"), Output("vev-seen", "data"),
         Input("lp-poll", "n_intervals"), Input("vev-selection", "data"), Input("vev-filter", "value"),
         Input("vev-mode", "value"), Input("lp-theme-radio", "value"), State("vev-seen", "data"), State("vev-paused", "data"),
+        State("lp-view", "data"),
     )
-    def refresh_events(_, selection, filter_key, mode, theme_name, seen, paused):
+    def refresh_events(_, selection, filter_key, mode, theme_name, seen, paused, view=None):
         state.sync()
-        run = client.run
+        run = _viewed(client, state, view).run
         run_id = run.run_id if run is not None else None
         colours = THEMES.get(theme_name, THEMES[theme])
         records = event_records(run, palette_for(colours))
         by_id = {e.id: e for e in records}
         chosen = [i for i in selected_ids(Selection.from_dict(selection), run_id) if i in by_id]
-        top = next((p for p in state.panels if is_time_series(p)), None)
+        top = next((p for p in state.panels_for(run) if is_time_series(p)), None)
         readout = top.readout if top is not None else next(
             (n for n, info in run.readouts.items() if info.kind == "scalar"), None) if run is not None else None
         user = [run_id, chosen, filter_key, mode, theme_name, readout, repr(top)]                       # what the user changed
@@ -658,9 +856,9 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
 
     # ── the builder and the toolbar ───────────────────────────────────
 
-    @app.callback(Output("lp-builder", "children"), Input("lp-draft", "data"))
-    def show_builder(draft):
-        return _builder_children(client.run, draft)
+    @app.callback(Output("lp-builder", "children"), Input("lp-draft", "data"), State("lp-view", "data"))
+    def show_builder(draft, view=None):
+        return _builder_children(_viewed(client, state, view).run, draft)
 
     @app.callback(
         Output("lp-draft", "data"), Output("lp-tick", "data"),
@@ -669,16 +867,17 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
         Input({"type": "lp-bbtn", "name": ALL}, "n_clicks"), Input("lp-columns", "value"), Input("lp-reset", "n_clicks"),
         Input("lp-add-mini", "n_clicks"), Input({"type": "lp-edit-l", "index": ALL}, "n_clicks"),
         Input({"type": "lp-remove-l", "index": ALL}, "n_clicks"),
-        State("lp-draft", "data"), State("lp-tick", "data"),
+        State("lp-draft", "data"), State("lp-tick", "data"), State("lp-view", "data"),
         prevent_initial_call=True,
     )
-    def edit_layout(_add, _edits, _removes, _fields, _buttons, _columns, _reset, _mini, _edits_l, _removes_l, draft, tick):
+    def edit_layout(_add, _edits, _removes, _fields, _buttons, _columns, _reset, _mini, _edits_l, _removes_l, draft, tick,
+                    view=None):
         trigger = ctx.triggered_id
         if trigger is None:
             return no_update, no_update
         value = ctx.triggered[0]["value"]
         state.sync()
-        run, tick = client.run, (tick or 0) + 1
+        run, tick = _viewed(client, state, view).run, (tick or 0) + 1
         try:
             if trigger in ("lp-add", "lp-add-mini"):
                 if not value:
@@ -690,22 +889,22 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
             if trigger == "lp-reset":
                 if not value:
                     return no_update, no_update
-                state.reset()
+                state.reset(run=run)
                 return None, tick
             if trigger == "lp-columns":
-                if value == state.columns:
+                if value == state.columns_for(run):
                     return no_update, no_update
-                state.set_columns(value)
+                state.set_columns(value, run=run)
                 return no_update, tick
             kind = trigger["type"]
             if kind in ("lp-edit", "lp-edit-l"):
                 if not value:
                     return no_update, no_update
-                return builder.draft_for(run, state.panel(trigger["index"])), no_update
+                return builder.draft_for(run, state.panel(trigger["index"], run=run)), no_update
             if kind in ("lp-remove", "lp-remove-l"):
                 if not value:
                     return no_update, no_update
-                state.remove(trigger["index"])
+                state.remove(trigger["index"], run=run)
                 return no_update, tick
             if kind == "lp-field":
                 if draft is None or draft.get("kind") is None or value is None:
@@ -717,9 +916,9 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
                 if trigger["name"] == "cancel" or draft is None or draft.get("target") == "none":
                     return None, no_update
                 if draft["target"] == "new":
-                    state.add(**builder.draft_args(draft))
+                    state.add(**builder.draft_args(draft), run=run)
                 else:
-                    state.update(draft["target"], **builder.draft_args(draft))
+                    state.update(draft["target"], **builder.draft_args(draft), run=run)
                 return None, tick
         except (ValueError, KeyError) as exc:
             if draft is not None and draft.get("target") != "none":
@@ -734,20 +933,89 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
         Input("lp-poll", "n_intervals"), Input("lp-tick", "data"), State("lp-toast", "className"),
     )
     def show_undo(_, __, shown):
-        panel = state.recently_removed()
-        cls = "lp-toast" if panel is not None else "lp-toast vev-hidden"
-        if cls == shown and panel is None:
+        panel, runs = state.recently_removed(), state.recently_released()
+        text = (f"Removed {panel.title}" if panel is not None else
+                f"Stopped keeping ‘{runs[0].name}’" if len(runs) == 1 else f"Cleared {len(runs)} kept runs" if runs else None)
+        cls = "lp-toast" if text is not None else "lp-toast vev-hidden"
+        if cls == shown and text is None:
             return no_update, no_update
-        return cls, f"Removed {panel.title}" if panel is not None else no_update
+        return cls, text if text is not None else no_update
 
     @app.callback(
         Output("lp-tick", "data", allow_duplicate=True), Output("lp-toast", "className", allow_duplicate=True),
         Input("lp-undo-btn", "n_clicks"), State("lp-tick", "data"), prevent_initial_call=True,
     )
     def undo_clicked(clicks, tick):
-        if not clicks or state.undo_remove() is None:
+        if not clicks or (not state.undo_release() and state.undo_remove() is None):
             return no_update, "lp-toast vev-hidden"
         return (tick or 0) + 1, "lp-toast vev-hidden"
+
+    # ── earlier runs: the Runs list, choosing one, keeping them ───────
+
+    @app.callback(
+        Output("lp-runs", "children"), Output("lp-runs-seen", "data"),
+        Output("lp-runs-error", "children", allow_duplicate=True),
+        Input("lp-poll", "n_intervals"), Input("lp-tick", "data"), State("lp-runs-seen", "data"), State("lp-view", "data"),
+        prevent_initial_call="initial_duplicate",
+    )
+    def refresh_runs(_, __, seen, view=None):
+        state.sync()
+        viewing = _viewed(client, state, view)
+        stamp = _runs_stamp(client, viewing)
+        if stamp == seen:
+            return no_update, no_update, no_update
+        error = no_update if ctx.triggered_id == "lp-tick" else ""     # a refusal stays until the list changes again
+        return _runs_list(client, viewing), stamp, error
+
+    @app.callback(
+        Output("lp-view", "data"), Output("lp-tick", "data", allow_duplicate=True),
+        Output("lp-draft", "data", allow_duplicate=True), Output("vev-selection", "data", allow_duplicate=True),
+        Input({"type": "lp-run-pick", "run": ALL}, "n_clicks"), Input("lp-back-live", "n_clicks"),
+        State("lp-tick", "data"), State("lp-view", "data"),
+        prevent_initial_call=True,
+    )
+    def choose_run(_picks, _back, tick, view=None):
+        trigger = ctx.triggered_id
+        if trigger is None or not ctx.triggered[0]["value"]:
+            return no_update, no_update, no_update, no_update
+        chosen = None                    # the Live row (or Back to live): follow the live run
+        if isinstance(trigger, dict) and trigger["run"] != "live":
+            run = _viewed(client, state, {"run_id": trigger["run"]}).run   # any other row: stay on that run, even
+            if run is not None and run.run_id == trigger["run"]:           # the latest one once a newer run starts
+                chosen = {"run_id": run.run_id, "name": run.name, "live": client.run.run_id if client.run else None}
+        if chosen == view or (chosen is None and view is None):
+            return no_update, no_update, no_update, no_update
+        return chosen, (tick or 0) + 1, None, None          # a form or a selection belongs to the run it was made on
+
+    @app.callback(
+        Output("lp-tick", "data", allow_duplicate=True), Output("lp-runs-error", "children"),
+        Input({"type": "lp-run-keep", "run": ALL}, "n_clicks"),
+        Input({"type": "lp-runs-clear", "index": ALL}, "n_clicks"),     # a pattern: the button exists only with kept runs
+        State("lp-tick", "data"),
+        prevent_initial_call=True,
+    )
+    def keep_runs(_keeps, _clear, tick):
+        trigger = ctx.triggered_id
+        if trigger is None or not ctx.triggered[0]["value"]:
+            return no_update, no_update
+        try:
+            if trigger["type"] == "lp-runs-clear":
+                state.release_runs()
+            elif client.is_kept(trigger["run"]):
+                state.release_runs([trigger["run"]])
+            else:
+                state.keep_run(trigger["run"])
+        except ValueError as exc:
+            return (tick or 0) + 1, str(exc)[:1].upper() + str(exc)[1:] + "."
+        return (tick or 0) + 1, ""
+
+    @app.callback(
+        Output("lp-view-notice", "className"), Output("lp-view-text", "children"), Output("lp-back-live", "children"),
+        Input("lp-poll", "n_intervals"), Input("lp-view", "data"),
+    )
+    def show_view_notice(_, view):
+        cls, text, label = _view_notice(client, _viewed(client, state, view), view)
+        return cls, text, label
 
     # ── sliders ───────────────────────────────────────────────────────
 
@@ -755,34 +1023,36 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
         Output({"type": "lp-sliderbox", "panel": MATCH, "axis": MATCH}, "className"),
         Output({"type": "lp-slider", "panel": MATCH, "axis": MATCH}, "value"),
         Output({"type": "lp-slider", "panel": MATCH, "axis": MATCH}, "max"),
-        Input({"type": "lp-follow", "panel": MATCH, "axis": MATCH}, "value"),
+        Input({"type": "lp-follow", "panel": MATCH, "axis": MATCH}, "value"), State("lp-view", "data"),
         prevent_initial_call=True,
     )
-    def follow_toggled(follow):
+    def follow_toggled(follow, view=None):
         key = ctx.triggered_id
+        run = _viewed(client, state, view).run
         try:
             if follow:
-                state.set_slice(key["panel"], key["axis"], None)
+                state.set_slice(key["panel"], key["axis"], None, run=run)
                 return "lp-slice-slider lp-following", no_update, no_update     # hidden: its position would be stale
-            panel = state.panel(key["panel"])
-            dim, current = next((d, i) for d, i, _ in slice_notes(client.run, panel) if d.id == key["axis"])
-            state.set_slice(key["panel"], key["axis"], current)       # pin where the latest point (or sample) is now
+            panel = state.panel(key["panel"], run=run)
+            dim, current = next((d, i) for d, i, _ in slice_notes(run, panel) if d.id == key["axis"])
+            state.set_slice(key["panel"], key["axis"], current, run=run)  # pin where the latest point (or sample) is now
             return "lp-slice-slider", current, max(dim.size - 1, 0)   # a monitor has more samples than when drawn
         except (KeyError, ValueError, StopIteration):
             return no_update, no_update, no_update
 
     @app.callback(
         Output({"type": "lp-sink", "panel": MATCH, "axis": MATCH}, "children"),
-        Input({"type": "lp-slider", "panel": MATCH, "axis": MATCH}, "value"),
+        Input({"type": "lp-slider", "panel": MATCH, "axis": MATCH}, "value"), State("lp-view", "data"),
         prevent_initial_call=True,
     )
-    def slider_moved(index):
+    def slider_moved(index, view=None):
         key = ctx.triggered_id
+        run = _viewed(client, state, view).run
         try:
-            panel = state.panel(key["panel"])
-            dim = next(d for d, _, _ in slice_notes(client.run, panel) if d.id == key["axis"])
+            panel = state.panel(key["panel"], run=run)
+            dim = next(d for d, _, _ in slice_notes(run, panel) if d.id == key["axis"])
             if index is not None and (key["axis"] in panel.slices or not dim.can_follow):
-                state.set_slice(key["panel"], key["axis"], index)        # a following slider is disabled
+                state.set_slice(key["panel"], key["axis"], index, run=run)   # a following slider is disabled
         except (KeyError, ValueError, StopIteration):
             pass
         return no_update

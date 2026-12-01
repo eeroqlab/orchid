@@ -439,3 +439,37 @@ Layouts saved before are translated when loaded.
     (figures.failed_figure). Keyboard: the segmented radios are visually hidden instead of display:none, so Tab and the
     arrow keys reach them; one themed :focus-visible ring on every focusable control, on the option of a focused
     radio. Touch screens (pointer: coarse) get 44 px targets on the small buttons. tests/test_viewer_care.py; docs.
+18. viewer: earlier runs in memory (endpoint/client.py, endpoint/state.py, viewer/state.py, viewer/app.py,
+    viewer/cli.py, assets/viewer.css)
+    LiveClient(keep_runs=N): the run before the current one stays as client.previous (replaced when the next run
+    starts; caught on the connection thread, so a runner.record between two polls is not missed), and up to N runs
+    chosen with keep() stay in client.kept until release() / clear(); a full list refuses keep() instead of dropping
+    anything. A run_started resent after a reconnect replaces the same run instead of counting twice.
+    LiveRun.nbytes. ViewerState keeps panels per procedure name (views): an earlier run of the same name shares the
+    live run's panels and saved layout, another name loads its own; editing methods take run=. release_runs() /
+    undo_release() with the same 8 s undo as removing a plot; afterwards the runs are forgotten so their memory is
+    freed (tested with weakref). The page: the left rail is two cards, Runs (hidden without earlier runs) and Plots (plot
+    list, form, layout; "for '<name>'" in its title). Runs has three sections (empty ones left out): Live (the run going now, pulsing dot;
+    gone when nothing runs), Recent (finished, not kept: the latest and the one before it) and Kept. Keep on a recent
+    run moves it to Kept; Keep on the live run shows "✓ Kept" and it stays in Live until it ends, then goes straight
+    to Kept; a kept row has × (with Undo). Clear all sits centred under the kept runs; the footer reads "1 of 5 kept"
+    and "<size> total". Clicking the Live row follows the live run; any other row stays on that run, even the latest
+    once a newer run starts. Per row the name, start time and status, and at its end the action over the memory the
+    run takes, in a 2 x 2 grid (name | action, time · status | size) so the second lines share a baseline; the name
+    button stretches over the row. The shown run is tinted and bold; its corners are concentric with the small
+    button's (its radius + the 6 px between them; square themes stay square). Small buttons everywhere in the viewer
+    (Edit, ×, Keep, Undo, Back to live) take half the theme's radius. No dividers between rows. The rail toggle is a
+    borderless icon in the first card's title row. The list is rebuilt only when what it shows changes, not while the live run grows; each tab's choice in the lp-view store, read by every callback as
+    its last State (app._viewed; a run no longer in memory falls back to live and says so); a line under the header
+    "Viewing an earlier run ... · Back to live" / "A new run started ... · Show it"; Stop hidden for earlier runs.
+    orchid-viewer --keep-runs N (default 5, 0 = off). tests/test_viewer_runs.py; docs (Earlier runs, options,
+    LiveClient).
+19. viewer: the right rail folds like the left one; the Appearance menu closes by itself (viewer/rail.py, app.py,
+    assets/viewer.css, viewer.js)
+    rail.right_rail_open(preference, width): the user's choice ("open" / "collapsed", kept in the browser as
+    lp-right-pref), else open from RIGHT_RAIL_MIN_WIDTH (1000 px). The toggle (» folds it right, « brings it back)
+    sits in the rail's first title row as a borderless icon; collapsed, the rail is a 44 px strip with only the toggle
+    and the plots take the room. The state is a class on the body (lp-right-collapsed), since the rail's own class
+    belongs to refresh_structure. The Appearance menu (a <details>) now closes when a press or the keyboard focus lands
+    outside it, and on Esc (focus back on its summary; Esc then no longer also clears the event selection).
+    tests/test_viewer_app.py, test_viewer_rail.py; docs (tour).

@@ -1,17 +1,20 @@
 """What is on the viewer's screen: the panels, the column count, and what happens to them as runs come
 and go. One ``ViewerState`` per viewer process, shared by every open browser tab.
 
-When a new run appears, its procedure name picks a saved layout (panels that do not fit are left out,
-with a note); with none saved, the default panels are used. Every edit is saved at once. Two version
-counters let a page tell what changed: ``structure_version`` for anything that needs the panels
-rebuilt (run, add, edit, remove, columns), ``version`` for those plus slice changes (figures only).
+Panels belong to a procedure name (a *view*), as layouts are saved: when a new run appears, its name picks the
+saved layout (panels that do not fit are left out, with a note); with none saved, the default panels are used. An
+earlier run the client still holds (see :meth:`~orchid.endpoint.client.LiveClient.keep`) shows the view of its
+name: the same panels as the live run when the names match. Every edit is saved at once. Methods that read or edit
+panels take ``run`` (default: the live run). Two version counters let a page tell what changed:
+``structure_version`` for anything that needs the panels rebuilt (run, add, edit, remove, columns), ``version`` for
+those plus slice changes (figures only).
 """
 
 from __future__ import annotations
 
 import threading
 import time
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 
 from .layout import COLUMN_CHOICES, Layout, LayoutStore
 from .model import PanelSpec, default_panels, make_spec, panel_title, resolve_own, slider_dims, validate
@@ -19,45 +22,87 @@ from .model import PanelSpec, default_panels, make_spec, panel_title, resolve_ow
 __all__ = ["ViewerState"]
 
 
+@dataclass
+class _View:
+    panels: list = field(default_factory=list)
+    columns: int = 2
+    hidden: list = field(default_factory=list)
+    notes: list = field(default_factory=list)
+
+
 class ViewerState:
+    UNDO_SECONDS = 8.0
+
     def __init__(self, client, store: LayoutStore | None = None):
         self.client = client
         self.store = store if store is not None else LayoutStore()
         self.lock = threading.RLock()
         self.version = 0
         self.structure_version = 0
-        self.notes: list[str] = []
         self.error: str | None = None
-        self._panels: list[PanelSpec] = []
-        self._columns = 2
-        self._hidden: list[str] = []
+        self._views: dict[str, _View] = {}
         self._run_id: str | None = None
         self.stop_requested: str | None = None        # id of the run Stop was last clicked for
-        self._removed: tuple | None = None             # (run id, position, panel, when) of the last plot removed
+        self._removed: tuple | None = None             # (procedure name, position, panel, when) of the last plot removed
+        self._released: tuple | None = None            # (runs, when) of the last kept runs let go
 
     # ── reading ───────────────────────────────────────────────────────
 
+    def _target(self, run=None):
+        return run if run is not None else self.client.run
+
+    def _view(self, run=None, create: bool = True) -> _View:
+        """The view a run shows (loaded from the saved layout the first time); an empty one without a run."""
+        run = self._target(run)
+        if run is None:
+            return _View()
+        view = self._views.get(run.name)
+        if view is None:
+            view = self._load(run)
+            if create:
+                self._views[run.name] = view
+        return view
+
+    def panels_for(self, run=None) -> list[PanelSpec]:
+        with self.lock:
+            return list(self._view(run).panels)
+
+    def columns_for(self, run=None) -> int:
+        with self.lock:
+            return self._view(run).columns
+
+    def hidden_for(self, run=None) -> list[str]:
+        """Readouts the user left out of the rail."""
+        with self.lock:
+            return list(self._view(run).hidden)
+
+    def notes_for(self, run=None) -> list[str]:
+        with self.lock:
+            return list(self._view(run).notes)
+
     @property
     def panels(self) -> list[PanelSpec]:
-        with self.lock:
-            return list(self._panels)
+        return self.panels_for()
 
     @property
     def columns(self) -> int:
-        return self._columns
+        return self.columns_for()
 
     @property
     def hidden_readouts(self) -> list[str]:
-        """Readouts the user left out of the rail."""
-        with self.lock:
-            return list(self._hidden)
+        return self.hidden_for()
 
-    def panel(self, panel_id: str) -> PanelSpec:
-        with self.lock:
-            return self._find(panel_id)[1]
+    @property
+    def notes(self) -> list[str]:
+        return self.notes_for()
 
-    def _find(self, panel_id: str) -> tuple[int, PanelSpec]:
-        for i, panel in enumerate(self._panels):
+    def panel(self, panel_id: str, run=None) -> PanelSpec:
+        with self.lock:
+            return self._find(self._view(run), panel_id)[1]
+
+    @staticmethod
+    def _find(view: _View, panel_id: str) -> tuple[int, PanelSpec]:
+        for i, panel in enumerate(view.panels):
             if panel.id == panel_id:
                 return i, panel
         raise KeyError(panel_id)
@@ -72,36 +117,42 @@ class ViewerState:
                 return False
             self._run_id = run.run_id
             self._removed = None
-            self.notes = []
-            saved = self.store.load(run.name)
-            if saved is None:
-                self._panels, self._columns, self._hidden = default_panels(run), 2, []
-            else:
-                self._columns, self._hidden = saved.columns, list(saved.hidden)
-                self._panels = self._adopt(run, saved)
+            self._views[run.name] = self._load(run)
+            held = getattr(self.client, "held_runs", lambda: [run])()
+            names = {r.name for r in held}
+            self._views = {name: view for name, view in self._views.items() if name in names}
             self._bump(structure=True)
             return True
 
-    def _adopt(self, run, saved: Layout) -> list[PanelSpec]:
+    def _load(self, run) -> _View:
+        saved = self.store.load(run.name)
+        if saved is None:
+            return _View(default_panels(run))
+        view = _View([], saved.columns, list(saved.hidden))
+        view.panels = self._adopt(run, saved, view.notes)
+        return view
+
+    @staticmethod
+    def _adopt(run, saved: Layout, notes: list) -> list[PanelSpec]:
         kept = []
         for panel in saved.panels:
             panel = resolve_own(run, panel)
             problem = validate(run, panel)
             if problem:
-                self.notes.append(f"A saved plot was left out: {problem}.")
+                notes.append(f"A saved plot was left out: {problem}.")
                 continue
             dims = {d.id: d for d in slider_dims(run, panel)}
             pins = {k: v for k, v in panel.slices.items() if k in dims and 0 <= v < dims[k].size}
             kept.append(replace(panel, title=panel_title(run, panel), slices=pins))
         if saved.panels and not kept:
-            self.notes.append("None of the saved plots fit this run; showing the default plots.")
+            notes.append("None of the saved plots fit this run; showing the default plots.")
             return default_panels(run)
         return kept
 
     # ── editing ───────────────────────────────────────────────────────
 
-    def _run(self):
-        run = self.client.run
+    def _run(self, run=None):
+        run = self._target(run)
         if run is None:
             raise ValueError("there is no run to build plots for yet")
         return run
@@ -111,52 +162,57 @@ class ViewerState:
         if structure:
             self.structure_version += 1
 
-    def _save(self) -> None:
-        run = self.client.run
-        if run is not None:
-            self.error = self.store.save(run.name, Layout(list(self._panels), self._columns, list(self._hidden)))
+    def _save(self, name: str) -> None:
+        view = self._views.get(name)
+        if view is not None:
+            self.error = self.store.save(name, Layout(list(view.panels), view.columns, list(view.hidden)))
 
     def add(self, kind: str, readout: str, x=None, y=None, *, component=None, index_axes=(), window=None,
-            colormap=None, reverse=False, centre=False) -> PanelSpec:
+            colormap=None, reverse=False, centre=False, run=None) -> PanelSpec:
         with self.lock:
-            run = self._run()
+            run = self._run(run)
+            view = self._view(run)
             panel = make_spec(run, kind, readout, x, y, component=component, index_axes=index_axes, window=window,
-                              colormap=colormap, reverse=reverse, centre=centre, existing_ids=[p.id for p in self._panels])
-            self._panels.append(panel)
+                              colormap=colormap, reverse=reverse, centre=centre, existing_ids=[p.id for p in view.panels])
+            view.panels.append(panel)
             self._bump(structure=True)
-            self._save()
+            self._save(run.name)
             return panel
 
     def update(self, panel_id: str, kind: str, readout: str, x=None, y=None, *, component=None, index_axes=(),
-               window=None, colormap=None, reverse=False, centre=False) -> PanelSpec:
+               window=None, colormap=None, reverse=False, centre=False, run=None) -> PanelSpec:
         """Change a panel in place (same id and position); pins on axes that are still free are kept."""
         with self.lock:
-            run = self._run()
-            index, old = self._find(panel_id)
+            run = self._run(run)
+            view = self._view(run)
+            index, old = self._find(view, panel_id)
             panel = make_spec(run, kind, readout, x, y, component=component, index_axes=index_axes, window=window,
                               colormap=colormap, reverse=reverse, centre=centre, slices=old.slices, id=panel_id)
-            self._panels[index] = panel
+            view.panels[index] = panel
             self._bump(structure=True)
-            self._save()
+            self._save(run.name)
             return panel
 
-    def remove(self, panel_id: str) -> None:
+    def remove(self, panel_id: str, run=None) -> None:
         with self.lock:
+            run = self._target(run)
+            if run is None:
+                return
+            view = self._view(run)
             try:
-                index, _ = self._find(panel_id)
+                index, _ = self._find(view, panel_id)
             except KeyError:
                 return
-            self._removed = (self._run_id, index, self._panels[index], time.time())
-            del self._panels[index]
+            self._removed = (run.name, index, view.panels[index], time.time())
+            self._released = None
+            del view.panels[index]
             self._bump(structure=True)
-            self._save()
-
-    UNDO_SECONDS = 8.0
+            self._save(run.name)
 
     def recently_removed(self, now: float | None = None) -> PanelSpec | None:
         """The plot removed in the last UNDO_SECONDS, which Undo can bring back (None otherwise)."""
         with self.lock:
-            if self._removed is None or self._removed[0] != self._run_id:
+            if self._removed is None or self._removed[0] not in self._views:
                 return None
             now = time.time() if now is None else now
             return self._removed[2] if now - self._removed[3] < self.UNDO_SECONDS else None
@@ -164,53 +220,57 @@ class ViewerState:
     def undo_remove(self) -> PanelSpec | None:
         """Put the last removed plot back where it was (a new id if its id has been taken since)."""
         with self.lock:
-            if self._removed is None or self._removed[0] != self._run_id:
+            if self._removed is None or self._removed[0] not in self._views:
                 return None
-            _, index, panel, _ = self._removed
+            name, index, panel, _ = self._removed
             self._removed = None
-            taken = [p.id for p in self._panels]
+            view = self._views[name]
+            taken = [p.id for p in view.panels]
             if panel.id in taken:
                 numbers = [int(i[1:]) for i in taken if i[:1] == "p" and i[1:].isdigit()]
                 panel = replace(panel, id=f"p{max(numbers, default=0) + 1}")
-            self._panels.insert(min(index, len(self._panels)), panel)
+            view.panels.insert(min(index, len(view.panels)), panel)
             self._bump(structure=True)
-            self._save()
+            self._save(name)
             return panel
 
-    def set_columns(self, columns: int) -> None:
+    def set_columns(self, columns: int, run=None) -> None:
         if columns not in COLUMN_CHOICES:
             raise ValueError("columns must be 1 or 2")
         with self.lock:
-            if columns == self._columns:
+            run = self._run(run)
+            view = self._view(run)
+            if columns == view.columns:
                 return
-            self._columns = columns
+            view.columns = columns
             self._bump(structure=True)
-            self._save()
+            self._save(run.name)
 
-    def reset(self) -> None:
+    def reset(self, run=None) -> None:
         """Back to the default panels for the run on screen (saved over the old layout)."""
         with self.lock:
-            run = self._run()
-            self._panels, self._columns = default_panels(run), 2
-            self.notes = []
+            run = self._run(run)
+            view = self._view(run)
+            view.panels, view.columns, view.notes = default_panels(run), 2, []
             self._removed = None
             self._bump(structure=True)
-            self._save()
+            self._save(run.name)
 
-    def set_rail_hidden(self, names) -> bool:
+    def set_rail_hidden(self, names, run=None) -> bool:
         """Choose the readouts to leave out of the rail (kept per procedure name). True if that changed anything."""
         with self.lock:
-            self._run()
+            run = self._run(run)
+            view = self._view(run)
             hidden = list(dict.fromkeys(n for n in names if isinstance(n, str) and n))
-            if hidden == self._hidden:
+            if hidden == view.hidden:
                 return False
-            self._hidden = hidden
+            view.hidden = hidden
             self._bump(structure=False)
-            self._save()
+            self._save(run.name)
             return True
 
     def request_stop(self) -> bool:
-        """Ask the experiment to stop the run on screen. True if the request was sent."""
+        """Ask the experiment to stop the live run. True if the request was sent."""
         with self.lock:
             run = self.client.run
             if run is None or run.status is not None:
@@ -220,12 +280,13 @@ class ViewerState:
             self.stop_requested = run.run_id
             return True
 
-    def set_slice(self, panel_id: str, axis: str, index: int | None) -> bool:
+    def set_slice(self, panel_id: str, axis: str, index: int | None, run=None) -> bool:
         """Pin the slider ``axis`` (a dimension id) of a panel at ``index`` (clamped), or None to follow the latest
         point. True if that changed anything."""
         with self.lock:
-            run = self._run()
-            _, panel = self._find(panel_id)
+            run = self._run(run)
+            view = self._view(run)
+            position, panel = self._find(view, panel_id)
             free = {d.id: d for d in slider_dims(run, panel)}
             if axis not in free:
                 raise ValueError(f"axis {axis!r} has no slider on this plot")
@@ -239,7 +300,49 @@ class ViewerState:
                 if slices.get(axis) == pin:
                     return False
                 slices[axis] = pin
-            self._panels[self._find(panel_id)[0]] = replace(panel, slices=slices)
+            view.panels[position] = replace(panel, slices=slices)
             self._bump(structure=False)
-            self._save()
+            self._save(run.name)
             return True
+
+    # ── earlier runs ──────────────────────────────────────────────────
+
+    def keep_run(self, run_id: str) -> None:
+        """Keep a run in memory (see :meth:`LiveClient.keep`); ValueError says why not."""
+        self.client.keep(run_id)
+        with self.lock:
+            self._bump(structure=False)
+
+    def release_runs(self, run_ids=None) -> list:
+        """Let kept runs go (all of them by default); Undo can keep them again for UNDO_SECONDS."""
+        if run_ids is None:
+            runs = self.client.clear()
+        else:
+            runs = [r for r in (self.client.release(i) for i in run_ids) if r is not None]
+        with self.lock:
+            if runs:
+                self._released, self._removed = (runs, time.time()), None
+            self._bump(structure=False)
+        return runs
+
+    def recently_released(self, now: float | None = None) -> list:
+        """The kept runs let go in the last UNDO_SECONDS (empty otherwise). Afterwards they are forgotten here too,
+        so their memory can be freed."""
+        with self.lock:
+            if self._released is None:
+                return []
+            now = time.time() if now is None else now
+            if now - self._released[1] >= self.UNDO_SECONDS:
+                self._released = None
+                return []
+            return list(self._released[0])
+
+    def undo_release(self) -> list:
+        """Keep the runs let go last again (as far as there is room)."""
+        with self.lock:
+            runs = self.recently_released()
+            self._released = None
+        restored = self.client.restore(runs) if runs else []
+        with self.lock:
+            self._bump(structure=False)
+        return restored

@@ -35,7 +35,14 @@ def make_run():
     return run
 
 
-def post(app, key, outputs, inputs, state=()):
+def send(app, body, view=None):
+    """Post a callback request; the tab's run choice (``lp-view``) is added to the states of callbacks that read it."""
+    if any(s["id"] == "lp-view" for s in app.callback_map[body["output"]].get("state", [])):
+        body = {**body, "state": [*body["state"], {"id": "lp-view", "property": "data", "value": view}]}
+    return app.server.test_client().post("/_dash-update-component", json=body)
+
+
+def post(app, key, outputs, inputs, state=(), view=None):
     """One callback request as the browser sends it; returns the ``response`` part of the reply."""
     body = {
         "output": key,
@@ -44,17 +51,17 @@ def post(app, key, outputs, inputs, state=()):
         "state": [{"id": i, "property": p, "value": v} for i, p, v in state],
         "changedPropIds": [f"{inputs[0][0]}.{inputs[0][1]}"],
     }
-    reply = app.server.test_client().post("/_dash-update-component", json=body)
+    reply = send(app, body, view)
     assert reply.status_code == 200, reply.get_data(as_text=True)
     return reply.get_json()["response"]
 
 
-def call(app, first_output, inputs, state=()):
+def call(app, first_output, inputs, state=(), view=None):
     """Post to the callback whose outputs include ``first_output``, with all of its (plain) outputs."""
     key = next(k for k in app.callback_map if k.lstrip(".").startswith(first_output + "."))
     spec = app.callback_map[key]["output"]
     outputs = [{"id": o.component_id, "property": o.component_property} for o in (spec if isinstance(spec, list) else [spec])]
-    return post(app, key, outputs if len(outputs) > 1 else outputs[0], inputs, state)
+    return post(app, key, outputs if len(outputs) > 1 else outputs[0], inputs, state, view)
 
 
 def test_the_page_is_served_with_the_chosen_theme():
@@ -176,7 +183,7 @@ def act(app, trigger, draft=None, tick=0, values=None, panels=()):
         "state": [{"id": "lp-draft", "property": "data", "value": draft}, {"id": "lp-tick", "property": "data", "value": tick}],
         "changedPropIds": [changed],
     }
-    reply = app.server.test_client().post("/_dash-update-component", json=body)
+    reply = send(app, body)
     assert reply.status_code == 200, reply.get_data(as_text=True)
     response = reply.get_json()["response"]
     return response.get("lp-draft", {}).get("data", "unchanged"), response.get("lp-tick", {}).get("data", "unchanged")
@@ -270,7 +277,7 @@ def slider_post(app, which, key, value):
         outputs = [{"id": {"type": "lp-sink", **key}, "property": "children"}]
         inputs = [{"id": {"type": "lp-slider", **key}, "property": "value", "value": value}]
         changed = json.dumps({"type": "lp-slider", **key}, sort_keys=True, separators=(",", ":")) + ".value"
-    reply = app.server.test_client().post("/_dash-update-component", json={
+    reply = send(app, {
         "output": k, "outputs": outputs if len(outputs) > 1 else outputs[0], "inputs": inputs, "state": [], "changedPropIds": [changed],
     })
     assert reply.status_code == 200, reply.get_data(as_text=True)
@@ -424,7 +431,7 @@ def select_post(app, trigger, value, selection=None, mods=None, filter_key="all"
                   {"id": "vev-filter", "property": "value", "value": filter_key}],
         "changedPropIds": [f"{component}.{prop}"],
     }
-    reply = app.server.test_client().post("/_dash-update-component", json=body)
+    reply = send(app, body)
     assert reply.status_code == 200, reply.get_data(as_text=True)
     return reply.get_json()["response"].get("vev-selection", {}).get("data", "unchanged")
 
@@ -506,8 +513,8 @@ def test_a_stopped_run_shows_a_check_and_the_glyph_buttons_are_icons_with_names(
     layout = json.dumps(app.server.test_client().get("/_dash-layout").get_json(), ensure_ascii=False)
     assert "lp-icon lp-icon-plus" in layout and '"aria-label": "Add a plot"' in layout
     from orchid.viewer.app import _panel_divs, _plot_list
-    parts = json.dumps([_plot_list(app.orchid_state.client, app.orchid_state),
-                        _panel_divs(app.orchid_state.client, app.orchid_state)],
+    parts = json.dumps([_plot_list(app.orchid_state.client.run, app.orchid_state),
+                        _panel_divs(app.orchid_state.client.run, app.orchid_state)],
                        default=lambda o: o.to_plotly_json(), ensure_ascii=False)
     assert parts.count("lp-icon lp-icon-x") == 2 * len(app.orchid_state.panels)       # remove, in the list and on the plot
     rendered = layout + parts
@@ -677,6 +684,45 @@ def test_the_toggle_flips_what_is_shown_and_remembers_it():
     assert toggle_post(app, 1, "collapsed", 1600) == {"lp-left-pref": {"data": "open"}}
     assert toggle_post(app, 1, "open", 900) == {"lp-left-pref": {"data": "collapsed"}}
     assert toggle_post(app, 0) == {}
+
+
+# ── the right rail ────────────────────────────────────────────────────
+
+def right_post(app, preference=None, width=1600):
+    return call(app, "lp-body", [("lp-right-pref", "data", preference), ("lp-win-width", "data", width)])
+
+
+def test_the_right_rail_folds_like_the_left_one():
+    app, _ = app_with_run()
+    layout = json.dumps(app.server.test_client().get("/_dash-layout").get_json())
+    assert layout.index('"id": "lp-right-toggle"') < layout.index('"id": "lp-rail-tabs"') < layout.index('"id": "lp-rail"')  # its first child
+    wide, narrow = right_post(app, width=1600), right_post(app, width=900)
+    assert wide["lp-body"] == {"className": "lp-body"} and narrow["lp-body"] == {"className": "lp-body lp-right-collapsed"}
+    assert wide["lp-right-toggle"]["children"]["props"]["className"] == "lp-icon lp-icon-expand"      # » folds it right
+    assert narrow["lp-right-toggle"]["children"]["props"]["className"] == "lp-icon lp-icon-collapse"  # « brings it back
+    assert right_post(app, "open", 900)["lp-body"]["className"] == "lp-body"
+    assert right_post(app, "collapsed", 1600)["lp-body"]["className"] == "lp-body lp-right-collapsed"
+
+
+def test_the_right_toggle_flips_and_remembers():
+    app, _ = app_with_run()
+
+    def toggle(clicks, preference=None, width=1600):
+        return call(app, "lp-right-pref", [("lp-right-toggle", "n_clicks", clicks)],
+                    [("lp-right-pref", "data", preference), ("lp-win-width", "data", width)])
+
+    assert toggle(1) == {"lp-right-pref": {"data": "collapsed"}} and toggle(1, None, 900) == {"lp-right-pref": {"data": "open"}}
+    assert toggle(1, "collapsed") == {"lp-right-pref": {"data": "open"}} and toggle(0) == {}
+
+
+def test_the_appearance_menu_closes_when_you_turn_elsewhere():
+    from pathlib import Path
+
+    script = (Path(create_app.__code__.co_filename).resolve().parent.parent / "assets" / "viewer.js").read_text()
+    assert "details.lp-appearance[open]" in script
+    assert "addEventListener('pointerdown', function (e) { closeMenus(e.target); }, true)" in script
+    assert "addEventListener('focusin', function (e) { closeMenus(e.target); })" in script
+    assert "Esc closes the menu first" in script
 
 
 def test_the_plot_list_names_each_plot_and_says_what_it_is():

@@ -8,7 +8,7 @@ import pytest
 
 from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
 from orchid.viewer.rail import (
-    LEFT_RAIL_MIN_WIDTH, left_rail_open,
+    LEFT_RAIL_MIN_WIDTH, RIGHT_RAIL_MIN_WIDTH, left_rail_open, right_rail_open,
     Progress, format_duration, format_value, position_rows, progress, readout_rows, recent_events, schema_sections,
     stop_button,
 )
@@ -277,3 +277,10 @@ class TestLeftRail:
 
     def test_the_wide_threshold_is_sensible(self):
         assert 1100 <= LEFT_RAIL_MIN_WIDTH <= 1500
+
+
+class TestRightRail:
+    def test_the_user_choice_wins_and_otherwise_it_follows_the_width(self):
+        assert right_rail_open("open", 600) is True and right_rail_open("collapsed", 2000) is False
+        assert right_rail_open(None, RIGHT_RAIL_MIN_WIDTH) is True and right_rail_open(None, RIGHT_RAIL_MIN_WIDTH - 1) is False
+        assert right_rail_open(None, None) is True

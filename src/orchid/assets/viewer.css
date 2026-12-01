@@ -319,3 +319,124 @@
   box-shadow: 0 8px 28px color-mix(in srgb, var(--ink) 18%, transparent); font-size: 12px;
 }
 .lp-toast-text { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ───────────────────── Right rail: folds to a strip on the right, like the left rail ───────── */
+.lp-rail { position: relative; }
+.lp-body:not(.lp-right-collapsed) .lp-right-toggle {
+  position: absolute; top: 9px; right: 8px; z-index: 1; padding: 4px 6px;     /* icon edge on the rail's 14 px content edge */
+  border-color: transparent; transition: background-color 150ms ease-out, color 150ms ease-out;
+}
+.lp-body:not(.lp-right-collapsed) .lp-right-toggle:hover { border-color: transparent; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.theme-vitsoe .lp-body:not(.lp-right-collapsed) .lp-right-toggle { top: -4px; right: 0; padding-right: 0; }
+/* room for it in the first title row: the Info / Events switch of a monitor, else the first group of a sweep */
+.lp-rail-tabs:not(.vev-hidden),
+.lp-rail-tabs.vev-hidden ~ .lp-rail-info > .lp-rail-live > div:first-child > .lp-group-head,
+.lp-rail-tabs.vev-hidden ~ .lp-rail-info > .lp-rail-live:empty + .lp-rail-static > :first-child > summary { padding-right: 32px; }
+.lp-main .lp-body.lp-right-collapsed:has(.lp-rail) { grid-template-columns: auto minmax(0, 1fr) auto; }
+.lp-right-collapsed .lp-rail { width: 44px; padding: 8px 6px; gap: 8px; }
+.lp-right-collapsed .lp-rail > :not(.lp-right-toggle) { display: none !important; }
+.lp-right-collapsed .lp-right-toggle { align-self: stretch; padding: 4px 0; display: flex; align-items: center; justify-content: center; }
+.theme-vitsoe .lp-right-collapsed .lp-rail { padding: 0 0 0 8px; }
+
+/* small buttons (Edit, ×, Keep, Undo, Back to live) take half the theme's radius: they are small, so the full radius
+   reads as a pill, and rows built around them stay modest */
+#lp-root { --lp-btn-sm-radius: calc(var(--radius) / 2); }
+#lp-root .lp-btn-sm { border-radius: var(--lp-btn-sm-radius); }
+
+/* ───────────────────── Earlier runs: the Runs card and the "viewing an earlier run" line ───────── */
+/* the left rail holds two cards (Runs, Plots); the rail itself is only the column they stack in */
+.lp-left:not(.lp-left-collapsed) { background: none; border: none; padding: 0; overflow-y: auto; }
+.lp-left:not(.lp-left-collapsed) .lp-left-body { gap: var(--d-gap); padding-top: 0; flex: 1 0 auto; }
+.lp-left-card {
+  display: flex; flex-direction: column; gap: 16px; flex: none;
+  background: var(--panel); border: 1px solid var(--panel-border); border-radius: var(--radius); padding: 12px;
+}
+.lp-plots-card { flex: 1 0 auto; }                       /* reaches the bottom of the column, like the plots */
+/* the rail toggle sits in the first card's title row */
+.lp-left:not(.lp-left-collapsed) .lp-left-toggle {
+  position: absolute; top: 7px; right: 6px; z-index: 1; padding: 4px 6px;      /* icon edge on the card's 12 px content edge */
+  border-color: transparent; transition: background-color 150ms ease-out, color 150ms ease-out;
+}
+.lp-left:not(.lp-left-collapsed) .lp-left-toggle:hover { border-color: transparent; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.lp-left-card:first-child > .lp-group-head, .lp-runs-card:has(.lp-runs:empty):has(.lp-runs-error:empty) + .lp-plots-card .lp-group-head:first-child { padding-right: 36px; }
+.lp-runs-card:has(.lp-runs:empty):has(.lp-runs-error:empty) { display: none; }
+.lp-runs-card:has(.lp-runs:empty):has(.lp-runs-error:empty) + .lp-plots-card .lp-plots-for { display: none; }   /* only the live run: nothing to tell apart */
+.theme-vitsoe .lp-left:not(.lp-left-collapsed) { border-right: 1px solid var(--hairline); padding: 0 20px 0 8px; }   /* 8 px: room for the rows' tint */
+.theme-vitsoe .lp-left-card { background: none; border: none; border-radius: 0; padding: 0; }
+.theme-vitsoe .lp-left-card + .lp-left-card { border-top: 1px solid var(--hairline); padding-top: 18px; }
+.theme-vitsoe .lp-left:not(.lp-left-collapsed) .lp-left-toggle { top: -4px; right: 14px; }
+.lp-plots-for { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.lp-runs:empty, .lp-runs-error:empty { display: none; }
+.lp-runs { display: flex; flex-direction: column; gap: 12px; margin-top: -6px; }
+.lp-runs-group { display: flex; flex-direction: column; gap: 2px; }
+.lp-runs-label { margin-bottom: 0; padding-bottom: 2px; }
+.lp-runs-clear { display: flex; justify-content: center; padding-top: 6px; font-size: 11px; }      /* acts on the kept runs above it */
+.lp-runs-total {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 8px; margin-top: -4px;
+  font-family: var(--mono); font-size: 10px; color: var(--ink-faint);
+}
+.lp-runs-total > span { white-space: nowrap; }             /* a narrow rail moves the memory to its own line, never splits a phrase */
+.lp-runs-total > span:last-child { margin-left: auto; }
+.lp-runs-total, .lp-run-sub, .lp-run-size { font-variant-numeric: tabular-nums; }
+/* a row is a 2 x 2 grid: name | Keep over time · status | size, so the second lines share a baseline. The name and
+   the time are one button; its ::after stretches over the whole row (Keep sits above it). The shown run is tinted and
+   bold. Keep sits 6 px from the row's top and right edges, so the row's corners are concentric with Keep's: a small
+   button's radius (half the theme's) plus 6 px (square themes stay square). */
+.lp-run {
+  --lp-run-pad: 6px;
+  --lp-run-radius: calc(var(--lp-btn-sm-radius) + min(var(--radius), 1px) * 6);      /* + the 6 px pad; 0 stays 0 */
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto;
+  column-gap: 8px; row-gap: 3px; margin: 0 calc(-1 * var(--lp-run-pad)); padding: var(--lp-run-pad);
+  border-radius: var(--lp-run-radius); transition: background-color 150ms ease-out;
+}
+.lp-run:has(.lp-run-pick:hover) { background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.lp-run:has(.lp-run-pick[aria-pressed="true"]) { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.lp-run-pick {
+  grid-column: 1; grid-row: 1 / span 2; display: grid; grid-template-rows: subgrid; justify-items: start; min-width: 0;
+  padding: 0; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.lp-run-pick::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.lp-run-pick[aria-pressed="true"] { cursor: default; }
+#lp-root .lp-runs .lp-run-pick.lp-run-pick:focus-visible { outline: none; }      /* beats the global ring: the row draws it */
+#lp-root .lp-run-pick:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--lp-run-radius); }
+.lp-run-line { display: flex; align-items: center; gap: 6px; max-width: 100%; align-self: center; }
+.lp-run-title { font-size: 12px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lp-run-pick[aria-pressed="true"] .lp-run-title { font-weight: 600; }
+.lp-run-dot { width: 6px; height: 6px; flex: none; }
+.lp-run-sub, .lp-run-size { font-family: var(--mono); font-size: 10px; line-height: 1.3; color: var(--ink-faint); white-space: nowrap; }
+.lp-run-sub { overflow: hidden; text-overflow: ellipsis; max-width: 100%; word-spacing: -0.15em; }   /* mono spaces around "·" are a full character wide */
+.lp-run-side {
+  grid-column: 2; grid-row: 1 / span 2; display: grid; grid-template-rows: subgrid; justify-items: end;
+  position: relative; z-index: 1; pointer-events: none;              /* above the row's click area; only Keep takes clicks */
+}
+.lp-run-side .lp-run-keep { pointer-events: auto; align-self: center; }
+.lp-run:has(.lp-run-pick[aria-pressed="true"]) .lp-run-keep:not(.lp-run-kept) { background: var(--panel); }   /* the hairline alone vanishes on the tint */
+.lp-run-size:empty { display: none; }
+.lp-run-keep::after { inset: -6px -3px; }                 /* rows are close: targets must not overlap the next row's */
+/* kept is a state, so it is quiet (accent text, no box); the box comes back under the pointer or the keyboard */
+.lp-run-kept { color: var(--accent); border-color: transparent; }
+.lp-run-kept:hover, #lp-root .lp-run-kept:focus-visible { border-color: color-mix(in srgb, var(--accent) 45%, var(--hairline)); }
+.lp-run-kept .lp-icon { width: 10px; height: 10px; }
+.lp-runs-error { color: var(--err); }
+/* Clear: a quiet text button beside the kept count */
+.lp-link-btn {
+  position: relative; appearance: none; background: none; border: 0; padding: 0; cursor: pointer;
+  font: inherit; color: var(--ink-mute); text-transform: none; letter-spacing: 0; text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 2px;
+  transition: color 150ms ease-out;
+}
+.lp-link-btn:hover { color: var(--ink); }
+.lp-link-btn::after { content: ""; position: absolute; inset: -10px -8px; }
+@media (pointer: coarse) {
+  .lp-run-keep::after { inset: -12px -3px; }                 /* 44 px; rows are 48 px apart, so neighbours do not overlap */
+  .lp-link-btn::after { inset: -14px -10px; }
+}
+
+.lp-view-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--ink); }
+.lp-view-text { min-width: 0; }
+.lp-view-notice .lp-btn { flex: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .lp-run, .lp-link-btn, .lp-left-toggle, .lp-right-toggle { transition: none; }
+}

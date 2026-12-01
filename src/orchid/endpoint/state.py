@@ -204,6 +204,17 @@ class LiveRun:
             stamps = self._stamp[region]
             return int(np.max(stamps)) if np.size(stamps) else 0
 
+    @property
+    def nbytes(self) -> int:
+        """Memory the run's arrays take (coordinates included)."""
+        with self.lock:
+            if self.kind == "monitor":
+                arrays = [self._time, *self._buffers.values()]
+            else:
+                arrays = [*self._arrays.values(), self.written, self._stamp]
+            coords = [np.asarray(a.values) for a in self.axes.values()]
+            return int(sum(a.nbytes for a in arrays + coords))
+
     def __repr__(self) -> str:
         shape = "x".join(map(str, self.shape)) or "growing"
         return f"LiveRun({self.run_id!r}, {self.kind}, {self.name!r}, {shape}, {self.state}, done={self.done})"

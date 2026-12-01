@@ -1409,11 +1409,43 @@ Or set `ORCHID_PORT=8766` for both. The notebook and the terminal must use the s
 |-----------|--------------|
 | Viewer started before the experiment | "Waiting for a run", then the run appears by itself |
 | Viewer started in the middle of a run | The whole run so far, then it keeps following |
-| Run finished | Its plots stay until the *next* run starts |
+| Run finished | Its plots stay until the *next* run starts; it moves to **Recent** in the Runs list and stays there until another run ends (see [Earlier runs](#earlier-runs)) |
 | Notebook restarted or `stop_serving()` | "Not connected", the last run stays on screen; the viewer reconnects when the endpoint is back |
 | Viewer restarted | The endpoint's last run comes back (the endpoint keeps it until the next run starts); if the notebook was restarted too, it is gone. Layouts are kept either way (see below) |
 
-The viewer shows **one run at a time** and never browses old data. Use [`BrowseApp`](#browseapp) or the zarro reader for saved runs.
+Each tab shows **one run at a time**: the live one, or an earlier run the viewer still holds in memory (next section). The viewer never reads saved data. Use [`BrowseApp`](#browseapp) or the zarro reader for older runs.
+
+#### Earlier runs
+
+The left rail has two cards: **Runs** on top (which run this tab shows) and **Plots** below (the plot list, the form and the layout, for the run shown). The Runs card lets you look back without leaving the viewer:
+
+```
+┌ Runs ───────────────────────────── « ┐
+│ LIVE                                 │
+│ ● vna_scan                    [Keep] │
+│   14:02 · running             0.3 GB │
+│ RECENT                               │
+│   record                      [Keep] │
+│   14:01 · done                6.5 kB │
+│ KEPT                                 │
+│   gate_sweep                     [×] │
+│   13:40 · stopped             3.2 kB │
+│              Clear all               │
+│ 1 of 5 kept             0.3 GB total │
+└──────────────────────────────────────┘
+┌ Plots ───────────── for 'gate_sweep' ┐
+│ ...                                  │
+```
+
+- **Live** is the run going now (its dot pulses); the section is there only while a run goes. When the run ends it moves to Recent at once.
+- **Recent** holds finished runs you have not kept: the latest and the one before it. They drop off by themselves (the older one when the next run ends), so even a [`runner.record`](#recording-a-single-reading) that finishes in a moment can be looked at again.
+- **Kept** runs are the ones you chose: **Keep** on a recent run moves it here. **Keep** on the live run marks it **✓ Kept** and it stays in Live until it ends, then goes straight to Kept. Up to 5 runs (`orchid-viewer --keep-runs N`; the count is at the bottom of the card); when all are used, Keep is disabled until you remove one. **Nothing is ever dropped behind your back**: a kept run leaves memory only when you click its **×** or **Clear all** (both offer **Undo** for a few seconds), or when you quit the viewer.
+
+Click a row to show that run in this tab: the header, plots, rail and events switch to it (its row is tinted and its name bold). **The Live row follows the live run**: the tab stays on it when it ends and jumps to the next run when it starts. **Any other row stays put**, even the latest run: once a newer run exists, a line under the header reads *Viewing an earlier run: 'gate_sweep', started 13:40* with **Back to live** (or *A new run started: ... · Show it*), and Stop is hidden (it is for the live run only). Each tab chooses on its own; the kept runs are shared by every tab of the viewer.
+
+Plots belong to the procedure name, as saved layouts do: an earlier run of the same name shows the live run's plots, and editing them on either changes both (and the saved layout). An earlier run of another name shows its own saved layout. A plot that does not fit the earlier run says so on the plot instead of being removed.
+
+**Memory.** Each row shows how much memory the run takes (under its button), and the bottom of the card the total of every run in memory, recent ones included. A 201 × 201 sweep of a VNA trace with two components and 801 points takes about 0.26 GB (`201·201·2·801` values at 4 bytes), so keep only what you are looking at. With `--keep-runs 0` the viewer holds only the live run, as before.
 
 #### A tour of the page
 
@@ -1421,21 +1453,21 @@ The viewer shows **one run at a time** and never browses old data. Use [`BrowseA
 ┌ header: run · data folder · progress / time left · elapsed · status · Stop · Appearance ┐
 ├────────────┬─────────────────────────────────────────────────┬──────────────────────────┤
 │ left rail  │  plots (1 or 2 columns)                         │ right rail               │
-│  Plots     │   current (A)            spectrum (dB)          │  Info | Events           │
-│  + Add plot│   ┌───────────┐          ┌───────────┐          │  Now      x = 0.5 V · 6/9│
+│  Runs      │   current (A)            spectrum (dB)          │  Info | Events           │
+│  Plots     │   ┌───────────┐          ┌───────────┐          │  Now      x = 0.5 V · 6/9│
 │  list      │   │           │          │           │          │  Readouts current 1.87 nA│
 │  form      │   └───────────┘          └───────────┘          │  Measurement schema      │
 │  Layout    │   z ☑ latest             z ☑ latest             │  ...                     │
 └────────────┴─────────────────────────────────────────────────┴──────────────────────────┘
 ```
 
-**Header.** The run's name and data folder, progress (`123 / 400 points · 31% · ~00:42 left` for a sweep, `96 samples · 00:12 of 00:40` for a monitor), elapsed time, a status (*Running, Done, Stopped, Failed, Interrupted, Not connected*), the **Stop** button and the theme picker (the same five themes as `DashPlotter`). When the connection is lost the clock freezes at the last update.
+**Header.** The run's name and data folder, progress (`123 / 400 points · 31% · ~00:42 left` for a sweep, `96 samples · 00:12 of 00:40` for a monitor), elapsed time, a status (*Running, Done, Stopped, Failed, Interrupted, Not connected*), the **Stop** button and the theme picker (the same five themes as `DashPlotter`; the menu closes when you click, tab or press Esc anywhere outside it). When the connection is lost the clock freezes at the last update.
 
 **Stop.** One click asks the experiment to stop. The button reads *Stopping…* until the current point (or monitor sample) is done, then *Stopped*. The data measured so far is saved in every write mode and the run is recorded with `status: "stopped"`. Stop is disabled when nothing is running or the connection is lost.
 
 **Plots.** A new run starts with default plots, at most six, readout by readout: a number is a line against the innermost sweep axis (a heatmap of the two innermost axes when there are two or more; a line against time in a monitor); a readout with its own dimension (a trace's `freq`) is a line against it, its first component if it has components (a VNA's `mag`); a 2-D readout without components (a camera frame) is a heatmap of its two dimensions; a readout that is only components (a lock-in's `X`, `Y`) gets one plot per component. You can change them freely, see the next section.
 
-**Right rail, Info.** *Now* (where the sweep is: value and `i/n` per axis), *Readouts* (the latest value of every scalar readout; "Choose readouts shown" hides some), and the **measurement schema**: name, type, grid size, start time, estimated duration, write mode, scan order, tags, every axis (points, range, unit), every readout (kind, shape, unit) with its trailing dimensions (an axis's points and range, the components with their units, e.g. `mag (dB), phase (deg)`) and the controllers in use.
+**Right rail.** Folds to a thin strip on the right like the left rail: open on windows 1000 px wide or more, collapsed on narrower ones; the » / « button in its top corner changes that and the choice is remembered (per browser). **Info:** *Now* (where the sweep is: value and `i/n` per axis), *Readouts* (the latest value of every scalar readout; "Choose readouts shown" hides some), and the **measurement schema**: name, type, grid size, start time, estimated duration, write mode, scan order, tags, every axis (points, range, unit), every readout (kind, shape, unit) with its trailing dimensions (an axis's points and range, the components with their units, e.g. `mag (dB), phase (deg)`) and the controllers in use.
 
 #### Building your own plots
 
@@ -1522,6 +1554,7 @@ orchid-viewer --endpoint ws://127.0.0.1:9000 --token <token>
 | `--endpoint` | `ws://127.0.0.1:$ORCHID_PORT` (8765) | where the bench is serving |
 | `--token` | read from `~/.orchid/token` | the endpoint's token |
 | `--theme` | `orchid` | `orchid`, `t1000`, `vitsoe`, `modern` or `console` |
+| `--keep-runs` | `5` | how many earlier runs you can keep in memory ([Earlier runs](#earlier-runs)); `0` turns earlier runs off |
 | `--no-browser` | off | do not open the page |
 
 On the bench side, `bench.serve(port=None, **options)` listens on **127.0.0.1 only**, on port 8765 unless you pass `port=` or set `ORCHID_PORT`. The first time it runs it creates a random token in `~/.orchid/token` (readable by you only); every viewer must present it, and pages from a web browser's other tabs are refused. Set `ORCHID_HOME` to keep these files somewhere else. Only one `bench.serve()` can hold a port; a second one fails with a message telling you so.
@@ -3610,7 +3643,7 @@ No `dash-daq` required.
 ### Live Viewer (orchid-viewer)
 
 ```bash
-orchid-viewer [--port PORT] [--endpoint URL] [--token TOKEN] [--theme THEME] [--no-browser]
+orchid-viewer [--port PORT] [--endpoint URL] [--token TOKEN] [--theme THEME] [--keep-runs N] [--no-browser]
 python -m orchid.viewer ...            # the same, without the installed command
 ```
 
@@ -3622,6 +3655,7 @@ A web page (default `http://127.0.0.1:8054`) that follows the runs of a bench th
 | `--endpoint` | `ws://127.0.0.1:$ORCHID_PORT` (8765) | The bench's endpoint |
 | `--token` | contents of `~/.orchid/token` | The endpoint's token |
 | `--theme` | `orchid` | `orchid`, `t1000`, `vitsoe`, `modern`, `console` |
+| `--keep-runs` | `5` | Earlier runs you can keep in memory; `0` turns earlier runs off |
 | `--no-browser` | off | Do not open the page |
 
 | Environment variable | Meaning |
@@ -3658,6 +3692,7 @@ The viewer's connection to an endpoint, usable on its own. It connects in a back
 | `role` | `str` | `"viewer"` | `"viewer"` or `"panel"` |
 | `reconnect` | `bool` | `True` | Reconnect after a lost connection |
 | `retry_delay`, `max_retry_delay` | `float` | `0.5`, `5.0` | Back-off between attempts, in seconds |
+| `keep_runs` | `int` | `0` | How many runs `keep()` can hold; above 0 the run before `run` also stays (`previous`) |
 
 | Attribute | Description |
 |-----------|-------------|
@@ -3666,14 +3701,20 @@ The viewer's connection to an endpoint, usable on its own. It connects in a back
 | `info` | The server's greeting (`orchid_version`, `run_state`) |
 | `error` | The last problem worth showing, or `None` |
 | `version`, `last_update` | A counter that grows with every change, and when something last arrived |
+| `previous` | The run before `run` (`keep_runs` > 0 only), replaced when the next run starts |
+| `kept` | The runs kept with `keep()`, in the order they were kept |
 
 | Method | Description |
 |--------|-------------|
 | `start()` / `close()` | Start or stop the background thread (also a context manager) |
 | `wait(predicate, timeout=10.0)` | Block until `predicate(client)` is true (checked after every change); `False` on timeout |
 | `send_stop()` | Ask the experiment to stop; `False` if not connected |
+| `keep(run_id)` | Keep the current or previous run in memory; `ValueError` when it is gone or `keep_runs` runs are kept already (nothing is dropped to make room) |
+| `release(run_id)`, `clear()` | Stop keeping one run (returns it) or all (returns them) |
+| `restore(runs)` | Keep released runs again, as far as there is room (undo) |
+| `held_runs()`, `find(run_id)`, `is_kept(run_id)` | Every run in memory once (current, previous, kept); one by id; whether it is kept |
 
-`LiveRun` (in `orchid.endpoint.state`) has `kind` (`"sweep"` or `"monitor"`), `name`, `axes`, `readouts`, `shape`, `status` (`None` while running, then `"completed"`, `"stopped"`, `"error"` or `"interrupted"`), `done`, `total`, `last_index`, `events`, `data(name)` (the readout's array, NaN where not measured yet), `time` (monitor timestamps) and `written` (a sweep's mask of measured points). Hold `run.lock` while reading arrays that are still being filled.
+`LiveRun` (in `orchid.endpoint.state`) has `kind` (`"sweep"` or `"monitor"`), `name`, `axes`, `readouts`, `shape`, `status` (`None` while running, then `"completed"`, `"stopped"`, `"error"` or `"interrupted"`), `done`, `total`, `last_index`, `events`, `nbytes` (memory its arrays take), `data(name)` (the readout's array, NaN where not measured yet), `time` (monitor timestamps) and `written` (a sweep's mask of measured points). Hold `run.lock` while reading arrays that are still being filled.
 
 ### WriteMode
 
