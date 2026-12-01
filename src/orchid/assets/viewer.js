@@ -1,7 +1,9 @@
 /* Orchid live viewer: the small browser-side helpers the Dash callbacks call (see viewer/app.py).
    Nothing here talks to the server: it tracks the Shift key, binds Esc and background clicks to the Clear button,
-   closes the Appearance menu when you turn to something else, reports the plot width (for chip placement), and
-   links hovering a marker with its row in the event log. */
+   closes the Appearance menu when you turn to something else, counts the header's elapsed time once a second, lets
+   the progress bar jump back (a new run) instead of sliding back, folds the rail's cards (remembered in this
+   browser), opens the readout choice, reports the plot width (for chip placement), and links hovering a marker with
+   its row in the event log. */
 (function () {
   if (window.orchidViewer) return;
   var shift = false, inited = false, overLog = false, lastPaused = null, lastWidth = null, lastWindow = null, lastPointClick = 0, bound = new WeakSet(), hoverRow = null;
@@ -12,14 +14,131 @@
     return el.tagName === 'INPUT' && ['text', 'search', 'number', 'email', 'url', 'password'].indexOf(el.type) >= 0;
   }
 
-  // the Appearance menu is a <details>: it stays open until its summary is clicked again, so close it when a press
-  // or the keyboard focus lands outside it, and on Esc (focus goes back to its summary)
+  // the Appearance menu and the status panel are <details>: they stay open until their summary is clicked again, so
+  // close them when a press or the keyboard focus lands outside them, and on Esc (focus goes back to the summary)
+  var MENUS = 'details.lp-appearance[open], details.lp-status-details[open]';
+
   function closeMenus(target) {
-    var open = document.querySelectorAll('details.lp-appearance[open]');
+    var open = document.querySelectorAll(MENUS);
     for (var i = 0; i < open.length; i++) {
       if (!target || !open[i].contains(target)) open[i].open = false;
     }
     return open.length > 0;
+  }
+
+  // ── the elapsed clock ──
+  // The server sends {start, end, now} in the span's data-clock (end: null while the run goes); the page shows the
+  // time since start and moves it on exactly at each whole second, instead of whenever the next poll happens to land.
+  var clock = {el: null, raw: null, data: null, offset: 0, timer: null, observer: null};
+
+  function clockText(seconds) {
+    seconds = Math.max(Math.floor(seconds), 0);
+    var h = Math.floor(seconds / 3600), m = Math.floor(seconds % 3600 / 60), s = seconds % 60;
+    var mm = (m < 10 ? '0' : '') + m, ss = (s < 10 ? '0' : '') + s;
+    return h ? h + ':' + mm + ':' + ss : mm + ':' + ss;
+  }
+
+  function tickClock() {
+    clearTimeout(clock.timer);
+    var el = document.getElementById('lp-elapsed');
+    if (el && el !== clock.el) {                         // the page (re)built the header: watch the new span
+      if (clock.observer) clock.observer.disconnect();
+      clock.el = el;
+      clock.observer = new MutationObserver(tickClock);
+      clock.observer.observe(el, {attributes: true, attributeFilter: ['data-clock']});
+    }
+    var raw = el ? el.getAttribute('data-clock') : null;
+    if (raw !== clock.raw) {
+      clock.raw = raw;
+      try { clock.data = raw ? JSON.parse(raw) : null; } catch (e) { clock.data = null; }
+      if (clock.data && clock.data.now) clock.offset = clock.data.now - Date.now() / 1000;
+    }
+    var d = clock.data, delay = 1000;
+    if (el) {
+      var text = '--:--';
+      if (d && d.start !== null && d.start !== undefined) {
+        var now = Date.now() / 1000 + clock.offset, end = (d.end === null || d.end === undefined) ? now : d.end;
+        var seconds = end - d.start;
+        text = clockText(seconds);
+        if (end === now) delay = (1 - (seconds - Math.floor(seconds))) * 1000 + 15;   // just after the next whole second
+      }
+      if (el.textContent !== text) el.textContent = text;
+    }
+    clock.timer = setTimeout(tickClock, delay);
+  }
+
+  // ── the progress bar ──
+  // It glides between polls (a linear transition in viewer.css); when it would go back (a new run starts) it jumps.
+  var bar = {el: null, last: 0};
+
+  function barScale(el) {
+    var m = /scaleX\(([-0-9.e]+)\)/.exec(el.style.transform || '');
+    return m ? parseFloat(m[1]) : 0;
+  }
+
+  function watchBar() {
+    var el = document.getElementById('lp-progress-fill');
+    if (!el || el === bar.el) return;
+    bar.el = el;
+    bar.last = barScale(el);
+    new MutationObserver(function () {
+      var now = barScale(el);
+      if (now < bar.last - 1e-6) {
+        el.style.transition = 'none';
+        void el.offsetWidth;                                 // apply the new width at once, then animate again
+        requestAnimationFrame(function () { requestAnimationFrame(function () { el.style.transition = ''; }); });
+      }
+      bar.last = now;
+    }).observe(el, {attributes: true, attributeFilter: ['style']});
+  }
+
+  // ── cards that fold (Schema, Events) ──
+  // A card with data-card="<key>" folds when its title row (.lp-card-fold) is clicked: data-folded on the card hides
+  // its body. The choice is kept in localStorage per card and applied whenever the card (re)appears.
+  function store(key, value) {
+    try { if (value === undefined) return window.localStorage.getItem(key); window.localStorage.setItem(key, value); }
+    catch (e) { return null; }                                  // private windows and blocked storage: just do not remember
+    return null;
+  }
+
+  function setFolded(card, folded) {
+    if (folded) card.setAttribute('data-folded', 'true'); else card.removeAttribute('data-folded');
+    var head = card.querySelector('.lp-card-fold');
+    if (head) head.setAttribute('aria-expanded', folded ? 'false' : 'true');
+  }
+
+  function restoreCards() {
+    var cards = document.querySelectorAll('[data-card]');
+    for (var i = 0; i < cards.length; i++) {
+      if (cards[i].__orchidRestored) continue;
+      cards[i].__orchidRestored = true;
+      var saved = store('orchid.card.' + cards[i].getAttribute('data-card'));
+      if (saved === 'folded' || saved === 'open') setFolded(cards[i], saved === 'folded');
+    }
+  }
+
+  // the plot form lives in the Plots card: opening it (Add plot, Edit on a plot) unfolds the card, not remembered
+  function unfoldForForm() {
+    var form = document.getElementById('lp-builder'), card = document.querySelector('[data-card="plots"]');
+    if (form && card && form.childElementCount && card.hasAttribute('data-folded')) setFolded(card, false);
+  }
+
+  function clickedCard(e) {
+    var head = e.target.closest && e.target.closest('.lp-card-fold');
+    if (head) {
+      var card = head.closest('[data-card]');
+      var folded = !card.hasAttribute('data-folded');
+      setFolded(card, folded);
+      store('orchid.card.' + card.getAttribute('data-card'), folded ? 'folded' : 'open');
+      return;
+    }
+    var choose = e.target.closest && e.target.closest('#lp-readouts-choose');
+    var box = document.getElementById('lp-rail-choose');
+    if (choose && box) {
+      var open = box.getAttribute('data-open') !== 'true';
+      box.setAttribute('data-open', open ? 'true' : 'false');
+      choose.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
   }
 
   function clearSelection() {
@@ -88,6 +207,12 @@
     init: function () {
       if (inited) return '';
       inited = true;
+      tickClock();
+      watchBar();
+      restoreCards();
+      document.addEventListener('click', clickedCard);
+      var form = document.getElementById('lp-builder');                    // static in the page: watch it once
+      if (form) new MutationObserver(unfoldForForm).observe(form, {childList: true});
       // Shift is written into the page's store as soon as it is known (a mouse press or a key), so the click that
       // follows already finds it there; a callback triggered by the click itself would run too late.
       var update = function (e) {
@@ -103,7 +228,7 @@
       document.addEventListener('click', update, true);
       document.addEventListener('keydown', function (e) {
         if (e.key !== 'Escape') return;
-        var menu = document.querySelector('details.lp-appearance[open]');
+        var menu = document.querySelector(MENUS);
         if (menu) {                                                    // Esc closes the menu first, nothing else
           menu.open = false;
           var summary = menu.querySelector('summary');
@@ -152,6 +277,9 @@
       return width;
     },
     bind: function () {
+      watchBar();                                           // cheap: only does something when the bar is new
+      restoreCards();                                       // likewise for cards
+      unfoldForForm();
       var graphs = document.querySelectorAll('.js-plotly-plot');
       for (var i = 0; i < graphs.length; i++) {
         if (typeof graphs[i].on !== 'function' || bound.has(graphs[i])) continue;

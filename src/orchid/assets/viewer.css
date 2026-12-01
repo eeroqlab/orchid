@@ -49,20 +49,6 @@
 }
 .lp-plots-grid .lp-panel { flex: none; min-height: 0; }
 
-/* the line under the header: why nothing is shown, and what to do */
-.lp-notice {
-  margin: var(--d-pad) var(--d-pad) 0;
-  padding: 10px 14px;
-  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--hairline));
-  border-radius: var(--radius);
-  background: color-mix(in srgb, var(--accent) 6%, var(--panel));
-  color: var(--ink-mute);
-  font-size: 12px;
-  text-wrap: pretty;
-}
-.lp-notice code { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--ink); }
-.lp-notice-err { border-color: color-mix(in srgb, var(--err) 40%, var(--hairline)); background: color-mix(in srgb, var(--err) 6%, var(--panel)); }
-
 .lp-empty {
   grid-column: 1 / -1;
   display: flex; align-items: center; justify-content: center;
@@ -123,7 +109,8 @@
 .lp-progress { height: 3px; background: var(--hairline); flex: 0 0 3px; }
 .lp-progress-fill {
   height: 100%; width: 100%; background: var(--accent);
-  transform: scaleX(0); transform-origin: left center; transition: transform .4s ease-out;   /* no layout on each poll */
+  transform: scaleX(0); transform-origin: left center;
+  transition: transform .5s linear;      /* no layout on each poll; linear over one poll, so it glides from update to update */
 }
 .lp-progress-fill.lp-progress-err { background: var(--err); }
 #lp-progress-text { white-space: nowrap; }
@@ -131,37 +118,30 @@
 .lp-btn:disabled:hover { border-color: var(--hairline); }
 .lp-btn-stop:disabled:not(.lp-btn-stop-done) { border-color: var(--hairline); color: var(--ink-mute); }
 
-/* ───────────────────── Rail: live values and the schema ────────── */
+/* ───────────────────── Rail: the Now, Schema and Events cards ────────── */
 .lp-rail { min-height: 0; min-width: 0; }
-.lp-rail-live, .lp-rail-static { display: flex; flex-direction: column; gap: 18px; }
+.lp-rail-live { display: flex; flex-direction: column; gap: 14px; }
 .lp-rail-live:empty { display: none; }
-.lp-rail-static { border-top: 1px solid var(--hairline); padding-top: 14px; }
-.lp-rail-live:empty + .lp-rail-static { border-top: none; padding-top: 0; }
+.lp-rail-sub { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 0; padding-bottom: 2px; }
+.lp-readings > .lp-rail-sub, .lp-readings > .lp-rail-note { grid-column: 1 / -1; }
 .lp-rail-note { font-size: 11px; color: var(--ink-faint); }
-.lp-rail-details > summary {
-  cursor: pointer; font-size: 10px; font-weight: 600; color: var(--ink-mute);
-  text-transform: var(--label-tt); letter-spacing: var(--label-tracking); margin-bottom: 10px; list-style: none;
-}
-.lp-rail-details > summary::-webkit-details-marker { display: none; }
-.lp-rail-details > summary::before { content: "▸ "; }
-.lp-rail-details[open] > summary::before { content: "▾ "; }
-.lp-rail-details[open] > div + div { margin-top: 16px; }
-.lp-rail-details .lp-kv-k { max-width: 42%; text-transform: none; letter-spacing: 0; }
-.lp-rail-details .lp-kv-v { white-space: normal; word-break: break-word; font-size: 11px; }
+.lp-rail-static { display: flex; flex-direction: column; gap: 16px; }
+.lp-rail-static .lp-kv-k { max-width: 42%; text-transform: none; letter-spacing: 0; }
+.lp-rail-static .lp-kv-v { white-space: normal; word-break: break-word; font-size: 11px; }
+.lp-rail-static .lp-group-head { border-bottom-color: var(--hairline); }        /* sections inside the card, not cards */
+/* the readout choice: opened by Choose in the Readouts label */
+.lp-rail-choose { padding-top: 2px; }
+.lp-rail-choose[data-open="false"], .lp-rail-choose:empty { display: none; }
 .lp-rail-show { display: flex; flex-direction: column; gap: 6px; }
 .lp-rail-show-label { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink); cursor: pointer; }
 .lp-rail-show-label input { accent-color: var(--accent); }
 .lp-btn { white-space: nowrap; }
 
-/* ───────────────────── Rail: tabs, Info, Events (design handoff, adapted to the themes) ───────── */
+/* ───────────────────── Rail: the Events card (design handoff, adapted to the themes) ───────── */
 .vev-hidden { display: none !important; }
-.lp-rail { overflow: hidden; }
-.lp-rail-tabs { display: flex; margin-bottom: 0; }
-.lp-rail-info { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: 18px; }
-.vev-panel { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; margin: 0 -14px -14px; }
-.vev-head { padding: 4px 14px 10px; border-bottom: 1px solid var(--hairline); }
-.vev-head-top { display: flex; align-items: baseline; justify-content: space-between; }
-.vev-title { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.12em; color: var(--ink); }
+/* the card's body runs to the card's edges: the filter, the selection bar, the compare panel and the log are bands */
+.vev-panel { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; margin: -4px -12px -12px; }
+.vev-panel > .vev-seg { align-self: flex-start; margin: 0 12px 10px; }
 .vev-count { font-family: var(--mono); font-size: 10px; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
 
 .vev-seg { display: inline-flex; margin-top: 10px; border: 1px solid var(--hairline); }
@@ -179,7 +159,7 @@
 .vev-seg-small { margin-top: 0; }
 .vev-seg-small .vev-seg-opt { padding: 2px 8px; font-size: 9px; }
 
-.vev-selbar { padding: 8px 14px; border-bottom: 1px solid var(--hairline); background: var(--accent-soft); display: flex; align-items: center; justify-content: space-between; }
+.vev-selbar { padding: 8px 12px; border-top: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline); background: var(--accent-soft); display: flex; align-items: center; justify-content: space-between; }
 .vev-selbar-count { display: flex; align-items: baseline; gap: 8px; }
 .vev-selnum { font-family: var(--mono); font-size: 16px; font-weight: 600; color: var(--accent); font-variant-numeric: tabular-nums; }
 .vev-sellabel { font-size: 10px; font-weight: 600; color: var(--ink); text-transform: uppercase; letter-spacing: 0.12em; }
@@ -189,7 +169,7 @@
 }
 .vev-clear:hover { background: var(--ink); color: var(--panel); }
 
-.vev-cmp { padding: 8px 14px 12px; border-bottom: 1px solid var(--hairline); background: color-mix(in srgb, var(--panel) 55%, var(--surface)); }
+.vev-cmp { padding: 8px 12px 12px; border-bottom: 1px solid var(--hairline); background: color-mix(in srgb, var(--panel) 55%, var(--surface)); }
 .vev-cmp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .vev-cmp-title { font-size: 9px; font-weight: 600; color: var(--ink-faint); text-transform: uppercase; letter-spacing: 0.14em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vev-cmp-row { display: grid; grid-template-columns: 3px auto 1fr auto; gap: 8px; align-items: baseline; font-family: var(--mono); font-size: 11px; font-variant-numeric: tabular-nums; padding: 2px 0; }
@@ -200,10 +180,10 @@
 .vev-cmp-dy-neg { color: var(--err); }
 .vev-cmp-dy-none { color: var(--ink-faint); }
 
-.vev-rows { flex: 1 1 0; min-height: 80px; overflow-y: auto; overflow-x: hidden; }
+.vev-rows { flex: 1 1 0; min-height: 80px; overflow-y: auto; overflow-x: hidden; border-top: 1px solid var(--hairline); }
 .vev-row {
   display: grid; grid-template-columns: 4px 14px 50px 1fr auto; gap: 8px; align-items: center;
-  padding: 8px 14px 8px 14px; border-bottom: 1px solid var(--hairline); cursor: pointer; user-select: none; transition: background .08s;
+  padding: 8px 12px; border-bottom: 1px solid var(--hairline); cursor: pointer; user-select: none; transition: background .08s;
 }
 .vev-row:hover, .vev-row-hover { background: var(--accent-soft); }
 .vev-row-latest { background: color-mix(in srgb, var(--accent) 5%, transparent); }
@@ -224,8 +204,8 @@
 .vev-row-val-num { color: var(--ink); font-weight: 500; }
 .vev-row-val-on { color: var(--row-color); font-weight: 700; }
 .vev-row-val-off { color: var(--ink-faint); font-weight: 700; }
-.vev-row-end { padding: 12px 14px; font-size: 10px; color: var(--ink-faint); font-family: var(--mono); font-style: italic; }
-.vev-help { padding: 7px 14px; border-top: 1px solid var(--hairline); font-size: 10px; color: var(--ink-faint); font-family: var(--mono); display: flex; justify-content: space-between; }
+.vev-row-end { padding: 12px; font-size: 10px; color: var(--ink-faint); font-family: var(--mono); font-style: italic; }
+.vev-help { padding: 7px 12px; border-top: 1px solid var(--hairline); font-size: 10px; color: var(--ink-faint); font-family: var(--mono); display: flex; justify-content: space-between; }
 
 /* the strip's markers are clickable */
 .lp-graph .scatterlayer .points path { cursor: pointer; }
@@ -293,6 +273,8 @@
 .lp-icon-collapse { --lp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 4L4 8l4 4M12.5 4L8.5 8l4 4'/%3E%3C/svg%3E"); }
 .lp-icon-expand { --lp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 4l4 4-4 4M3.5 4l4 4-4 4'/%3E%3C/svg%3E"); }
 .lp-icon-stop { --lp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='3.5' y='3.5' width='9' height='9' rx='1.5' fill='black'/%3E%3C/svg%3E"); }
+.lp-icon-info { --lp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='8' cy='8' r='6.2'/%3E%3Cpath d='M8 7.4v3.8M8 4.9v.1'/%3E%3C/svg%3E"); }
+.lp-icon-chevron { --lp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E"); }
 .lp-icon-check { --lp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E"); }
 .lp-btn:has(.lp-icon) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .lp-left-toggle { display: inline-flex; align-items: center; justify-content: center; }
@@ -320,18 +302,64 @@
 }
 .lp-toast-text { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* ───────────────────── Right rail: readings that change in place ───────── */
+/* number | unit | count, each of constant width (the server pads the digits with figure spaces, as wide as a digit,
+   and the sign gets its own 1ch slot: the theme fonts are not all monospaced, only their digits are),
+   so digits, decimal point and unit keep their columns as the value changes; same-unit rows line up too */
+.lp-reading { display: inline-flex; align-items: baseline; white-space: pre; }
+.lp-reading-num { text-align: right; }
+.lp-reading-sign { display: inline-block; width: 1ch; text-align: center; }    /* "-" and " " differ in width in most fonts */
+.lp-reading-sign:empty { width: 0; }
+.lp-reading-unit { display: inline-block; min-width: 3ch; margin-left: 0.5ch; text-align: left; color: var(--ink-mute); }
+.lp-reading-count { margin-left: 1ch; color: var(--ink-faint); text-align: right; }
+.lp-reading-count:empty { margin-left: 0; }
+/* a group of readings is one grid, its rows sharing the columns, so the numbers of all rows end at the same x
+   (counts like 7/41 and 12/101, or units like mV and MHz, would otherwise push them apart) */
+.lp-readings { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto auto; }
+.lp-readings > .lp-group-head { grid-column: 1 / -1; }
+.lp-readings > .lp-kv { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; column-gap: 0; }
+.lp-readings > .lp-kv > .lp-kv-k { margin-right: 12px; }
+.lp-readings .lp-reading { display: contents; }
+.lp-readings .lp-reading-sign:empty { width: auto; }
+.lp-readings .lp-kv-v:not(.lp-reading) { grid-column: 2 / -1; }                 /* a dash before the first point */
+
 /* ───────────────────── Right rail: folds to a strip on the right, like the left rail ───────── */
 .lp-rail { position: relative; }
 .lp-body:not(.lp-right-collapsed) .lp-right-toggle {
-  position: absolute; top: 9px; right: 8px; z-index: 1; padding: 4px 6px;     /* icon edge on the rail's 14 px content edge */
+  position: absolute; top: 7px; right: 6px; z-index: 1; padding: 4px 6px;     /* icon edge on the Now card's 12 px content edge */
   border-color: transparent; transition: background-color 150ms ease-out, color 150ms ease-out;
 }
 .lp-body:not(.lp-right-collapsed) .lp-right-toggle:hover { border-color: transparent; background: color-mix(in srgb, var(--ink) 6%, transparent); }
 .theme-vitsoe .lp-body:not(.lp-right-collapsed) .lp-right-toggle { top: -4px; right: 0; padding-right: 0; }
-/* room for it in the first title row: the Info / Events switch of a monitor, else the first group of a sweep */
-.lp-rail-tabs:not(.vev-hidden),
-.lp-rail-tabs.vev-hidden ~ .lp-rail-info > .lp-rail-live > div:first-child > .lp-group-head,
-.lp-rail-tabs.vev-hidden ~ .lp-rail-info > .lp-rail-live:empty + .lp-rail-static > :first-child > summary { padding-right: 32px; }
+/* open, the rail is the column its cards stack in (like the left rail); folded, it is one 44 px strip */
+.lp-body:not(.lp-right-collapsed) .lp-rail { background: none; border: none; padding: 0; gap: var(--d-gap); overflow-y: auto; }
+.theme-vitsoe .lp-body:not(.lp-right-collapsed) .lp-rail { border-left: 1px solid var(--hairline); padding: 0 0 0 20px; }
+.lp-rail-card {
+  display: flex; flex-direction: column; gap: 12px; flex: none;
+  background: var(--panel); border: 1px solid var(--panel-border); border-radius: var(--radius); padding: 12px;
+}
+.lp-events-card { flex: 1 1 auto; min-height: 260px; }              /* the log takes the room left; its list scrolls */
+.lp-events-card[data-folded] { flex: none; min-height: 0; }
+.lp-rail-card > .lp-group-head { margin-bottom: 0; }
+.theme-vitsoe .lp-rail-card { background: none; border: none; border-radius: 0; padding: 0; }
+.theme-vitsoe .lp-rail-card + .lp-rail-card { border-top: 1px solid var(--hairline); padding-top: 18px; }
+.theme-vitsoe .vev-panel { margin: -4px 0 0; }
+/* a card that folds: its whole title row is the button; folded, only the title row is left */
+.lp-card-fold {
+  appearance: none; width: 100%; background: none; border: 0; border-bottom: 1px solid var(--ink); border-radius: 0;
+  padding: 0 0 6px; font: inherit; color: inherit; text-align: left; cursor: pointer;
+}
+.lp-card-fold-right { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-faint); }
+.lp-card-fold .lp-icon-chevron { width: 10px; height: 10px; transition: transform 150ms ease-out; }
+.lp-card-fold[aria-expanded="false"] .lp-icon-chevron { transform: rotate(-90deg); }
+.lp-card-fold:hover .lp-card-fold-right { color: var(--ink); }
+[data-card][data-folded] > .lp-card-body { display: none; }
+[data-card][data-folded] > .lp-card-fold { border-bottom-color: transparent; padding-bottom: 0; }
+.lp-plots-body { display: flex; flex-direction: column; gap: 16px; }
+.lp-plots-card[data-folded] { flex: none; }
+.lp-left-card > .lp-group-head { margin-bottom: 0; }
+/* room for it in the Now card's title row */
+.lp-now-card > .lp-group-head { padding-right: 32px; }
 .lp-main .lp-body.lp-right-collapsed:has(.lp-rail) { grid-template-columns: auto minmax(0, 1fr) auto; }
 .lp-right-collapsed .lp-rail { width: 44px; padding: 8px 6px; gap: 8px; }
 .lp-right-collapsed .lp-rail > :not(.lp-right-toggle) { display: none !important; }
@@ -433,10 +461,37 @@
   .lp-link-btn::after { inset: -14px -10px; }
 }
 
-.lp-view-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--ink); }
-.lp-view-text { min-width: 0; }
-.lp-view-notice .lp-btn { flex: none; }
+/* ───────────────────── Messages that never move the page ───────── */
+/* which run this tab shows: a tag after the run's name, and Back to live in Stop's place (the header's height is fixed) */
+.lp-exp-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.lp-run-tag {
+  flex: none; font-family: var(--mono); font-size: 10px; font-variant-numeric: tabular-nums; color: var(--accent);
+  padding: 1px 6px; border-radius: var(--lp-btn-sm-radius); background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.lp-btn-back { flex: none; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }   /* the run's name gives way first */
+/* the status opens a panel with the why and what to do; an ⓘ says there is something to read */
+.lp-status-details { position: relative; }
+.lp-status-summary { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; position: relative; }
+.lp-status-summary::-webkit-details-marker { display: none; }
+.lp-status-summary::marker { content: ""; }
+.lp-status-summary::after { content: ""; position: absolute; inset: -12px -6px; }          /* a 40 px target */
+.lp-status-info { display: none; width: 12px; height: 12px; color: var(--ink-mute); }
+.lp-status-alert .lp-status-info { display: inline-block; }
+.lp-status-alert:has(.lp-dot-err) .lp-status-info { color: var(--err); }
+.lp-status-panel {
+  position: absolute; top: calc(100% + 10px); right: 0; z-index: 50; width: max-content; max-width: 320px;
+  padding: 10px 12px; font-size: 12px; line-height: 1.45; color: var(--ink); text-wrap: pretty;
+  background: var(--panel); border: 1px solid var(--hairline); border-radius: var(--radius);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, .10);
+}
+.theme-console .lp-status-panel { box-shadow: 0 12px 36px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .04); }
+/* notes about this run's plots, in the Plots card */
+.lp-plot-notes { display: flex; flex-direction: column; gap: 6px; }
+.lp-plot-notes:empty { display: none; }
+.lp-plot-note-err { color: var(--err); }
+/* a one-off message at the bottom, above where Undo appears */
+.lp-flash { bottom: 72px; font-size: 12px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .lp-run, .lp-link-btn, .lp-left-toggle, .lp-right-toggle { transition: none; }
+  .lp-run, .lp-link-btn, .lp-left-toggle, .lp-right-toggle, .lp-progress-fill, .lp-card-fold .lp-icon-chevron { transition: none; }
 }

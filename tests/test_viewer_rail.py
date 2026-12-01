@@ -9,7 +9,7 @@ import pytest
 from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
 from orchid.viewer.rail import (
     LEFT_RAIL_MIN_WIDTH, RIGHT_RAIL_MIN_WIDTH, left_rail_open, right_rail_open,
-    Progress, format_duration, format_value, position_rows, progress, readout_rows, recent_events, schema_sections,
+    Progress, Reading, format_duration, format_reading, format_value, next_range, position_rows, progress, readout_rows, schema_sections,
     stop_button,
 )
 
@@ -63,6 +63,18 @@ class TestProgress:
         p = progress(run, now=1030.0)
         assert p.remaining == 70.0 and "~01:10 left" in p.text
 
+    def test_the_pace_is_trusted_from_three_points_and_three_seconds(self):
+        assert progress(fill(sweep(), 2), now=1060.0).remaining is None                 # two points: too few
+        assert progress(fill(sweep(), 3), now=1002.0).remaining is None                 # three, but within 3 s
+        assert progress(fill(sweep(), 3), now=1003.0).remaining == 9.0
+        assert progress(fill(sweep(estimated_duration=50.0), 2), now=1010.0).remaining == 40.0   # the procedure's meanwhile
+
+    def test_a_long_time_left_is_shown_to_five_seconds(self):
+        p = progress(fill(sweep(), 3), now=1000.0 + 3 * 23.7)                            # 9 points left at 23.7 s each
+        assert p.remaining == pytest.approx(213.3) and p.text.endswith("~03:35 left")
+        p = progress(fill(sweep(), 6), now=1000.0 + 6 * 7.3)                             # under a minute: to the second
+        assert p.text.endswith("~00:43 left")
+
     def test_no_estimate_at_all_leaves_the_time_left_out(self):
         p = progress(fill(sweep(), 1), now=1030.0)
         assert p.remaining is None and "left" not in p.text and p.text.startswith("1 / 12 points")
@@ -115,16 +127,67 @@ class TestProgress:
         assert 0.0 <= progress(run, now=900.0).fraction <= 1.0
 
 
+def shown(rows):
+    return [(name, str(value)) for name, value in rows]
+
+
+class TestReadings:
+    """A reading keeps its width as it changes: sign slot, four significant digits with trailing zeros, a unit that
+    changes range with hysteresis."""
+
+    @pytest.mark.parametrize("value,unit,number,shown_unit", [
+        (0.0025, "V", " 2.500", "mV"), (-0.002512, "V", "-2.512", "mV"), (12.5, "V", " 12.50", "V"), (125.0, "V", " 125.0", "V"),
+        (0.8, "nA", " 800.0", "pA"), (54.72, "deg", " 54.72", "deg"), (12345.0, None, " 12345", ""), (4e9, "Hz", " 4.000", "GHz"),
+        (0.0, "V", " 0.000", "V"), (-1e-9, "A", "-1.000", "nA"), (9.8, "V", " 9.800", "V"),
+    ])
+    def test_fixed_columns(self, value, unit, number, shown_unit):
+        assert format_reading(value, unit) == Reading(number, shown_unit)
+
+    def test_the_sign_and_the_digits_never_change_the_width(self):
+        ranges = {}
+        widths = {len(format_reading(v, "V", ranges, "k").number) for v in (0.0025, -0.0025, 0.00251, -0.009, 0.0012)}
+        assert widths == {6}
+
+    def test_the_unit_goes_up_at_once_and_comes_down_only_well_below(self):
+        ranges, shown_units = {}, []
+        for v in (0.9982, 1.0002, 0.96, 0.42, 0.101, 0.094):
+            shown_units.append(format_reading(v, "V", ranges, "k").unit)
+        assert shown_units == ["mV", "V", "V", "V", "V", "mV"]
+        assert format_reading(0.42, "V", {"k": 0}, "k") == Reading(" 0.420", "V")             # 3 significant digits
+        assert format_reading(0.96, "V", {}, "k").unit == "mV"                  # without a memory: by the value alone
+
+    def test_a_value_that_rounds_up_takes_the_next_range(self):
+        assert format_reading(0.99996, "V") == Reading(" 1.000", "V")
+
+    def test_within_a_range_the_decimal_point_stays_put(self):
+        ranges = {}
+        numbers = [format_reading(v, "V", ranges, "k").number for v in (12.0, 9.8, 15.5)]
+        assert numbers == [" 12.00", " \u20079.80", " 15.50"] and len({n.index(".") for n in numbers}) == 1
+
+    def test_a_readout_wandering_across_a_boundary_keeps_its_unit_and_its_decimal_point(self):
+        ranges, readings = {}, []
+        for v in (-7.08e-10, -9.03e-10, -1.063e-9, -8.295e-10, -4.236e-10, -1.02e-9):     # measured in a scan
+            readings.append(format_reading(v, "A", ranges, "current"))
+        assert [r.unit for r in readings] == ["pA", "pA", "nA", "nA", "nA", "nA"]           # up once, then it stays
+        assert [r.number for r in readings[2:]] == ["-1.063", "-0.829", "-0.424", "-1.020"]
+
+    def test_next_range_keeps_zero_and_infinity_where_they_were(self):
+        assert next_range(-3, 0.0) == -3 and next_range(None, 0.0) == 0 and next_range(2, float("inf")) == 2
+
+    def test_nan_is_a_dash(self):
+        assert format_reading(float("nan"), "V") == "—"
+
+
 class TestReadoutRows:
     def test_latest_values_of_scalar_readouts_with_units(self):
         run = fill(sweep(readouts=(S, U, T, IMG)), 4)           # latest point is (1, 0): s = 3
-        assert readout_rows(run) == [("s", "3 A"), ("u", "30")]
+        assert shown(readout_rows(run)) == [("s", "3.000 A"), ("u", "30.00")]
 
     def test_before_any_data_there_is_a_dash(self):
         assert readout_rows(sweep()) == [("s", "—"), ("u", "—")]
 
     def test_hidden_readouts_are_left_out(self):
-        assert readout_rows(fill(sweep(), 2), hidden=["s"]) == [("u", "10")]
+        assert shown(readout_rows(fill(sweep(), 2), hidden=["s"])) == [("u", "10.00")]
         assert readout_rows(fill(sweep(), 2), hidden=["s", "u", "ghost"]) == []
 
     def test_a_monitor_shows_its_last_sample(self):
@@ -132,7 +195,7 @@ class TestReadoutRows:
         assert readout_rows(run) == [("s", "—"), ("u", "—")]
         run.append(1000.0, {"s": 1.0, "u": 2.0})
         run.append(1001.0, {"s": 5.0, "u": 6.0})
-        assert readout_rows(run) == [("s", "5 A"), ("u", "6")]
+        assert shown(readout_rows(run)) == [("s", "5.000 A"), ("u", "6.000")]
 
     def test_a_nan_reading_is_a_dash(self):
         run = sweep()
@@ -143,7 +206,7 @@ class TestReadoutRows:
 class TestPosition:
     def test_where_the_sweep_is_now(self):
         run = fill(sweep(), 5)                                   # latest point (1, 1)
-        assert position_rows(run) == [("x", "1 V · 2/4"), ("y", "2 mV · 2/3")]
+        assert shown(position_rows(run)) == [("x", "1 V · 2/4"), ("y", "2 mV · 2/3")]
 
     def test_before_any_point(self):
         assert position_rows(sweep()) == [("x", "—"), ("y", "—")]
@@ -153,28 +216,26 @@ class TestPosition:
             AxisInfo("a", 0, "V", np.arange(3.0)), AxisInfo("b", 0, "V", np.arange(3.0) * 10), AxisInfo("c", 1, None, np.arange(2.0)),
         ])
         run.set_point((2, 1), {"s": 1.0})
-        assert position_rows(run) == [("a", "2 V · 3/3"), ("b", "20 V · 3/3"), ("c", "1 · 2/2")]
+        assert shown(position_rows(run)) == [("a", "2 V · 3/3"), ("b", "20 V · 3/3"), ("c", "1 · 2/2")]
+
+    def test_an_axis_keeps_one_width_and_unit_all_along(self):
+        axis = AxisInfo("v", 0, "V", np.linspace(-1, 1, 41))                    # step 0.05 V
+        run = LiveRun(run_id="r", kind="sweep", name="n", readouts=[S], axes=[axis])
+        readings = []
+        for i in (0, 20, 21, 40):
+            run.set_point((i,), {"s": 1.0})
+            readings.append(position_rows(run)[0][1])
+        assert [r.number for r in readings] == ["-1.00", " 0.00", " 0.05", " 1.00"]
+        assert {r.unit for r in readings} == {"V"} and [r.count for r in readings] == ["\u20071/41", "21/41", "22/41", "41/41"]
+
+    def test_an_axis_in_millivolts_keeps_its_prefix_and_a_positive_axis_has_no_sign_slot(self):
+        axis = AxisInfo("v", 0, "V", np.array([0.001, 0.002, 0.0105]))
+        run = LiveRun(run_id="r", kind="sweep", name="n", readouts=[S], axes=[axis])
+        run.set_point((0,), {"s": 1.0})
+        assert position_rows(run)[0][1] == Reading("\u20071.0", "mV", "1/3")         # figure space: as wide as a digit
 
     def test_a_monitor_has_no_sweep_position(self):
         assert position_rows(monitor()) == []
-
-
-class TestEvents:
-    def test_recent_events_newest_first_with_time_since_the_start(self):
-        run = monitor()
-        for i in range(10):
-            run.add_event(1000.0 + 5 * i, "Vgt", 0.1 * i)
-        rows = recent_events(run, n=3)
-        assert rows == [("00:45", "Vgt → 0.9"), ("00:40", "Vgt → 0.8"), ("00:35", "Vgt → 0.7")]
-
-    def test_none_for_sweeps_or_without_events(self):
-        assert recent_events(monitor()) == [] and recent_events(sweep()) == []
-
-    def test_odd_values_are_shown_as_text(self):
-        run = monitor()
-        run.add_event(1001.0, "RF", True)
-        run.add_event(1002.0, "mode", "fast")
-        assert recent_events(run) == [("00:02", "mode → fast"), ("00:01", "RF → True")]
 
 
 class TestSchema:

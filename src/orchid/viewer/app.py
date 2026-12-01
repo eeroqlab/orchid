@@ -13,9 +13,11 @@ the run with :func:`_viewed`.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import time
+import weakref
 from dataclasses import replace
 
 from ..plotting._themes import THEMES, build_theme_picker
@@ -25,9 +27,9 @@ from .events import (
 )
 from .figures import empty_figure, failed_figure, figure_for, payload_estimate
 from .model import (
-    _FINISHED, TIME, data_dir_parts, data_key, display_time, is_time_series, panel_summary, plot_data, shown_elapsed, slice_notes, summarize,
+    _FINISHED, TIME, data_dir_parts, data_key, display_time, elapsed_clock, is_time_series, panel_summary, plot_data, slice_notes, summarize,
 )
-from .rail import left_rail_open, position_rows, right_rail_open, progress, readout_rows, recent_events, schema_sections, stop_button
+from .rail import Reading, left_rail_open, position_rows, right_rail_open, progress, readout_rows, schema_sections, stop_button
 from .state import ViewerState
 
 __all__ = ["create_app"]
@@ -216,22 +218,36 @@ def _plots_for(client, run) -> str:
     return f"for ‘{run.name}’" if run is not None and getattr(client, "keep_runs", 0) else ""
 
 
-def _view_notice(client, viewing: _Viewing, view) -> tuple[str, str, str]:
-    """``(className, text, button label)`` of the line that says this tab is not on the live run."""
-    hidden = "lp-notice lp-view-notice vev-hidden", "", "Back to live"
+FLASH_SECONDS = 6.0     # how long a one-off message (a run let go while this tab showed it) stays at the bottom
+
+
+def _view_state(client, viewing: _Viewing, view) -> dict:
+    """What the header says about the run this tab shows: ``tag`` next to the run's name ("earlier run · 10:41"),
+    ``button`` in Stop's place ("Back to live", or "New run: <name>" once one started), and ``gone``, the name of a
+    chosen run that is no longer in memory (the tab then goes back to the live run and says so at the bottom)."""
+    quiet = {"tag": None, "button": None, "title": None, "gone": None}
     if not isinstance(view, dict) or view.get("run_id") is None:
-        return hidden
+        return quiet
     if viewing.run is None or viewing.run.run_id != view["run_id"]:
-        return "lp-notice lp-view-notice", f"‘{view.get('name', 'That run')}’ is no longer in memory; showing the live run.", "OK"
+        return {**quiet, "gone": view.get("name", "That run")}
     if viewing.live:                     # the latest run, chosen from its row: no newer run to go back to yet
-        return hidden
-    run, text = viewing.run, f"Viewing an earlier run: ‘{viewing.run.name}’"
-    if run.started:
-        text += time.strftime(", started %H:%M", time.localtime(run.started))
+        return quiet
+    run = viewing.run
+    tag = "earlier run" + (time.strftime(" · %H:%M", time.localtime(run.started)) if run.started else "")
     live = client.run
     if live is not None and live.run_id != view.get("live"):
-        return "lp-notice lp-view-notice", f"{text}. A new run started: ‘{live.name}’.", "Show it"
-    return "lp-notice lp-view-notice", f"{text}.", "Back to live"
+        return {**quiet, "tag": tag, "button": f"New run: {live.name}", "title": f"A new run started: ‘{live.name}’. Show it"}
+    return {**quiet, "tag": tag, "button": "Back to live", "title": "Show the live run"}
+
+
+def _status_detail(client, summary) -> str:
+    """The text of the panel under the header's status: why it is what it is and what to do; else where it connects."""
+    if summary.detail:
+        return summary.detail
+    url = getattr(client, "url", None)
+    if url is None:
+        return summary.label
+    return f"Connected to {url}." if client.connection == "connected" else f"Connecting to {url}…"
 
 
 def _assets_dir() -> str:
@@ -254,19 +270,28 @@ def _header(theme_name: str):
         ]),
         html.Div(className="lp-divider"),
         html.Div(className="lp-exp-block", children=[
-            html.Span("—", id="lp-run-name", className="lp-exp-name"),
+            html.Div(className="lp-exp-line", children=[
+                html.Span("—", id="lp-run-name", className="lp-exp-name"),
+                html.Span(id="lp-run-tag", className="lp-run-tag vev-hidden"),          # "earlier run · 10:41"
+            ]),
             html.Div(id="lp-data-info", className="lp-data-info"),
         ]),
         html.Div(className="lp-spacer"),
         html.Div(className="lp-meta", children=[
             html.Div([html.Div("Progress", className="lp-label"), html.Span("—", id="lp-progress-text", className="lp-mono")]),
-            html.Div([html.Div("Elapsed", className="lp-label"), html.Span("--:--", id="lp-elapsed", className="lp-mono")]),
-            html.Div(className="lp-status", children=[
-                html.Span(id="lp-dot", className="lp-dot lp-dot-mute"),
-                html.Span("Connecting…", id="lp-status-text", className="lp-status-text"),
+            html.Div([html.Div("Elapsed", className="lp-label"), html.Span("--:--", id="lp-elapsed", className="lp-mono", **{"data-clock": ""})]),
+            # the status opens a small panel with the why and what to do (instead of a banner above the plots)
+            html.Details(id="lp-status-box", className="lp-status lp-status-details", children=[
+                html.Summary(className="lp-status-summary", title="Connection details", children=[
+                    html.Span(id="lp-dot", className="lp-dot lp-dot-mute"),
+                    html.Span("Connecting…", id="lp-status-text", className="lp-status-text"),
+                    html.Span(className="lp-icon lp-icon-info lp-status-info"),
+                ]),
+                html.Div(id="lp-status-panel", className="lp-status-panel", role="status"),
             ]),
         ]),
         html.Button(_stop_children("Stop", False), id="lp-stop-btn", className="lp-btn lp-btn-stop", n_clicks=0, disabled=True),
+        html.Button("Back to live", id="lp-back-live", n_clicks=0, className="lp-btn lp-btn-back vev-hidden"),
         html.Details(className="lp-appearance", children=[
             html.Summary([
                 html.Span("Appearance", className="lp-appearance-current"),
@@ -325,21 +350,25 @@ def _left_rail(client, state: ViewerState, is_open: bool):
                 html.Div(id="lp-runs", className="lp-runs", children=_runs_list(client, _Viewing(client, client.run))),
                 html.Div(id="lp-runs-error", className="lp-rail-note lp-runs-error", role="status", **{"aria-live": "polite"}),
             ]),
-            html.Div(className="lp-left-card lp-plots-card", children=[
-                html.Div(className="lp-left-section", children=[
-                    head("Plots", html.Span(_plots_for(client, client.run), id="lp-plots-for", className="lp-group-right lp-plots-for")),
-                    html.Button([_icon("plus"), "Add plot"], id="lp-add", className="lp-btn lp-btn-primary lp-left-add", n_clicks=0),
-                    html.Div(id="lp-plot-list", className="lp-plot-list", children=_plot_list(client.run, state)),
-                ]),
-                html.Div(id="lp-builder", className="lp-builder", children=[]),
-                html.Div(className="lp-left-section", children=[
-                    head("Layout"),
-                    dcc.RadioItems(
-                        id="lp-columns", value=state.columns, inline=True, className="lp-columns",
-                        options=[{"label": "1 column", "value": 1}, {"label": "2 columns", "value": 2}],
-                        labelClassName="lp-columns-label", inputClassName="lp-sr-radio",
-                    ),
-                    html.Button("Reset layout", id="lp-reset", className="lp-btn lp-btn-ghost lp-left-reset", n_clicks=0),
+            html.Div(className="lp-left-card lp-plots-card", **{"data-card": "plots"}, children=[
+                _fold_head("plots", "Plots", "lp-plots-body", folded=False,
+                           right=html.Span(_plots_for(client, client.run), id="lp-plots-for", className="lp-group-right lp-plots-for")),
+                html.Div(id="lp-plots-body", className="lp-card-body lp-plots-body", children=[
+                    html.Div(id="lp-plot-notes", className="lp-plot-notes", role="status"),     # saved plots left out, saving failed
+                    html.Div(className="lp-left-section", children=[
+                        html.Button([_icon("plus"), "Add plot"], id="lp-add", className="lp-btn lp-btn-primary lp-left-add", n_clicks=0),
+                        html.Div(id="lp-plot-list", className="lp-plot-list", children=_plot_list(client.run, state)),
+                    ]),
+                    html.Div(id="lp-builder", className="lp-builder", children=[]),
+                    html.Div(className="lp-left-section", children=[
+                        head("Layout"),
+                        dcc.RadioItems(
+                            id="lp-columns", value=state.columns, inline=True, className="lp-columns",
+                            options=[{"label": "1 column", "value": 1}, {"label": "2 columns", "value": 2}],
+                            labelClassName="lp-columns-label", inputClassName="lp-sr-radio",
+                        ),
+                        html.Button("Reset layout", id="lp-reset", className="lp-btn lp-btn-ghost lp-left-reset", n_clicks=0),
+                    ]),
                 ]),
             ]),
         ]),
@@ -372,7 +401,7 @@ def _panel_divs(run, state: ViewerState):
 
     panels = state.panels_for(run)
     if not panels:
-        text = ("Waiting for a run…" if run is None else
+        text = ("Waiting for a run… The status at the top right says whether the viewer is connected." if run is None else
                 "No plots. Click ＋ Add plot, or Reset layout for the default plots.")
         return [html.Div(text, className="lp-empty")]
     return [
@@ -438,9 +467,11 @@ def _builder_children(run, draft):
         html.Div(className="lp-builder-fields", children=fields),
         html.Div(draft["error"], className="lp-builder-error") if draft.get("error") else None,
         html.Div(className="lp-builder-buttons", children=[
-            html.Button("Apply" if editing else "Add", id={"type": "lp-bbtn", "name": "apply"}, n_clicks=0,
-                        className="lp-btn lp-btn-primary"),
-            html.Button("Cancel", id={"type": "lp-bbtn", "name": "cancel"}, n_clicks=0, className="lp-btn lp-btn-ghost"),
+            html.Button([_icon("check"), "Applied"] if draft.get("applied") else "Apply" if editing else "Add",
+                        id={"type": "lp-bbtn", "name": "apply"}, n_clicks=0, className="lp-btn lp-btn-primary"),
+            # editing applies each change at once, so leaving the form discards nothing: Close
+            html.Button("Close" if editing else "Cancel", id={"type": "lp-bbtn", "name": "cancel"}, n_clicks=0,
+                        className="lp-btn lp-btn-ghost"),
         ]),
     ])]
 
@@ -449,33 +480,65 @@ def _stop_class(done: bool) -> str:
     return "lp-btn lp-btn-stop" + (" lp-btn-stop-done" if done else "")
 
 
-def _rail_views(run, tab: str) -> tuple[str, str, str]:
-    """Class names for the rail's tab switch, Info part and Events part: sweeps show Info only; monitors have both."""
-    if run is None or run.kind != "monitor":
-        return "lp-rail-tabs vev-hidden", "lp-rail-info", "vev-panel vev-hidden"
-    return ("lp-rail-tabs", "lp-rail-info" + (" vev-hidden" if tab == "events" else ""),
-            "vev-panel" + ("" if tab == "events" else " vev-hidden"))
+def _events_class(run) -> str:
+    """The Events card is for monitors only (sweeps have no events)."""
+    return "lp-rail-card lp-events-card" + ("" if run is not None and run.kind == "monitor" else " vev-hidden")
 
 
-def _default_tab(run) -> str:
-    return "events" if run is not None and run.kind == "monitor" else "info"
-
-
-def _kv(key: str, value: str):
+def _fold_head(key: str, title: str, body_id: str, folded: bool, right=None):
+    """The title row of a card that folds: one button (title, an optional note on the right, a chevron). The page
+    script folds the card and remembers it in the browser (assets/viewer.js, data-card)."""
     from dash import html
 
-    return html.Div(className="lp-kv", children=[html.Span(key, className="lp-kv-k", title=key), html.Span(value, className="lp-kv-v")])
+    return html.Button(className="lp-group-head lp-card-fold", n_clicks=0, title=f"Show or hide {title}",
+                       **{"aria-expanded": "false" if folded else "true", "aria-controls": body_id}, children=[
+                           html.Span(title, className="lp-group-title"),
+                           html.Span(className="lp-card-fold-right", children=[*([right] if right is not None else []),
+                                                                                  _icon("chevron")]),
+                       ])
 
 
-def _group(title: str, rows, right: str | None = None):
+def _kv(key: str, value):
+    """A row of the rail: a name and a value. A :class:`Reading` gets its number, unit and count in separate columns
+    that keep their width, so the digits stay put as the value changes."""
     from dash import html
 
-    head = [html.Span(title, className="lp-group-title")] + ([html.Span(right, className="lp-group-right")] if right else [])
-    return html.Div([html.Div(head, className="lp-group-head"), *[_kv(k, v) for k, v in rows]])
+    if isinstance(value, Reading):
+        number = value.number
+        signed = number[:1] in (" ", "-")                    # the sign has its own 1ch slot
+        parts = [html.Span(number[0] if signed else "", className="lp-reading-sign"),
+                 html.Span(number[1:] if signed else number, className="lp-reading-num"),
+                 html.Span(value.unit, className="lp-reading-unit"),
+                 html.Span(value.count, className="lp-reading-count")]          # always four: they are grid columns
+        shown = html.Span(parts, className="lp-kv-v lp-reading", title=str(value))
+    else:
+        shown = html.Span(value, className="lp-kv-v")
+    return html.Div(className="lp-kv", children=[html.Span(key, className="lp-kv-k", title=key), shown])
+
+
+_RANGES: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()     # run -> {readout: range}; goes with the run
+
+
+def _group(title: str, rows, right: str | None = None, sub: bool = False, action=None, note=None):
+    """A titled group of rows. ``sub``: a small label inside a card (Controllers, Readouts) instead of a ruled title,
+    with an optional ``action`` (a button) at its end and a ``note`` under it. A group of readings is one grid (name |
+    sign | number | unit | count), so its rows share column widths and their numbers line up, whatever the units and
+    counts of the other rows."""
+    from dash import html
+
+    if sub:
+        head = html.Div(className="lp-label lp-rail-sub", children=[html.Span(title), *([action] if action is not None else [])])
+    else:
+        head = html.Div([html.Span(title, className="lp-group-title")] + ([html.Span(right, className="lp-group-right")] if right else []),
+                        className="lp-group-head")
+    readings = any(isinstance(v, Reading) for _, v in rows)
+    body = [html.Div(note, className="lp-rail-note")] if note else []
+    return html.Div([head, *body, *[_kv(k, v) for k, v in rows]], className="lp-readings" if readings else None)
 
 
 def _rail_live(run, state: ViewerState):
-    """The part of the rail that changes with the data: where the sweep is, the latest values, recent events."""
+    """The Now card's values, which change with the data: where a sweep's controllers are, and the latest value of
+    each scalar readout (with Choose, which opens the readout choice under them)."""
     from dash import html
 
     if run is None:
@@ -483,39 +546,37 @@ def _rail_live(run, state: ViewerState):
     groups = []
     position = position_rows(run)
     if position:
-        groups.append(_group("Now", position))
-    rows = readout_rows(run, state.hidden_for(run))
-    if rows:
-        groups.append(_group("Readouts", rows))
-    elif any(info.kind == "scalar" for info in run.readouts.values()):
-        groups.append(html.Div("All scalar readouts are hidden.", className="lp-rail-note"))
-    events = recent_events(run)
-    if events:
-        groups.append(_group("Recent events", events))
+        groups.append(_group("Controllers", position, sub=True))
+    if any(info.kind == "scalar" for info in run.readouts.values()):
+        choose = html.Button("Choose", id="lp-readouts-choose", n_clicks=0, className="lp-link-btn",
+                             title="Choose the readouts shown", **{"aria-controls": "lp-rail-choose"})
+        rows = readout_rows(run, state.hidden_for(run), _RANGES.setdefault(run, {}))
+        groups.append(_group("Readouts", rows, sub=True, action=choose,
+                             note=None if rows else "All scalar readouts are hidden."))
     return groups
 
 
 def _rail_static(run, state: ViewerState):
-    """The part of the rail that only changes with the run: the measurement schema and the readout choice."""
-    from dash import dcc, html
-
+    """The Schema card's body, which only changes with the run: the measurement schema."""
     if run is None:
         return []
-    scalars = [info.name for info in run.readouts.values() if info.kind == "scalar"]
+    return [_group(title, rows) for title, rows in schema_sections(run)]
+
+
+def _readout_chooser(run, state: ViewerState):
+    """The readout choice in the Now card (opened by Choose): a checkbox per scalar readout."""
+    from dash import dcc, html
+
+    scalars = [info.name for info in run.readouts.values() if info.kind == "scalar"] if run is not None else []
+    if not scalars:
+        return []
     hidden = set(state.hidden_for(run))
-    parts = [html.Details(className="lp-rail-details", open=True, children=[
-        html.Summary("Measurement"),
-        *[_group(title, rows) for title, rows in schema_sections(run)],
-    ])]
-    if scalars:
-        parts.append(html.Details(className="lp-rail-details", children=[
-            html.Summary("Choose readouts shown"),
-            dcc.Checklist(id="lp-rail-show", options=[{"label": n, "value": n} for n in scalars],
-                          value=[n for n in scalars if n not in hidden], className="lp-rail-show",
-                          labelClassName="lp-rail-show-label"),
-            html.Div(id="lp-rail-sink", style={"display": "none"}),
-        ]))
-    return parts
+    return [
+        dcc.Checklist(id="lp-rail-show", options=[{"label": n, "value": n} for n in scalars],
+                      value=[n for n in scalars if n not in hidden], className="lp-rail-show",
+                      labelClassName="lp-rail-show-label"),
+        html.Div(id="lp-rail-sink", style={"display": "none"}),
+    ]
 
 
 def create_app(client, theme: str = "orchid", *, state: ViewerState | None = None):
@@ -542,11 +603,7 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
             _header(theme),
             html.Div(className="lp-main", children=[
                 html.Div(className="lp-progress", children=[html.Div(id="lp-progress-fill", className="lp-progress-fill")]),
-                html.Div(id="lp-notice-slot"),
-                html.Div(id="lp-view-notice", className="lp-notice lp-view-notice vev-hidden", children=[
-                    html.Span(id="lp-view-text", className="lp-view-text"),
-                    html.Button("Back to live", id="lp-back-live", n_clicks=0, className="lp-btn lp-btn-sm"),
-                ]),
+                html.Div(id="lp-flash", className="lp-toast lp-flash vev-hidden", role="status", **{"aria-live": "polite"}),
                 html.Div(id="lp-toast", className="lp-toast vev-hidden", role="status", **{"aria-live": "polite"}, children=[
                     html.Span(id="lp-toast-text", className="lp-toast-text"),
                     html.Button("Undo", id="lp-undo-btn", n_clicks=0, className="lp-btn lp-btn-sm"),
@@ -559,24 +616,26 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
                         html.Button(_right_toggle_children(True), id="lp-right-toggle", className="lp-left-toggle lp-right-toggle",
                                     n_clicks=0, title="Show or hide the run details",
                                     **{"aria-label": "Show or hide the run details"}),
-                        html.Div(id="lp-rail-tabs", className=_rail_views(client.run, _default_tab(client.run))[0], children=[
-                            dcc.RadioItems(
-                                id="lp-rail-tab", value=_default_tab(client.run), className="lp-columns",
-                                options=[{"label": "Info", "value": "info"}, {"label": "Events", "value": "events"}],
-                                labelClassName="lp-columns-label", inputClassName="lp-sr-radio",
-                            ),
-                        ]),
-                        html.Div(id="lp-rail-info", className=_rail_views(client.run, _default_tab(client.run))[1], children=[
+                        html.Div(className="lp-rail-card lp-now-card", children=[
+                            html.Div(className="lp-group-head", children=[html.Span("Now", className="lp-group-title")]),
                             html.Div(id="lp-rail-live", className="lp-rail-live", children=_rail_live(client.run, state)),
-                            html.Div(id="lp-rail-static", className="lp-rail-static", children=_rail_static(client.run, state)),
+                            html.Div(id="lp-rail-choose", className="lp-rail-choose", **{"data-open": "false"},
+                                     children=_readout_chooser(client.run, state)),
                         ]),
-                        events_ui.events_panel(_rail_views(client.run, _default_tab(client.run))[2]),
+                        html.Div(className="lp-rail-card lp-schema-card", **{"data-card": "schema", "data-folded": "true"}, children=[
+                            _fold_head("schema", "Schema", "lp-rail-static", folded=True),
+                            html.Div(id="lp-rail-static", className="lp-card-body lp-rail-static", children=_rail_static(client.run, state)),
+                        ]),
+                        events_ui.events_card(_events_class(client.run), _fold_head(
+                            "events", "Events", "lp-events-body", folded=False,
+                            right=html.Span("0 entries", id="vev-count", className="vev-count"))),
                     ]),
                 ]),
             ]),
             dcc.Interval(id="lp-poll", interval=POLL_MS, n_intervals=0),
             dcc.Store(id="lp-structure", data=_signature(client.run, state)),
             dcc.Store(id="lp-view", data=None),               # the run this tab shows: None for the live run
+            dcc.Store(id="lp-flash-data", data=None),         # {"text", "until"}: a one-off message for this tab
             dcc.Store(id="lp-runs-seen", data=None),
             dcc.Store(id="lp-seen", data=None),
             dcc.Store(id="lp-rail-seen", data=None),
@@ -603,8 +662,9 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
     # ── header and notices ────────────────────────────────────────────
 
     @app.callback(
-        Output("lp-run-name", "children"), Output("lp-data-info", "children"), Output("lp-elapsed", "children"),
-        Output("lp-dot", "className"), Output("lp-status-text", "children"), Output("lp-notice-slot", "children"),
+        Output("lp-run-name", "children"), Output("lp-data-info", "children"), Output("lp-elapsed", "data-clock"),
+        Output("lp-dot", "className"), Output("lp-status-text", "children"), Output("lp-status-panel", "children"),
+        Output("lp-status-box", "className"), Output("lp-plot-notes", "children"),
         Output("lp-progress-text", "children"), Output("lp-progress-fill", "style"), Output("lp-progress-fill", "className"),
         Output("lp-stop-btn", "children"), Output("lp-stop-btn", "disabled"), Output("lp-stop-btn", "className"),
         Input("lp-poll", "n_intervals"), State("lp-view", "data"),
@@ -623,20 +683,21 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
             info = [html.Span("not saving", className="lp-data-nosave")]
         else:
             info = [html.Span(parts[0], className="lp-data-dir"), html.Span(parts[1], className="lp-data-id")]
-        notices = []
-        if summary.detail:
-            notices.append(html.Div(summary.detail, className="lp-notice" + (" lp-notice-err" if summary.dot == "err" else "")))
-        notices += [html.Div(note, className="lp-notice") for note in state.notes_for(run)]
+        notes = [html.Div(note, className="lp-rail-note") for note in state.notes_for(run)]
         if state.error:
-            notices.append(html.Div(state.error, className="lp-notice lp-notice-err"))
+            notes.append(html.Div(state.error, className="lp-rail-note lp-plot-note-err"))
+        status_class = "lp-status lp-status-details" + (" lp-status-alert" if summary.detail else "")
         prog = progress(run, display_time(viewing))
         fraction = prog.fraction if prog is not None and prog.fraction is not None else 0.0
         fill_class = "lp-progress-fill" + (" lp-progress-err" if run is not None and run.status in ("error", "interrupted") else "")
         stop_label, stop_disabled, stop_done = stop_button(client, state.stop_requested)
-        elapsed = shown_elapsed(viewing) if viewing.live or run.status is not None else "--:--"
+        clock = elapsed_clock(viewing)              # the page counts the seconds itself (assets/viewer.js)
+        if run is not None and not viewing.live and run.status is None:
+            clock = {**clock, "start": None}        # an earlier run that ended without a word: its length is unknown
+        elapsed = json.dumps(clock)
         return (
             run.name if run is not None else "—", info, elapsed,
-            f"lp-dot lp-dot-{summary.dot}", summary.label, notices,
+            f"lp-dot lp-dot-{summary.dot}", summary.label, _status_detail(client, summary), status_class, notes,
             prog.text if prog is not None else "—", {"transform": f"scaleX({fraction:.4f})"}, fill_class,
             _stop_children(stop_label, stop_done), stop_disabled,
             _stop_class(stop_done) + ("" if viewing.live else " vev-hidden"),     # Stop is for the live run only
@@ -659,7 +720,7 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
     @app.callback(
         Output("lp-plots", "children"), Output("lp-plots", "className"), Output("lp-structure", "data"),
         Output("lp-columns", "value"), Output("lp-rail", "className"), Output("lp-rail-static", "children"),
-        Output("lp-rail-tab", "value"), Output("lp-plot-list", "children"), Output("lp-plots-for", "children"),
+        Output("lp-rail-choose", "children"), Output("lp-plot-list", "children"), Output("lp-plots-for", "children"),
         Input("lp-poll", "n_intervals"), Input("lp-tick", "data"), State("lp-structure", "data"), State("lp-view", "data"),
     )
     def refresh_structure(_, __, shown, view=None):
@@ -670,7 +731,7 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
             return (no_update,) * 9
         columns = state.columns_for(run)
         return (_panel_divs(run, state), f"lp-plots-grid lp-cols-{columns}", signature, columns,
-                "lp-rail" if run is not None else "", _rail_static(run, state), _default_tab(run),
+                "lp-rail" if run is not None else "", _rail_static(run, state), _readout_chooser(run, state),
                 _plot_list(run, state), _plots_for(client, run))
 
     @app.callback(
@@ -709,12 +770,9 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
             return no_update
         return "collapsed" if right_rail_open(preference, width) else "open"
 
-    @app.callback(
-        Output("lp-rail-tabs", "className"), Output("lp-rail-info", "className"), Output("lp-rail-events", "className"),
-        Input("lp-rail-tab", "value"), Input("lp-structure", "data"), State("lp-view", "data"),
-    )
-    def show_rail_tab(tab, _, view=None):
-        return _rail_views(_viewed(client, state, view).run, tab)
+    @app.callback(Output("lp-rail-events", "className"), Input("lp-structure", "data"), State("lp-view", "data"))
+    def show_events_card(_, view=None):
+        return _events_class(_viewed(client, state, view).run)
 
     @app.callback(
         Output("lp-rail-live", "children"), Output("lp-rail-seen", "data"),
@@ -909,7 +967,9 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
             if kind == "lp-field":
                 if draft is None or draft.get("kind") is None or value is None:
                     return no_update, no_update
-                return builder.change_field(run, draft, trigger["name"], value), no_update
+                new = builder.change_field(run, draft, trigger["name"], value)
+                same = {k: v for k, v in draft.items() if k not in ("error", "applied")}
+                return (no_update if new == same and draft.get("applied") else new), no_update   # a rebuilt form re-sends its values
             if kind == "lp-bbtn":
                 if not value:
                     return no_update, no_update
@@ -917,9 +977,9 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
                     return None, no_update
                 if draft["target"] == "new":
                     state.add(**builder.draft_args(draft), run=run)
-                else:
-                    state.update(draft["target"], **builder.draft_args(draft), run=run)
-                return None, tick
+                    return None, tick
+                panel = state.update(draft["target"], **builder.draft_args(draft), run=run)
+                return {**builder.draft_for(run, panel), "applied": True}, tick     # the form stays for the next change
         except (ValueError, KeyError) as exc:
             if draft is not None and draft.get("target") != "none":
                 return {**draft, "error": str(exc.args[0]) if isinstance(exc, KeyError) else str(exc)}, no_update
@@ -1010,12 +1070,31 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
         return (tick or 0) + 1, ""
 
     @app.callback(
-        Output("lp-view-notice", "className"), Output("lp-view-text", "children"), Output("lp-back-live", "children"),
-        Input("lp-poll", "n_intervals"), Input("lp-view", "data"),
+        Output("lp-run-tag", "children"), Output("lp-run-tag", "className"),
+        Output("lp-back-live", "children"), Output("lp-back-live", "className"), Output("lp-back-live", "title"),
+        Output("lp-flash", "children"), Output("lp-flash", "className"),
+        Output("lp-view", "data", allow_duplicate=True), Output("lp-flash-data", "data"),
+        Input("lp-poll", "n_intervals"), Input("lp-view", "data"), State("lp-flash-data", "data"),
+        prevent_initial_call="initial_duplicate",
     )
-    def show_view_notice(_, view):
-        cls, text, label = _view_notice(client, _viewed(client, state, view), view)
-        return cls, text, label
+    def show_view_state(_, view, flash):
+        """The header says which run this tab shows (a tag, and Back to live in Stop's place); a chosen run that
+        was let go sends the tab back to live with a short message at the bottom. Nothing above the plots moves."""
+        said = _view_state(client, _viewed(client, state, view), view)
+        now = time.time()
+        new_view, new_flash = no_update, no_update
+        if said["gone"]:
+            new_view = None
+            flash = {"text": f"‘{said['gone']}’ is no longer in memory; showing the live run.", "until": now + FLASH_SECONDS}
+            new_flash = flash
+        showing = isinstance(flash, dict) and now < float(flash.get("until", 0))
+        return (
+            said["tag"] or "", "lp-run-tag" + ("" if said["tag"] else " vev-hidden"),
+            said["button"] or "Back to live", "lp-btn lp-btn-back" + ("" if said["button"] else " vev-hidden"),
+            said["title"] or "",
+            flash["text"] if showing else "", "lp-toast lp-flash" + ("" if showing else " vev-hidden"),
+            new_view, new_flash,
+        )
 
     # ── sliders ───────────────────────────────────────────────────────
 

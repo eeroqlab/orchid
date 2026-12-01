@@ -473,3 +473,60 @@ Layouts saved before are translated when loaded.
     belongs to refresh_structure. The Appearance menu (a <details>) now closes when a press or the keyboard focus lands
     outside it, and on Esc (focus back on its summary; Esc then no longer also clears the event selection).
     tests/test_viewer_app.py, test_viewer_rail.py; docs (tour).
+20. viewer: steadier header motion (viewer/model.py, rail.py, app.py, assets/viewer.js, viewer.css)
+    The elapsed clock is counted in the browser: refresh_header sends {start, end, now} as the span's data-clock
+    (model.elapsed_clock; end is the run's end, or the last update while disconnected; now corrects a browser clock
+    that differs), and viewer.js shows the time since start, moving on just after each whole second instead of at
+    whichever poll comes next (visible ticks were 0.5 to 1.5 s apart). The progress bar's transition is linear over
+    one poll (0.5 s) instead of a 0.4 s ease-out, so it glides instead of rushing and stopping; when it would go back
+    (a new run) it jumps; no transition with prefers-reduced-motion. Time left: the run's own pace is used from 3
+    points and 3 seconds on (rail.PACE_MIN_POINTS / PACE_MIN_SECONDS; was 2 points), the procedure's estimate before
+    that, and above a minute it is shown to 5 s. tests/test_viewer_model.py, test_viewer_rail.py; docs (Header).
+21. viewer: rail readings that do not move sideways (viewer/rail.py, app.py, assets/viewer.css)
+    The Now and Readouts values were right-aligned text whose length changed (trailing zeros dropped by .4g, a sign
+    appearing, mV <-> V, 1.235e+04, 5/41 -> 12/41), so the digits jumped sideways. rail.Reading(number, unit, count)
+    and format_reading(): a sign slot, four significant digits with trailing zeros, padded to the range's width; the
+    unit (with an SI prefix; "nA" is re-prefixed like "A") in its own 3ch column, the count padded to the total's
+    width; the digits are padded with figure spaces (U+2007, as wide as a digit) and the sign gets its own 1ch slot,
+    because the theme "mono" fonts are not all monospaced (orchid's is Helvetica Neue with tabular digits, where a
+    space is half a digit wide); the page renders sign, number, unit and count as spans in an inline-flex. Readout units follow
+    the value with hysteresis (next_range: up at once, down only below SWITCH_DOWN = 0.1 of the range; 0.95 was tried first and a scan whose current wandered between 0.4 and 1.1 nA still flipped pA <-> nA), remembered
+    per run and readout in a WeakKeyDictionary (freed with the run). Sweep axes are formatted once for the whole axis
+    (_axis_reading: the largest value picks the unit, the fewest decimals that show every setpoint exactly, a sign
+    slot only if the axis has negative values). format_value is unchanged for the other places (plots, events,
+    schema). tests/test_viewer_rail.py (TestReadings, TestPosition); docs (Readings that stay still).
+22. viewer: readings in a group line up (viewer/app.py, assets/viewer.css)
+    Each reading kept its own width, but rows were right-aligned one by one, so a row with a longer count (12/101 vs
+    7/41) or unit sat further left. A group of readings (Now, Readouts) is now one CSS grid, name | sign | number |
+    unit | count, its rows sharing the columns through subgrid (the reading's spans are grid items via display:
+    contents, always four of them, empty when there is no sign or count); a dash before the first point spans the
+    value columns. tests/test_viewer_app.py.
+23. viewer: the right rail is three cards, like the left rail (viewer/app.py, events_ui.py, rail.py,
+    assets/viewer.css, viewer.js)
+    Now (always open: Controllers, a sweep's axes; Readouts, with Choose opening the readout checklist inside the
+    card), Schema (folded at first) and Events (monitors only, open at first, taking the rail's remaining height with
+    its list scrolling). The Info | Events tab switch is gone (lp-rail-tab, _rail_views, _default_tab), and so are
+    the Recent events in the rail (the Events card has the full log; rail.recent_events removed) and the old
+    "Measurement" / "Choose readouts shown" disclosures. A card folds from its whole title row (a button with a
+    chevron, aria-expanded); viewer.js sets data-folded on the card and remembers it per card in localStorage
+    (orchid.card.<key>). events_ui.events_panel became events_card (the count moved to the card's title row).
+    Open, the rail is a transparent column of cards (vitsoe: borderless cards with hairlines between them); folded it
+    is the 44 px strip as before. tests/test_viewer_app.py; docs (tour, Events card).
+24. viewer: the edit form stays open after Apply; the Plots card folds (viewer/app.py, builder.py,
+    assets/viewer.css, viewer.js)
+    Apply on an edited plot updates it and returns the plot's own draft marked applied (the button reads "✓ Applied",
+    the other one "Close" since every change is applied at once), so the next change needs no new Edit; a field
+    change drops the mark (builder.change_field), and a rebuilt form re-sending the same values changes nothing.
+    Add still closes the form. The Plots card has the same fold title row as Schema and Events (data-card="plots",
+    remembered per browser); opening the form (Add plot, Edit) unfolds it, without changing the remembered choice.
+    tests/test_viewer_app.py; docs (Building your own plots).
+25. viewer: no banners above the plots (viewer/app.py, assets/viewer.css, viewer.js)
+    The connection notice and the "Viewing an earlier run" line were inserted between the header and the plots, so
+    the plots and both rails jumped down and up as they came and went. Each message now lives where its subject is:
+    an earlier run gets a tag after the run's name in the header ("earlier run · 10:41") and Back to live (or "New
+    run: <name>") in Stop's place (app._view_state); the connection's why-and-what-to-do is a panel under the
+    header's status (a <details>, closed by an outside click or Esc like Appearance; an ⓘ shows when there is
+    something to read; otherwise it says where it connects); saved plots left out and a layout that could not be
+    saved are notes at the top of the Plots card; a chosen run that was let go sends the tab back to live with a
+    short message at the bottom (lp-flash, FLASH_SECONDS = 6, per tab). lp-notice-slot, lp-view-notice and the
+    .lp-notice styles are gone. tests/test_viewer_runs.py, test_viewer_app.py; docs.

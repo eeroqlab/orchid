@@ -90,7 +90,7 @@ def change_field(run, draft: dict, name: str, value) -> dict:
     consistent. A new readout starts from its own default axes. Choosing for x what y shows (or the other way
     round) swaps the two. ``index_x`` / ``index_y`` take
     the value of a checkbox list: ticked when it is not empty."""
-    new = {k: v for k, v in draft.items() if k != "error"}
+    new = {k: v for k, v in draft.items() if k not in ("error", "applied")}      # a change is not applied yet
     info = _info(run, new)
     if name == "kind":
         if value in kinds_for(run):

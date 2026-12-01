@@ -92,6 +92,23 @@ def shown_elapsed(client, now: float | None = None) -> str:
     return elapsed_text(client.run, display_time(client, now))
 
 
+def elapsed_clock(client, now: float | None = None) -> dict:
+    """What the page's clock needs to count the header's elapsed time by itself, once a second: when the run
+    started (None: show ``--:--``), when the count stops (the run's end, or the last update while the connection is
+    lost; None while it runs), and the server's time now (so a browser clock that differs does not matter)."""
+    run = client.run
+    now = time.time() if now is None else now
+    if run is None or run.started is None:
+        return {"start": None, "end": None, "now": now}
+    if run.status is not None and run.finished is not None:
+        end = run.finished
+    elif client.connection != "connected" and getattr(client, "last_update", None):
+        end = client.last_update
+    else:
+        end = None
+    return {"start": run.started, "end": end, "now": now}
+
+
 def data_dir_parts(data_dir: str | None, home: str | None = None):
     """``(parent, leaf)`` of the run's folder with the home folder as ``~``; ``"not saving"`` for an empty
     path (nothing is written); None when unknown."""

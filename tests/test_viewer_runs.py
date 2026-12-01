@@ -12,7 +12,7 @@ import pytest
 from orchid.endpoint.client import LiveClient
 from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo
 from orchid.plotting._themes import THEMES
-from orchid.viewer.app import _runs_list, _view_notice, _viewed, create_app
+from orchid.viewer.app import _runs_list, _view_state, _viewed, create_app
 from orchid.viewer.figures import figure_for
 from orchid.viewer.layout import LayoutStore
 from orchid.viewer.state import ViewerState
@@ -388,11 +388,11 @@ class TestChoosingARun:
         finish(client)                                          # r2 ends: it moves from Live to Recent
         view = pick(app, "r2")["lp-view"]["data"]
         assert view == {"run_id": "r2", "name": "scan", "live": "r2"}
-        assert "vev-hidden" in _view_notice(client, _viewed(client, state, view), view)[0]   # nothing newer yet
+        assert _view_state(client, _viewed(client, state, view), view)["tag"] is None       # nothing newer yet
         start(client, make_run("r3", name="next"))
         assert _viewed(client, state, view).run.run_id == "r2"                                # stays put
-        assert _view_notice(client, _viewed(client, state, view), view)[1:] == (
-            "Viewing an earlier run: ‘scan’, " + time.strftime("started %H:%M", time.localtime(1.0)) + ". A new run started: ‘next’.", "Show it")
+        said = _view_state(client, _viewed(client, state, view), view)
+        assert said["tag"] == "earlier run · " + time.strftime("%H:%M", time.localtime(1.0)) and said["button"] == "New run: next"
         assert _viewed(client, state, None).run.run_id == "r3"                                # a tab on Live follows
 
     def test_back_to_live(self, tmp_path):
@@ -402,23 +402,38 @@ class TestChoosingARun:
         assert pick(app, "live", view=view)["lp-view"]["data"] is None
         assert pick(app, "live") == {}                                        # already live: nothing changes
 
-    def test_the_notice_says_which_run_and_when_a_new_one_starts(self, tmp_path):
+    def test_the_header_says_which_run_and_when_a_new_one_starts(self, tmp_path):
         client, state, app = self.setup(tmp_path)
         view = {"run_id": "r1", "name": "old scan", "live": "r2"}
-        cls, text, label = _view_notice(client, _viewed(client, state, view), view)
-        assert "vev-hidden" not in cls and text.startswith("Viewing an earlier run: ‘old scan’") and label == "Back to live"
+        said = _view_state(client, _viewed(client, state, view), view)
+        assert said["tag"].startswith("earlier run · ") and said["button"] == "Back to live" and said["gone"] is None
         client.keep("r1")                                                   # else the next run pushes it out
         start(client, make_run("r3", name="next"))
-        cls, text, label = _view_notice(client, _viewed(client, state, view), view)
-        assert text.endswith("A new run started: ‘next’.") and label == "Show it"
-        assert "vev-hidden" in _view_notice(client, _viewed(client, state, None), None)[0]
+        said = _view_state(client, _viewed(client, state, view), view)
+        assert said["button"] == "New run: next" and "A new run started" in said["title"]
+        assert _view_state(client, _viewed(client, state, None), None) == {"tag": None, "button": None, "title": None, "gone": None}
 
-    def test_a_run_no_longer_in_memory_falls_back_to_live_and_says_so(self, tmp_path):
+    def test_the_page_shows_the_tag_and_back_to_live_in_the_header(self, tmp_path):
+        client, state, app = self.setup(tmp_path)
+        view = {"run_id": "r1", "name": "old scan", "live": "r2"}
+        reply = call(app, "lp-run-tag", [("lp-poll", "n_intervals", 1), ("lp-view", "data", view)], [("lp-flash-data", "data", None)])
+        assert reply["lp-run-tag"]["className"] == "lp-run-tag" and reply["lp-back-live"]["className"] == "lp-btn lp-btn-back"
+        assert reply["lp-back-live"]["children"] == "Back to live" and "vev-hidden" in reply["lp-flash"]["className"]
+        live = call(app, "lp-run-tag", [("lp-poll", "n_intervals", 1), ("lp-view", "data", None)], [("lp-flash-data", "data", None)])
+        assert "vev-hidden" in live["lp-run-tag"]["className"] and "vev-hidden" in live["lp-back-live"]["className"]
+
+    def test_a_run_no_longer_in_memory_falls_back_to_live_and_says_so_at_the_bottom(self, tmp_path):
         client, state, app = self.setup(tmp_path)
         view = {"run_id": "gone", "name": "vna", "live": "r2"}
         assert _viewed(client, state, view).run is client.run
-        cls, text, label = _view_notice(client, _viewed(client, state, view), view)
-        assert text == "‘vna’ is no longer in memory; showing the live run." and label == "OK"
+        assert _view_state(client, _viewed(client, state, view), view)["gone"] == "vna"
+        reply = call(app, "lp-run-tag", [("lp-poll", "n_intervals", 1), ("lp-view", "data", view)], [("lp-flash-data", "data", None)])
+        assert reply["lp-view"]["data"] is None                                               # back to live
+        assert reply["lp-flash"]["children"] == "‘vna’ is no longer in memory; showing the live run."
+        assert reply["lp-flash"]["className"] == "lp-toast lp-flash" and reply["lp-flash-data"]["data"]["until"] > time.time()
+        later = call(app, "lp-run-tag", [("lp-poll", "n_intervals", 2), ("lp-view", "data", None)],
+                     [("lp-flash-data", "data", {"text": "x", "until": time.time() - 1})])
+        assert "vev-hidden" in later["lp-flash"]["className"]                                 # gone by itself
 
     def test_edits_on_an_earlier_run_go_to_its_plots(self, tmp_path):
         client, state, app = self.setup(tmp_path)

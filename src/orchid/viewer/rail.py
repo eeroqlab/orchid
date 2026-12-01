@@ -1,5 +1,5 @@
 """What the rail and the header's run controls show, decided without web code: progress and time left, the
-latest value of each scalar readout, where a sweep is now, recent events, the measurement schema, and the
+latest value of each scalar readout, where a sweep is now, the measurement schema, and the
 state of the Stop button. Everything is a plain function of a :class:`LiveRun`.
 """
 
@@ -14,7 +14,7 @@ import numpy as np
 from ..endpoint.state import LiveRun
 
 __all__ = [
-    "LEFT_RAIL_MIN_WIDTH", "Progress", "format_duration", "format_value", "left_rail_open", "position_rows", "progress", "readout_rows", "recent_events",
+    "LEFT_RAIL_MIN_WIDTH", "Progress", "Reading", "format_duration", "format_reading", "format_value", "left_rail_open", "position_rows", "progress", "readout_rows",
     "schema_sections", "stop_button",
 ]
 
@@ -51,8 +51,111 @@ def format_value(value, unit=None) -> str:
     return f"{text} {unit}" if unit else text
 
 
-def _clock(seconds: float | None) -> str:
-    return format_duration(seconds) if seconds is not None else DASH
+# ── readings: numbers that change in place without moving sideways ──
+
+@dataclass(frozen=True)
+class Reading:
+    """A value as the rail shows it, in columns that keep their width as the value changes: ``number`` (an optional
+    sign slot, " " or "-", then the digits padded with figure spaces, which are as wide as a digit in any font),
+    ``unit`` (with its SI prefix) and, for a sweep axis, ``count`` (``"\u20073/41"``, padded to the width of the
+    total)."""
+
+    number: str
+    unit: str = ""
+    count: str = ""
+
+    def __str__(self) -> str:
+        text = " ".join(part for part in (self.number.strip(), self.unit) if part)
+        return f"{text} · {self.count.strip()}" if self.count else text
+
+
+FIGURE_SPACE = "\u2007"         # as wide as a digit, so padding keeps the columns even in a proportional font
+SWITCH_DOWN = 0.1                # a reading moves to a smaller range only below a tenth of it: values that wander across a
+                                 # boundary (0.4 to 1.1 nA) keep one unit and columns, with at least 3 significant digits
+_PREFIX_SCALE = {prefix: scale for scale, prefix in _PREFIXES if prefix}
+_PREFIX_OF = {round(math.log10(scale) / 3): prefix for scale, prefix in _PREFIXES}
+
+
+def _split_unit(unit) -> tuple[float, str, bool]:
+    """``(factor to the base unit, base unit, takes SI prefixes)``: "mV" is (1e-3, "V", True), "deg" (1, "deg", False)."""
+    unit = unit if isinstance(unit, str) else ""
+    if unit in _BASE_UNITS:
+        return 1.0, unit, True
+    if len(unit) > 1 and unit[0] in _PREFIX_SCALE and unit[1:] in _BASE_UNITS:
+        return _PREFIX_SCALE[unit[0]], unit[1:], True
+    return 1.0, unit, False
+
+
+def _decade(magnitude: float) -> int:
+    return math.floor(math.log10(magnitude))
+
+
+def _shown(value: float, exponent: int, prefixed: bool, decimals: int | None = None):
+    """``(digits, unit prefix, decimals)`` of a base-unit value shown in the range 10**exponent: four significant
+    digits for the range (1.234, 12.34, 123.4), the prefix from the range when the unit takes one."""
+    if prefixed:
+        group = min(max(exponent // 3, min(_PREFIX_OF)), max(_PREFIX_OF))
+        scale, prefix, digit = 1000.0 ** group, _PREFIX_OF[group], exponent - 3 * group
+    else:
+        scale, prefix, digit = 1.0, "", exponent
+    places = max(3 - digit, 0) if decimals is None else decimals
+    return f"{abs(value) / scale:.{places}f}", prefix, max(digit, 0) + 1 + (places + 1 if places else 0)
+
+
+def next_range(previous: int | None, value: float) -> int:
+    """The range (a power of ten) to show ``value`` in, given the one it was shown in: up as soon as it no longer
+    fits, down only below SWITCH_DOWN of it (so a value hovering at a boundary keeps its unit and its columns)."""
+    magnitude = abs(value)
+    if magnitude == 0 or not math.isfinite(magnitude):
+        return 0 if previous is None else previous
+    decade = _decade(magnitude)
+    if previous is None or decade > previous or magnitude < SWITCH_DOWN * 10.0 ** previous:
+        return decade
+    return previous
+
+
+def format_reading(value, unit=None, ranges: dict | None = None, key=None) -> Reading | str:
+    """A readout's latest value in fixed-width columns: a sign slot, four significant digits with their trailing zeros
+    (2.500, 25.00, 250.0), and an SI prefix chosen from the value's range (a prefixed unit like "nA" is re-prefixed
+    the same way). ``ranges[key]`` remembers the range between calls so it changes with hysteresis (see next_range)."""
+    value = float(value)
+    if math.isnan(value):
+        return DASH
+    factor, base, prefixed = _split_unit(unit)
+    value *= factor
+    if not math.isfinite(value):
+        return Reading(f"{'-' if value < 0 else ' '}inf", base)
+    exponent = next_range(None if ranges is None else ranges.get(key), value)
+    digits, prefix, width = _shown(value, exponent, prefixed)
+    if float(digits) >= 10.0 ** (exponent - 3 * (exponent // 3 if prefixed else 0) + 1) - 1e-12 and value != 0:
+        exponent += 1                                    # 999.96 rounds to 1000.0: that is the next range
+        digits, prefix, width = _shown(value, exponent, prefixed)
+    if ranges is not None:
+        ranges[key] = exponent
+    sign = "-" if value < 0 and float(digits) != 0 else " "
+    return Reading(sign + digits.rjust(width, FIGURE_SPACE), prefix + base)
+
+
+def _axis_reading(axis, index: int) -> Reading:
+    """A sweep axis's value at ``index``, formatted for the whole axis at once (it is known before the run): the
+    largest value picks the unit, and the decimals are the fewest that show every value of the axis exactly (at most
+    6), so every value has the same width and unit."""
+    factor, base, prefixed = _split_unit(axis.unit)
+    values = np.asarray(axis.values, dtype=float) * factor
+    finite = values[np.isfinite(values)]
+    largest = float(np.max(np.abs(finite))) if finite.size else 0.0
+    exponent = _decade(largest) if largest else 0
+    scale = 1000.0 ** (exponent // 3) if prefixed else 1.0
+    scaled = finite / scale
+    tolerance = 1e-9 * max(float(np.max(np.abs(scaled))) if scaled.size else 0.0, 1.0)
+    decimals = next((d for d in range(7) if np.allclose(np.round(scaled, d), scaled, rtol=0, atol=tolerance)), 6)
+    _, prefix, _ = _shown(largest, exponent, prefixed)
+    width = len(f"{largest / scale:.{decimals}f}")
+    value = float(values[index])
+    digits = f"{abs(value) / scale:.{decimals}f}"
+    sign = ("-" if value < 0 and float(digits) != 0 else " ") if (finite < 0).any() else ""
+    total = len(axis.values)
+    return Reading(sign + digits.rjust(width, FIGURE_SPACE), prefix + base, str(index + 1).rjust(len(str(total)), FIGURE_SPACE) + f"/{total}")
 
 
 # ── progress ──────────────────────────────────────────────────────────
@@ -65,6 +168,15 @@ class Progress:
     elapsed: float | None        # seconds since the start (frozen at the end)
     remaining: float | None      # seconds left, None if unknown or finished
     text: str
+
+
+PACE_MIN_POINTS = 3              # the run's own pace is trusted from this many points ...
+PACE_MIN_SECONDS = 3.0           # ... and this many seconds on; before that the procedure's estimate (or nothing)
+
+
+def _steady(seconds: float) -> float:
+    """The time left as shown: to the second under a minute, to 5 s above, so a long count does not flicker."""
+    return seconds if seconds < 60 else 5 * round(seconds / 5)
 
 
 def progress(run: LiveRun | None, now: float | None = None) -> Progress | None:
@@ -91,13 +203,13 @@ def progress(run: LiveRun | None, now: float | None = None) -> Progress | None:
         total = run.total
         fraction = done / total if total else None
         if not finished and elapsed is not None and total:
-            if done >= 2 and elapsed > 0:
+            if done >= PACE_MIN_POINTS and elapsed >= PACE_MIN_SECONDS:
                 remaining = elapsed / done * (total - done)
             elif duration:
                 remaining = max(duration - elapsed, 0.0)
         text = f"{done} / {total} points" + (f" · {round(100 * fraction)}%" if fraction is not None else "")
         if remaining is not None:
-            text += f" · ~{format_duration(remaining)} left"
+            text += f" · ~{format_duration(_steady(remaining))} left"
     if finished:
         text += f" · {_ENDINGS[run.status]}"
     return Progress(done, total, fraction, elapsed, remaining, text)
@@ -113,8 +225,9 @@ def _latest(run: LiveRun, name: str):
         return float(run.data(name)[run.last_index])
 
 
-def readout_rows(run: LiveRun | None, hidden=()) -> list[tuple[str, str]]:
-    """``(name, "value unit")`` for every scalar readout that is not hidden; a dash before any data."""
+def readout_rows(run: LiveRun | None, hidden=(), ranges: dict | None = None) -> list[tuple[str, Reading | str]]:
+    """``(name, Reading)`` for every scalar readout that is not hidden; a dash before any data. ``ranges`` (per run,
+    kept by the caller) lets each readout keep its range between calls (see format_reading)."""
     if run is None:
         return []
     rows = []
@@ -122,12 +235,13 @@ def readout_rows(run: LiveRun | None, hidden=()) -> list[tuple[str, str]]:
         if info.kind != "scalar" or info.name in hidden:
             continue
         value = _latest(run, info.name)
-        rows.append((info.name, DASH if value is None else format_value(value, info.unit)))
+        rows.append((info.name, DASH if value is None else format_reading(value, info.unit, ranges, info.name)))
     return rows
 
 
-def position_rows(run: LiveRun | None) -> list[tuple[str, str]]:
-    """Where a sweep is now: ``(axis, "value unit · i/n")``; empty for a monitor."""
+def position_rows(run: LiveRun | None) -> list[tuple[str, Reading | str]]:
+    """Where a sweep is now: ``(axis, Reading)`` with the value and ``i/n``, the same width all along the axis; empty
+    for a monitor."""
     if run is None or run.kind == "monitor":
         return []
     last = run.last_index
@@ -137,22 +251,7 @@ def position_rows(run: LiveRun | None) -> list[tuple[str, str]]:
             rows.append((axis.name, DASH))
         else:
             i = last[axis.dim]
-            rows.append((axis.name, f"{format_value(axis.values[i], axis.unit)} · {i + 1}/{axis.length}"))
-    return rows
-
-
-def recent_events(run: LiveRun | None, n: int = 6) -> list[tuple[str, str]]:
-    """The newest controller changes of a monitor run, newest first: ``(time since the start, "param → value")``."""
-    if run is None or run.kind != "monitor":
-        return []
-    with run.lock:
-        events = list(run.events[-n:])
-    rows = []
-    for event in reversed(events):
-        value = event["value"]
-        shown = format_value(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else str(value)
-        start = run.started if run.started is not None else (events[0]["time"] if events else 0.0)
-        rows.append((format_duration(event["time"] - start), f"{event['param']} → {shown}"))
+            rows.append((axis.name, _axis_reading(axis, i)))
     return rows
 
 

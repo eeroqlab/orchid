@@ -6,7 +6,7 @@ import pytest
 from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
 from orchid.viewer.figures import empty_figure, figure_for
 from orchid.viewer.model import (
-    PanelSpec, data_dir_parts, default_panels, elapsed_text, shown_elapsed, summarize,
+    PanelSpec, data_dir_parts, default_panels, elapsed_clock, elapsed_text, shown_elapsed, summarize,
 )
 from orchid.plotting._themes import THEMES
 
@@ -110,6 +110,17 @@ class TestHeaderTexts:
         assert shown_elapsed(client, now=1100.0) == "01:40"
         client.connection = "disconnected"
         assert shown_elapsed(client, now=1100.0) == "00:30"
+
+    def test_the_page_clock_gets_start_end_and_the_server_time(self):
+        run = sweep([X], [S])
+        client = FakeClient("connected", run)
+        client.last_update = 1030.0
+        assert elapsed_clock(client, now=1100.0) == {"start": 1000.0, "end": None, "now": 1100.0}        # it counts
+        client.connection = "disconnected"
+        assert elapsed_clock(client, now=1100.0)["end"] == 1030.0                                         # frozen
+        run.finish("completed", finished=1050.0)
+        assert elapsed_clock(client, now=1100.0)["end"] == 1050.0
+        assert elapsed_clock(FakeClient("connected"), now=5.0) == {"start": None, "end": None, "now": 5.0}
 
     def test_data_dir_is_split_into_parent_and_leaf_with_home_abbreviated(self, tmp_path):
         home = str(tmp_path)

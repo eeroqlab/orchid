@@ -164,7 +164,7 @@ class TestKeyboardAndTouch:
     def test_segmented_radios_are_hidden_from_sight_not_from_the_keyboard(self):
         app = create_app(Client(sweep()))
         layout = json.dumps(app.server.test_client().get("/_dash-layout").get_json())
-        assert '"inputStyle"' not in layout and layout.count('"inputClassName": "lp-sr-radio"') >= 3
+        assert '"inputStyle"' not in layout and layout.count('"inputClassName": "lp-sr-radio"') >= 2
         assert ".vev-seg-radio, .lp-sr-radio" in CSS and "clip-path: inset(50%)" in CSS
 
     def test_one_themed_focus_ring_and_touch_sized_targets(self):
