@@ -416,6 +416,17 @@ Layouts saved before are translated when loaded.
     cases in two themes; a test compares _Figure with go.Figure). A panel is redrawn only when model.data_key() changes
     (its slider positions, LiveRun.last_write() of the grid region it shows or a monitor's sample count, events for a
     line against time, the run's end status); the page (run, structure, theme, slider pins, selection, width) still
-    redraws everything. app.refresh_plan() decides; figures larger than BIG_FIGURE_BYTES (250 kB, from
+    redraws everything. app.refresh_plan() decides; figures larger than BIG_FIGURE_BYTES (2 MB, from
     figures.payload_estimate) wait BIG_FIGURE_INTERVAL (2 s) between redraws while the run goes. The browser keeps the
     keys in lp-seen, so every tab is correct on its own. tests/test_viewer_refresh.py; docs (Refreshing).
+16. viewer: interface polish across the five themes (assets/viewer.css, liveplot.css, viewer/app.py, rail.py,
+    plotting/_themes.py)
+    Hit areas: Edit / remove buttons and the rail toggle get 40 px tall targets (::after), 8 px gaps so neighbours
+    never overlap, taller plot-list rows, a padded "latest" label. The Running pulse stops under
+    prefers-reduced-motion. Plots use the theme's font (a "font" entry per theme: Inter for modern and console).
+    Plot numbers (ticks, slider titles) use tabular figures. In the left rail the plot form is a flat section (no card
+    inside the card: no nested corners or doubled border). Multi-line notes use text-wrap: pretty; the notice has a
+    tinted background instead of a side stripe. Buttons and segments scale to 0.96 on press; the filled button's hover
+    darkens its colour (transitioned) instead of a 5 % brightness filter. The progress bar moves by transform: scaleX
+    (no layout on each poll). Glyph buttons (✕, « », ⏹, ＋, ✓) are SVG mask icons coloured by currentColor, with
+    aria-labels; stop_button() returns plain labels ("Stop", "Stopping…", "Stopped") and the page adds the icon.

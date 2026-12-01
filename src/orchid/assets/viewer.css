@@ -53,20 +53,20 @@
 .lp-notice {
   margin: var(--d-pad) var(--d-pad) 0;
   padding: 10px 14px;
-  border: 1px solid var(--hairline);
-  border-left: 3px solid var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--hairline));
   border-radius: var(--radius);
-  background: var(--panel);
+  background: color-mix(in srgb, var(--accent) 6%, var(--panel));
   color: var(--ink-mute);
   font-size: 12px;
+  text-wrap: pretty;
 }
 .lp-notice code { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--ink); }
-.lp-notice-err { border-left-color: var(--err); }
+.lp-notice-err { border-color: color-mix(in srgb, var(--err) 40%, var(--hairline)); background: color-mix(in srgb, var(--err) 6%, var(--panel)); }
 
 .lp-empty {
   grid-column: 1 / -1;
   display: flex; align-items: center; justify-content: center;
-  color: var(--ink-faint); font-size: 13px;
+  color: var(--ink-faint); font-size: 13px; text-wrap: pretty; text-align: center;
   border: 1px dashed var(--hairline); border-radius: var(--radius);
 }
 
@@ -78,7 +78,9 @@
 .lp-columns-label {
   display: inline-block; padding: 5px 12px; border: 1px solid var(--hairline); margin-left: -1px;
   font-size: 11px; color: var(--ink-mute); background: var(--panel); cursor: pointer; user-select: none;
+  transition: transform .12s;
 }
+.lp-columns-label:active, .vev-seg-opt:active { transform: scale(0.96); }
 .lp-columns .dash-options-list-option:first-child .lp-columns-label { margin-left: 0; border-radius: var(--radius) 0 0 var(--radius); }
 .lp-columns .dash-options-list-option:last-child .lp-columns-label { border-radius: 0 var(--radius) var(--radius) 0; }
 .lp-columns .dash-options-list-option.selected .lp-columns-label { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); position: relative; }
@@ -111,7 +113,7 @@
 /* ───────────────────── Slice controls under a plot ─────────────── */
 .lp-slice { display: flex; align-items: center; gap: 12px; padding: 6px 4px 0; font-size: 11px; color: var(--ink-mute); }
 .lp-slice-name { min-width: 52px; font-family: var(--mono); color: var(--ink); }
-.lp-slice-follow-label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; }
+.lp-slice-follow-label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; padding: 6px 4px; margin: -6px -4px; }
 .lp-slice-follow-label input { accent-color: var(--accent); }
 .lp-slice-slider { flex: 1 1 auto; min-width: 80px; }
 .lp-panel .lp-graph { flex: 1 1 0; }
@@ -119,7 +121,10 @@
 
 /* ───────────────────── Progress bar and Stop ───────────────────── */
 .lp-progress { height: 3px; background: var(--hairline); flex: 0 0 3px; }
-.lp-progress-fill { height: 100%; width: 0; background: var(--accent); transition: width .4s ease; }
+.lp-progress-fill {
+  height: 100%; width: 100%; background: var(--accent);
+  transform: scaleX(0); transform-origin: left center; transition: transform .4s ease-out;   /* no layout on each poll */
+}
 .lp-progress-fill.lp-progress-err { background: var(--err); }
 #lp-progress-text { white-space: nowrap; }
 .lp-btn:disabled { opacity: .45; cursor: default; }
@@ -163,6 +168,7 @@
 .vev-seg-opt {
   display: inline-block; padding: 4px 10px; font-size: 10px; font-weight: 600; text-transform: uppercase;
   letter-spacing: 0.1em; color: var(--ink-mute); cursor: pointer; border-left: 1px solid var(--hairline); white-space: nowrap;
+  transition: transform .12s;
 }
 .vev-seg-radio { display: none; }
 .vev-seg .dash-options-list-option:first-child .vev-seg-opt { border-left: none; }
@@ -249,15 +255,43 @@
 .lp-left-section .lp-group-head { margin-bottom: 0; }
 .lp-left-add, .lp-left-reset { width: 100%; }
 .lp-plot-list { display: flex; flex-direction: column; }
-.lp-plotlist-item { display: flex; align-items: center; gap: 6px; padding: 7px 0; border-bottom: 1px solid var(--hairline); }
+.lp-plotlist-item { display: flex; align-items: center; gap: 8px; padding: 9px 0; border-bottom: 1px solid var(--hairline); }
 .lp-plotlist-text { flex: 1 1 auto; min-width: 0; }
 .lp-plotlist-title { font-size: 12px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lp-plotlist-sub { font-family: var(--mono); font-size: 10px; color: var(--ink-faint); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* the add / edit form is a column in the rail */
 .lp-left .lp-builder, .lp-left .lp-builder:empty { margin: 0; }
-.lp-left .lp-builder-card { padding: 10px 12px; }
+/* in the rail the form is a section, not a card in a card: no nested corners, no doubled border */
+.lp-left .lp-builder-card { padding: 12px 0; border: none; border-radius: 0; border-block: 1px solid var(--hairline); background: none; }
 .lp-left .lp-builder-fields { flex-direction: column; gap: 10px; }
 .lp-left .lp-builder-field { min-width: 0; flex: 0 0 auto; }
 .lp-left .lp-builder-buttons { margin-top: 10px; }
 .lp-left .lp-columns { align-self: flex-start; }
+
+/* notes that wrap: no one-word last lines */
+.lp-rail-note, .lp-builder-note, .lp-builder-error { text-wrap: pretty; }
+
+/* numbers in plots (ticks, slider titles, hover) keep their width as they change */
+.js-plotly-plot .main-svg text { font-variant-numeric: tabular-nums !important; }   /* Plotly writes an inline font-variant: normal */
+
+/* the leftward rail toggle: a 40 px target around the small button */
+.lp-left-toggle { position: relative; }
+.lp-left-toggle::after { content: ""; position: absolute; inset: -9px -8px; }
+
+/* icons: one SVG each, drawn as a mask and coloured by currentColor (stroke matches the 600 weight of the labels) */
+.lp-icon {
+  display: inline-block; flex: none; width: 12px; height: 12px; vertical-align: -1.5px;
+  background-color: currentColor;
+  -webkit-mask: var(--lp-icon) center / contain no-repeat; mask: var(--lp-icon) center / contain no-repeat;
+}
+.lp-icon-x { --lp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M4 4l8 8M12 4l-8 8'/%3E%3C/svg%3E"); }
+.lp-icon-plus { --lp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M8 3v10M3 8h10'/%3E%3C/svg%3E"); }
+.lp-icon-collapse { --lp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 4L4 8l4 4M12.5 4L8.5 8l4 4'/%3E%3C/svg%3E"); }
+.lp-icon-expand { --lp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 4l4 4-4 4M3.5 4l4 4-4 4'/%3E%3C/svg%3E"); }
+.lp-icon-stop { --lp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='3.5' y='3.5' width='9' height='9' rx='1.5' fill='black'/%3E%3C/svg%3E"); }
+.lp-icon-check { --lp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E"); }
+.lp-btn:has(.lp-icon) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.lp-left-toggle { display: inline-flex; align-items: center; justify-content: center; }
+.lp-left-collapsed .lp-left-mini { display: flex; align-items: center; justify-content: center; }   /* hidden while the rail is open */
+.lp-left-mini .lp-icon { width: 14px; height: 14px; }

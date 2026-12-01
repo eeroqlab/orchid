@@ -20,6 +20,7 @@ THEMES: dict[str, dict] = {
         "name": "Orchid",
         "sub": "Default · violet",
         "mode": "light",
+        "font": '"Helvetica Neue", Helvetica, Arial, sans-serif',  # the same as --font in liveplot.css; plots use it too
         "surface": "#f2f0f7",
         "panel": "#ffffff",
         "panel_border": "#ddd8ea",
@@ -46,6 +47,7 @@ THEMES: dict[str, dict] = {
         "name": "T1000",
         "sub": "Braun homage · warm cream",
         "mode": "light",
+        "font": '"Helvetica Neue", Helvetica, Arial, sans-serif',  # the same as --font in liveplot.css; plots use it too
         "surface": "#e8e2d4",
         "panel": "#f1ecde",
         "panel_border": "#d2cab8",
@@ -72,6 +74,7 @@ THEMES: dict[str, dict] = {
         "name": "Vitsœ",
         "sub": "Office calm · oxblood accent",
         "mode": "light",
+        "font": '"Helvetica Neue", Helvetica, Arial, sans-serif',  # the same as --font in liveplot.css; plots use it too
         "surface": "#f4f0e8",
         "panel": "#f4f0e8",
         "panel_border": "transparent",
@@ -98,6 +101,7 @@ THEMES: dict[str, dict] = {
         "name": "Functional",
         "sub": "Modern neutral · green accent",
         "mode": "light",
+        "font": 'Inter, system-ui, sans-serif',  # the same as --font in liveplot.css; plots use it too
         "surface": "#f6f6f4",
         "panel": "#ffffff",
         "panel_border": "#e5e4e0",
@@ -124,6 +128,7 @@ THEMES: dict[str, dict] = {
         "name": "Console",
         "sub": "Dark lab · amber accent",
         "mode": "dark",
+        "font": 'Inter, system-ui, sans-serif',  # the same as --font in liveplot.css; plots use it too
         "surface": "#16140f",
         "panel": "#1f1c16",
         "panel_border": "#2e2a22",
@@ -215,7 +220,7 @@ def plotly_template(theme: dict) -> dict:
         paper_bgcolor=theme["panel"],
         plot_bgcolor=theme["panel"],
         font=dict(
-            family='"Helvetica Neue", Helvetica, Arial, sans-serif',
+            family=theme.get("font", '"Helvetica Neue", Helvetica, Arial, sans-serif'),
             color=theme["ink"],
             size=11,
         ),
@@ -235,7 +240,7 @@ def plotly_template(theme: dict) -> dict:
         hoverlabel=dict(
             bgcolor=theme["panel"],
             bordercolor=theme["hairline"],
-            font=dict(color=theme["ink"], family='"Helvetica Neue", Arial, sans-serif'),
+            font=dict(color=theme["ink"], family=theme.get("font", '"Helvetica Neue", Arial, sans-serif')),
         ),
         modebar=dict(
             bgcolor="rgba(0,0,0,0)",

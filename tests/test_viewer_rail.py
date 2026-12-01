@@ -236,7 +236,7 @@ class TestStopButton:
 
     def test_enabled_only_while_a_run_is_going_and_connected(self):
         running = sweep()
-        assert stop_button(self.Client(running), None) == ("⏹ Stop", False, False)
+        assert stop_button(self.Client(running), None) == ("Stop", False, False)
         assert stop_button(self.Client(running, "disconnected"), None)[1] is True
         assert stop_button(self.Client(None), None)[1] is True
 
@@ -244,16 +244,16 @@ class TestStopButton:
         run = sweep()
         assert stop_button(self.Client(run), "r") == ("Stopping…", True, False)
         run.finish("stopped")
-        assert stop_button(self.Client(run), "r") == ("✓ Stopped", True, True)
+        assert stop_button(self.Client(run), "r") == ("Stopped", True, True)
 
     def test_a_click_for_an_older_run_does_not_count(self):
-        assert stop_button(self.Client(sweep()), "some-other-run") == ("⏹ Stop", False, False)
+        assert stop_button(self.Client(sweep()), "some-other-run") == ("Stop", False, False)
 
     @pytest.mark.parametrize("status", ["completed", "error", "interrupted"])
     def test_other_endings_leave_a_disabled_stop(self, status):
         run = sweep()
         run.finish(status)
-        assert stop_button(self.Client(run), None) == ("⏹ Stop", True, False)
+        assert stop_button(self.Client(run), None) == ("Stop", True, False)
 
 
 class TestLeftRail:

@@ -237,13 +237,13 @@ def left_rail_open(preference, width, editing: bool) -> bool:
 # ── the Stop button ───────────────────────────────────────────────────
 
 def stop_button(client, requested_for: str | None) -> tuple[str, bool, bool]:
-    """``(label, disabled, done)`` for the Stop button. ``requested_for`` is the id of the run Stop was
-    last clicked for (or None): until that run ends the button says "Stopping…"."""
+    """``(label, disabled, done)`` for the Stop button (the page adds the icon). ``requested_for`` is the id of the
+    run Stop was last clicked for (or None): until that run ends the button says "Stopping…"."""
     run = client.run
     if run is not None and run.status == "stopped":
-        return "✓ Stopped", True, True
+        return "Stopped", True, True
     if run is None or run.status is not None or client.connection != "connected":
-        return "⏹ Stop", True, False
+        return "Stop", True, False
     if requested_for == run.run_id:
         return "Stopping…", True, False
-    return "⏹ Stop", False, False
+    return "Stop", False, False

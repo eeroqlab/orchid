@@ -298,6 +298,9 @@ body {
   70%  { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 0%,  transparent); }
   100% { box-shadow: 0 0 0 0   color-mix(in srgb, var(--accent) 0%,  transparent); }
 }
+@media (prefers-reduced-motion: reduce) {
+  .lp-dot-pulse { animation: none; }          /* the accent colour and the "Running" label still say it */
+}
 
 /* Acquisition buttons */
 .lp-acq { display: flex; gap: 8px; }
@@ -311,15 +314,16 @@ body {
   border: 1px solid var(--hairline);
   background: transparent;
   color: var(--ink);
-  transition: background .12s, color .12s, border-color .12s;
+  transition: background .12s, color .12s, border-color .12s, transform .12s;
 }
 .lp-btn:hover { border-color: var(--ink-mute); }
+.lp-btn:active:not(:disabled) { transform: scale(0.96); }
 .lp-btn-primary {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--on-accent);
 }
-.lp-btn-primary:hover { filter: brightness(1.05); }
+.lp-btn-primary:hover { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); }
 .lp-btn-ghost { color: var(--ink-mute); }
 
 /* Stop button */
@@ -458,7 +462,7 @@ body {
   font-family: var(--mono); font-size: 10px; color: var(--ink-faint);
   margin-top: 2px;
 }
-.lp-panel-actions { display: flex; gap: 6px; }
+.lp-panel-actions { display: flex; gap: 8px; }
 
 .lp-graph { flex: 1 1 auto; min-height: 0; }
 .lp-graph .js-plotly-plot, .lp-graph .plot-container, .lp-graph .svg-container {
@@ -614,7 +618,8 @@ body {
   font-family: var(--mono); font-size: 14px; font-weight: 700;
   color: var(--accent); margin-right: 3px;
 }
-.lp-btn-sm { font-size: 10px; padding: 2px 8px; }
+.lp-btn-sm { font-size: 10px; padding: 2px 8px; position: relative; }
+.lp-btn-sm::after { content: ""; position: absolute; inset: -11px -3px; }   /* a 40 px tall target; the 8 px gaps keep neighbours apart */
 
 /* ───────────────────── Plotly modebar / hover polish ───────────── */
 .modebar { right: 4px !important; top: 4px !important; }

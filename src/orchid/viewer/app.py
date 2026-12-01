@@ -28,7 +28,7 @@ from .state import ViewerState
 __all__ = ["create_app"]
 
 POLL_MS = 500
-BIG_FIGURE_BYTES = 250_000       # figures this large are refreshed at most every BIG_FIGURE_INTERVAL s while a run goes
+BIG_FIGURE_BYTES = 2_000_000       # figures this large are refreshed at most every BIG_FIGURE_INTERVAL s while a run goes
 BIG_FIGURE_INTERVAL = 2.0
 
 
@@ -60,6 +60,23 @@ def refresh_plan(run, panels: list, seen, page: list, now: float) -> tuple[set, 
     return redraw, {"page": page, "panels": panels_seen}
 _FIELD_LABELS = {"kind": "Plot type", "readout": "Readout", "component": "Component", "x": "X axis", "y": "Y axis",
                  "window": "Show", "colormap": "Colours"}
+
+
+def _icon(name: str):
+    """One of the SVG icons in viewer.css (x, plus, collapse, expand, stop, check), coloured by the text colour."""
+    from dash import html
+
+    return html.Span(className=f"lp-icon lp-icon-{name}")
+
+
+def _stop_children(label: str, done: bool):
+    """The Stop button's content: a stop square (or a check once stopped) before the label; none while stopping."""
+    icon = "check" if done else "stop" if label == "Stop" else None
+    return [_icon(icon), label] if icon else label
+
+
+def _toggle_children(is_open: bool):
+    return _icon("collapse" if is_open else "expand")
 
 
 def _assets_dir() -> str:
@@ -95,7 +112,7 @@ def _header(theme_name: str):
                 html.Span("Connecting…", id="lp-status-text", className="lp-status-text"),
             ]),
         ]),
-        html.Button("⏹ Stop", id="lp-stop-btn", className="lp-btn lp-btn-stop", n_clicks=0, disabled=True),
+        html.Button(_stop_children("Stop", False), id="lp-stop-btn", className="lp-btn lp-btn-stop", n_clicks=0, disabled=True),
         html.Details(className="lp-appearance", children=[
             html.Summary([
                 html.Span("Appearance", className="lp-appearance-current"),
@@ -125,7 +142,8 @@ def _plot_list(client, state: ViewerState):
                 html.Div(panel_summary(p), className="lp-plotlist-sub"),
             ]),
             html.Button("Edit", id={"type": "lp-edit-l", "index": p.id}, n_clicks=0, className="lp-btn lp-btn-sm lp-btn-ghost"),
-            html.Button("✕", id={"type": "lp-remove-l", "index": p.id}, n_clicks=0, title="Remove this plot",
+            html.Button(_icon("x"), id={"type": "lp-remove-l", "index": p.id}, n_clicks=0, title="Remove this plot",
+                        **{"aria-label": "Remove this plot"},
                         className="lp-btn lp-btn-sm lp-btn-ghost"),
         ])
         for p in panels
@@ -141,13 +159,15 @@ def _left_rail(client, state: ViewerState, is_open: bool):
         return html.Div(className="lp-group-head", children=[html.Span(title, className="lp-group-title")])
 
     return html.Div(id="lp-left", className="lp-left" + ("" if is_open else " lp-left-collapsed"), children=[
-        html.Button("«" if is_open else "»", id="lp-left-toggle", className="lp-left-toggle", n_clicks=0,
+        html.Button(_toggle_children(is_open), id="lp-left-toggle", className="lp-left-toggle", n_clicks=0,
+                    **{"aria-label": "Show or hide the plot controls"},
                     title="Show or hide the plot controls"),
-        html.Button("＋", id="lp-add-mini", className="lp-left-mini", n_clicks=0, title="Add a plot"),
+        html.Button(_icon("plus"), id="lp-add-mini", className="lp-left-mini", n_clicks=0, title="Add a plot",
+                    **{"aria-label": "Add a plot"}),
         html.Div(className="lp-left-body", children=[
             html.Div(className="lp-left-section", children=[
                 head("Plots"),
-                html.Button("＋ Add plot", id="lp-add", className="lp-btn lp-btn-primary lp-left-add", n_clicks=0),
+                html.Button([_icon("plus"), "Add plot"], id="lp-add", className="lp-btn lp-btn-primary lp-left-add", n_clicks=0),
                 html.Div(id="lp-plot-list", className="lp-plot-list", children=_plot_list(client, state)),
             ]),
             html.Div(id="lp-builder", className="lp-builder", children=[]),
@@ -200,7 +220,8 @@ def _panel_divs(client, state: ViewerState):
                 html.Div(className="lp-panel-actions", children=[
                     html.Button("Edit", id={"type": "lp-edit", "index": p.id}, n_clicks=0,
                                 className="lp-btn lp-btn-sm lp-btn-ghost"),
-                    html.Button("✕", id={"type": "lp-remove", "index": p.id}, n_clicks=0, title="Remove this plot",
+                    html.Button(_icon("x"), id={"type": "lp-remove", "index": p.id}, n_clicks=0, title="Remove this plot",
+                                **{"aria-label": "Remove this plot"},
                                 className="lp-btn lp-btn-sm lp-btn-ghost"),
                 ]),
             ]),
@@ -437,8 +458,8 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
         return (
             run.name if run is not None else "—", info, shown_elapsed(client),
             f"lp-dot lp-dot-{summary.dot}", summary.label, notices,
-            prog.text if prog is not None else "—", {"width": f"{100 * fraction:.1f}%"}, fill_class,
-            stop_label, stop_disabled, _stop_class(stop_done),
+            prog.text if prog is not None else "—", {"transform": f"scaleX({fraction:.4f})"}, fill_class,
+            _stop_children(stop_label, stop_done), stop_disabled, _stop_class(stop_done),
         )
 
     @app.callback(
@@ -451,7 +472,7 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
             return no_update, no_update, no_update
         state.request_stop()                                   # one click is enough
         label, disabled, done = stop_button(client, state.stop_requested)
-        return label, disabled, _stop_class(done)
+        return _stop_children(label, done), disabled, _stop_class(done)
 
     # ── the panels ────────────────────────────────────────────────────
 
@@ -476,7 +497,7 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
     )
     def show_left_rail(preference, width, draft):
         is_open = left_rail_open(preference, width, draft is not None)
-        return "lp-left" + ("" if is_open else " lp-left-collapsed"), "«" if is_open else "»"
+        return "lp-left" + ("" if is_open else " lp-left-collapsed"), _toggle_children(is_open)
 
     @app.callback(
         Output("lp-left-pref", "data"), Input("lp-left-toggle", "n_clicks"),

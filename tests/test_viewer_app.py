@@ -307,13 +307,15 @@ def test_a_slider_that_is_following_does_not_pin():
 def test_the_header_shows_progress_and_an_enabled_stop_while_a_run_is_going():
     response = call(create_app(FakeClient("connected", make_run())), "lp-run-name", [("lp-poll", "n_intervals", 1)])
     assert response["lp-progress-text"]["children"].startswith("1 / 12 points · 8%")
-    assert response["lp-progress-fill"]["style"] == {"width": "8.3%"}
-    assert response["lp-stop-btn"] == {"children": "⏹ Stop", "disabled": False, "className": "lp-btn lp-btn-stop"}
+    assert response["lp-progress-fill"]["style"] == {"transform": "scaleX(0.0833)"}          # a transform: no layout per poll
+    stop = response["lp-stop-btn"]
+    assert (stop["disabled"], stop["className"]) == (False, "lp-btn lp-btn-stop")
+    assert icon_and_label(stop["children"]) == ("lp-icon lp-icon-stop", "Stop")
 
 
 def test_an_idle_viewer_has_no_progress_and_a_disabled_stop():
     response = call(create_app(FakeClient("disconnected")), "lp-run-name", [("lp-poll", "n_intervals", 1)])
-    assert response["lp-progress-text"]["children"] == "—" and response["lp-progress-fill"]["style"] == {"width": "0.0%"}
+    assert response["lp-progress-text"]["children"] == "—" and response["lp-progress-fill"]["style"] == {"transform": "scaleX(0.0000)"}
     assert response["lp-stop-btn"]["disabled"] is True
 
 
@@ -344,7 +346,8 @@ def test_a_phantom_click_does_nothing():
 def test_the_stop_button_cannot_reach_a_lost_connection():
     client = FakeClient("disconnected", make_run())
     response = call(create_app(client), "lp-stop-btn", [("lp-stop-btn", "n_clicks", 1)])
-    assert client.stops == 0 and response["lp-stop-btn"]["children"] == "⏹ Stop" and response["lp-stop-btn"]["disabled"] is True
+    assert client.stops == 0 and icon_and_label(response["lp-stop-btn"]["children"])[1] == "Stop"
+    assert response["lp-stop-btn"]["disabled"] is True
 
 
 def test_the_rail_shows_the_position_and_the_latest_values():
@@ -488,6 +491,30 @@ def events_post(app, selection=None, filter_key="all", mode="settled", seen=None
     )
 
 
+def icon_and_label(children):
+    """``(icon class, label)`` of a button's children as the browser receives them."""
+    icon, label = children
+    return icon["props"]["className"], label
+
+
+def test_a_stopped_run_shows_a_check_and_the_glyph_buttons_are_icons_with_names():
+    run = make_run()
+    run.finish("stopped")
+    response = call(create_app(FakeClient("connected", run)), "lp-run-name", [("lp-poll", "n_intervals", 1)])
+    assert icon_and_label(response["lp-stop-btn"]["children"]) == ("lp-icon lp-icon-check", "Stopped")
+    app, _ = app_with_run()
+    layout = json.dumps(app.server.test_client().get("/_dash-layout").get_json(), ensure_ascii=False)
+    assert "lp-icon lp-icon-plus" in layout and '"aria-label": "Add a plot"' in layout
+    from orchid.viewer.app import _panel_divs, _plot_list
+    parts = json.dumps([_plot_list(app.orchid_state.client, app.orchid_state),
+                        _panel_divs(app.orchid_state.client, app.orchid_state)],
+                       default=lambda o: o.to_plotly_json(), ensure_ascii=False)
+    assert parts.count("lp-icon lp-icon-x") == 2 * len(app.orchid_state.panels)       # remove, in the list and on the plot
+    rendered = layout + parts
+    assert '"aria-label": "Remove this plot"' in rendered
+    assert not any(glyph in rendered for glyph in ("✕", "⏹", "＋", "«", "»"))
+
+
 def text_of(component):
     return json.dumps(component, ensure_ascii=False)
 
@@ -624,8 +651,10 @@ def test_the_layout_has_the_left_rail_with_the_controls_and_no_bar_above_the_plo
 
 def test_the_left_rail_is_open_on_a_wide_window_and_collapsed_on_a_narrow_one():
     app, _ = app_with_run()
-    assert left_post(app, width=1600) == {"lp-left": {"className": "lp-left"}, "lp-left-toggle": {"children": "«"}}
-    assert left_post(app, width=900) == {"lp-left": {"className": "lp-left lp-left-collapsed"}, "lp-left-toggle": {"children": "»"}}
+    wide, narrow = left_post(app, width=1600), left_post(app, width=900)
+    assert wide["lp-left"] == {"className": "lp-left"} and narrow["lp-left"] == {"className": "lp-left lp-left-collapsed"}
+    assert wide["lp-left-toggle"]["children"]["props"]["className"] == "lp-icon lp-icon-collapse"
+    assert narrow["lp-left-toggle"]["children"]["props"]["className"] == "lp-icon lp-icon-expand"
 
 
 def test_the_users_choice_beats_the_width_and_editing_opens_it():
