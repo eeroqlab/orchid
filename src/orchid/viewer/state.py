@@ -10,6 +10,7 @@ rebuilt (run, add, edit, remove, columns), ``version`` for those plus slice chan
 from __future__ import annotations
 
 import threading
+import time
 from dataclasses import replace
 
 from .layout import COLUMN_CHOICES, Layout, LayoutStore
@@ -32,6 +33,7 @@ class ViewerState:
         self._hidden: list[str] = []
         self._run_id: str | None = None
         self.stop_requested: str | None = None        # id of the run Stop was last clicked for
+        self._removed: tuple | None = None             # (run id, position, panel, when) of the last plot removed
 
     # ── reading ───────────────────────────────────────────────────────
 
@@ -69,6 +71,7 @@ class ViewerState:
             if run is None or run.run_id == self._run_id:
                 return False
             self._run_id = run.run_id
+            self._removed = None
             self.notes = []
             saved = self.store.load(run.name)
             if saved is None:
@@ -143,9 +146,36 @@ class ViewerState:
                 index, _ = self._find(panel_id)
             except KeyError:
                 return
+            self._removed = (self._run_id, index, self._panels[index], time.time())
             del self._panels[index]
             self._bump(structure=True)
             self._save()
+
+    UNDO_SECONDS = 8.0
+
+    def recently_removed(self, now: float | None = None) -> PanelSpec | None:
+        """The plot removed in the last UNDO_SECONDS, which Undo can bring back (None otherwise)."""
+        with self.lock:
+            if self._removed is None or self._removed[0] != self._run_id:
+                return None
+            now = time.time() if now is None else now
+            return self._removed[2] if now - self._removed[3] < self.UNDO_SECONDS else None
+
+    def undo_remove(self) -> PanelSpec | None:
+        """Put the last removed plot back where it was (a new id if its id has been taken since)."""
+        with self.lock:
+            if self._removed is None or self._removed[0] != self._run_id:
+                return None
+            _, index, panel, _ = self._removed
+            self._removed = None
+            taken = [p.id for p in self._panels]
+            if panel.id in taken:
+                numbers = [int(i[1:]) for i in taken if i[:1] == "p" and i[1:].isdigit()]
+                panel = replace(panel, id=f"p{max(numbers, default=0) + 1}")
+            self._panels.insert(min(index, len(self._panels)), panel)
+            self._bump(structure=True)
+            self._save()
+            return panel
 
     def set_columns(self, columns: int) -> None:
         if columns not in COLUMN_CHOICES:
@@ -163,6 +193,7 @@ class ViewerState:
             run = self._run()
             self._panels, self._columns = default_panels(run), 2
             self.notes = []
+            self._removed = None
             self._bump(structure=True)
             self._save()
 

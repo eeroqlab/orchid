@@ -430,3 +430,12 @@ Layouts saved before are translated when loaded.
     darkens its colour (transitioned) instead of a 5 % brightness filter. The progress bar moves by transform: scaleX
     (no layout on each poll). Glyph buttons (✕, « », ⏹, ＋, ✓) are SVG mask icons coloured by currentColor, with
     aria-labels; stop_button() returns plain labels ("Stop", "Stopping…", "Stopped") and the page adds the icon.
+17. viewer: app-screen rules borrowed from the hallmark skill (state.py, app.py, figures.py, assets/*.css)
+    Undo: removing a plot keeps it for ViewerState.UNDO_SECONDS (8 s); a toast ("Removed <title>", role=status)
+    offers Undo, which puts it back at its position (a new id if its id was taken meanwhile); a new run or a reset
+    forgets it. Plot states: a plot with no data says "Waiting for the first point" / "Waiting for the first sample"
+    / "Not measured yet at this slice"; a plot that cannot show the run adds "Edit the plot, or remove it."; a figure
+    that raises is drawn as "Could not draw this plot: ..." (logged) and the other plots keep updating
+    (figures.failed_figure). Keyboard: the segmented radios are visually hidden instead of display:none, so Tab and the
+    arrow keys reach them; one themed :focus-visible ring on every focusable control, on the option of a focused
+    radio. Touch screens (pointer: coarse) get 44 px targets on the small buttons. tests/test_viewer_care.py; docs.

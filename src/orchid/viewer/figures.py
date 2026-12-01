@@ -28,7 +28,7 @@ from .model import (
 )
 from .rail import format_value
 
-__all__ = ["MAX_CELLS", "empty_figure", "figure_for", "payload_estimate"]
+__all__ = ["CANNOT_SHOW_HINT", "MAX_CELLS", "empty_figure", "failed_figure", "figure_for", "payload_estimate"]
 
 MAX_CELLS = 250_000          # cells a heatmap sends; above this the axis that is not stacked (or time) is binned
 MAX_BLOCK_TICKS = 20         # labelled blocks along a stacked axis
@@ -167,14 +167,40 @@ def _base(theme: dict, panel_id: str, run_id: str | None) -> _Figure:
     return fig
 
 
-def empty_figure(message: str, theme: dict) -> dict:
-    """A blank figure with one line of text, for a panel that has nothing to show."""
+def empty_figure(message: str, theme: dict, hint: str | None = None) -> dict:
+    """A blank figure with one line of text (and a quieter hint below it), for a panel that has nothing to show."""
     fig = _base(theme, "empty", None)
     fig.update_xaxes(visible=False)
     fig.update_yaxes(visible=False)
-    fig.add_annotation(text=message, showarrow=False, x=0.5, y=0.5, xref="paper", yref="paper",
+    fig.add_annotation(text=message, showarrow=False, x=0.5, y=0.5, xref="paper", yref="paper", name="message",
                        font=dict(color=theme["ink_mute"], size=13))
+    if hint:
+        fig.add_annotation(text=hint, showarrow=False, x=0.5, y=0.5, yshift=-22, xref="paper", yref="paper", name="hint",
+                           font=dict(color=theme["ink_faint"], size=11))
     return fig.to_dict()
+
+
+CANNOT_SHOW_HINT = "Edit the plot, or remove it."
+
+
+def failed_figure(error: Exception, theme: dict) -> dict:
+    """What a panel shows when building its figure failed: the other plots keep updating."""
+    return empty_figure(f"Could not draw this plot: {type(error).__name__}: {error}", theme, CANNOT_SHOW_HINT)
+
+
+def _missing_note(run: LiveRun, data: PlotData) -> str | None:
+    """Why a plot that can show this run has nothing on it yet (None when it has data)."""
+    values = data.values
+    if values is not None and np.size(values) and not np.all(np.isnan(values)):
+        return None
+    if run.kind == "monitor":
+        return "Waiting for the first sample"
+    return "Waiting for the first point" if not run.done else "Not measured yet at this slice"
+
+
+def _note(fig: "_Figure", text: str, theme: dict, y: float = 0.5) -> None:
+    fig.add_annotation(text=text, showarrow=False, x=0.5, y=y, xref="paper", yref="paper", name="empty-note",
+                       font=dict(color=theme["ink_faint"], size=12))
 
 
 def _range(values) -> list | None:
@@ -434,8 +460,16 @@ def figure_for(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsView | N
     ``view`` carries the event selection for lines against time."""
     problem = validate(run, panel)
     if problem:
-        return empty_figure(problem, theme)
+        return empty_figure(problem, theme, CANNOT_SHOW_HINT)
     data = plot_data(run, panel, np.float32 if panel.kind == "heatmap" else np.float64)
     if is_time_series(panel):
-        return _monitor(run, panel, theme, view, data).to_dict()
-    return (_heatmap if panel.kind == "heatmap" else _line)(run, panel, theme, data).to_dict()
+        fig = _monitor(run, panel, theme, view, data)
+        missing = _missing_note(run, data)
+        if missing:
+            _note(fig, missing, theme, y=0.45)              # the middle of the reading, below the event strip
+        return fig.to_dict()
+    fig = (_heatmap if panel.kind == "heatmap" else _line)(run, panel, theme, data)
+    missing = _missing_note(run, data)
+    if missing:
+        _note(fig, missing, theme)
+    return fig.to_dict()

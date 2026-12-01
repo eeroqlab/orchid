@@ -1441,6 +1441,7 @@ The viewer shows **one run at a time** and never browses old data. Use [`BrowseA
 
 Everything about the view is in the **left rail**. It is open on windows 1300 px wide or more and collapses to a thin strip on narrower ones; the « / » button changes that and the choice is remembered. It opens by itself while you add or edit a plot.
 
+* **Removing a plot** (✕) can be undone: a note at the bottom offers **Undo** for 8 seconds and puts the plot back where it was.
 * **＋ Add plot** opens a small form, filled in from the top: **Plot type** (*Line* or *Heatmap*), **Readout**, **Component** (only for a readout with a `"component"` dimension), **X axis** and, for a heatmap, **Y axis**, each with an *index* toggle, **Show** (the time window) when time is on an axis, and, for a heatmap, **Colours**. **Edit** (in the list, or on a plot's own header) opens the same form for an existing plot; ✕ removes it.
 * **Layout:** one or two columns, and *Reset layout* to get the default plots back.
 
@@ -1467,6 +1468,10 @@ and in a monitor: the latest trace (Line, x = `freq`, a time slider), the trace 
 **Stacked axes.** `Vsd ▸ Vgt` joins two sweep axes into one axis of `len(Vsd) × len(Vgt)` points: the first (outer) axis in blocks, the second (inner) running within each block, so a 3-D data set fits in one heatmap (all of a VNA scan's traces, or every Coulomb-diamond plane of a `B`, `Vsd`, `Vgt` scan). The axis is the combined index: ticks at the start of the blocks name the outer value (`Vsd = -4.5 mV`), faint lines separate the blocks, and hovering a point names both values (`#42 · Vsd = -4.5 mV · Vgt = 0.1 V`). Both orders are offered (`Vsd ▸ Vgt`, `Vgt ▸ Vsd`); axes that move together (a parametric sweep) are not stacked, and neither are time or a readout's own dimension. Both stacked axes leave the sliders; the index toggle does not apply.
 
 A heatmap sends at most 250 000 cells to the browser: above that, the axis that is not stacked (nor time) is binned, neighbouring points averaged, and the title says so (`freq binned ×3`). Points along a stacked axis are never binned.
+
+**Empty plots say why:** *Waiting for the first point* (or *sample*) before any data arrives, *Not measured yet at this slice* when a slider points at a part of the scan not reached yet, the reason and *Edit the plot, or remove it* when a saved plot does not fit this run, and *Could not draw this plot: …* if drawing it failed; the other plots keep updating.
+
+**Keyboard.** Every control is reachable with Tab, including the segmented switches (plot type, columns, Info/Events, the event filter; the arrow keys move between their options), and shows a focus ring in the theme's accent.
 
 **Refreshing.** While a run goes, a plot is redrawn only when the part of the run it shows has changed (a plot pinned on a slider to points already measured stays still), and a figure larger than about 2 MB (in practice a line against time with more than about 125 000 samples; a heatmap stays under it, since it sends at most 250 000 cells) is redrawn at most every 2 s. When the run ends, or when you change the theme, a slider, the selection or the layout, every plot is redrawn at once.
 

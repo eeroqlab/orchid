@@ -222,9 +222,10 @@ class TestMonitorFigures:
         np.testing.assert_allclose(arr(f["data"][0]["y"]), 100 + np.arange(5.0))
         assert heading(f) == "t = 00:00.0"
 
-    def test_before_any_sample_the_trace_is_empty(self):
-        f = fig(monitor(samples=0), spec("line", "tr", "dim:freq"))
+    def test_before_any_sample_the_trace_is_empty_and_says_why(self):
+        f = figure_for(monitor(samples=0), spec("line", "tr", "dim:freq"), THEME)
         assert len(arr(f["data"][0]["y"])) == 0 and heading(f) == "no samples yet"
+        assert [a["text"] for a in f["layout"]["annotations"]] == ["Waiting for the first sample"]
 
     def test_the_trace_against_time_as_a_heatmap(self):
         f = fig(monitor(), spec("heatmap", "tr", "dim:freq", TIME))

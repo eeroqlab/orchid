@@ -18,7 +18,7 @@ from . import builder, events_ui
 from .events import (
     EventsView, Selection, compare_rows, event_records, palette_for, select, selected_ids, visible_ids,
 )
-from .figures import empty_figure, figure_for, payload_estimate
+from .figures import empty_figure, failed_figure, figure_for, payload_estimate
 from .model import (
     TIME, data_dir_parts, data_key, display_time, is_time_series, panel_summary, plot_data, shown_elapsed, slice_notes, summarize,
 )
@@ -122,7 +122,7 @@ def _header(theme_name: str):
             html.Div(className="lp-appearance-panel", children=[
                 html.Div("Theme", className="lp-appearance-heading"),
                 dcc.RadioItems(id="lp-theme-radio", options=options, value=theme_name,
-                               labelClassName="lp-theme-option-label", inputStyle={"display": "none"}),
+                               labelClassName="lp-theme-option-label", inputClassName="lp-sr-radio"),
             ]),
         ]),
     ])
@@ -176,7 +176,7 @@ def _left_rail(client, state: ViewerState, is_open: bool):
                 dcc.RadioItems(
                     id="lp-columns", value=state.columns, inline=True, className="lp-columns",
                     options=[{"label": "1 column", "value": 1}, {"label": "2 columns", "value": 2}],
-                    labelClassName="lp-columns-label", inputStyle={"display": "none"},
+                    labelClassName="lp-columns-label", inputClassName="lp-sr-radio",
                 ),
                 html.Button("Reset layout", id="lp-reset", className="lp-btn lp-btn-ghost lp-left-reset", n_clicks=0),
             ]),
@@ -253,7 +253,7 @@ def _builder_children(run, draft):
         if name == "kind":
             control = dcc.RadioItems(id={"type": "lp-field", "name": "kind"}, options=choices["kind"], value=draft["kind"],
                                      inline=True, className="lp-columns lp-kind", labelClassName="lp-columns-label",
-                                     inputStyle={"display": "none"})
+                                     inputClassName="lp-sr-radio")
         else:
             control = dcc.Dropdown(id={"type": "lp-field", "name": name}, options=choices[name], value=draft[name],
                                    clearable=False, searchable=False)
@@ -383,6 +383,10 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
             html.Div(className="lp-main", children=[
                 html.Div(className="lp-progress", children=[html.Div(id="lp-progress-fill", className="lp-progress-fill")]),
                 html.Div(id="lp-notice-slot"),
+                html.Div(id="lp-toast", className="lp-toast vev-hidden", role="status", **{"aria-live": "polite"}, children=[
+                    html.Span(id="lp-toast-text", className="lp-toast-text"),
+                    html.Button("Undo", id="lp-undo-btn", n_clicks=0, className="lp-btn lp-btn-sm"),
+                ]),
                 html.Div(className="lp-body", children=[
                     _left_rail(client, state, left_rail_open(None, None, False)),
                     html.Div(id="lp-plots", className=f"lp-plots-grid lp-cols-{state.columns}",
@@ -392,7 +396,7 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
                             dcc.RadioItems(
                                 id="lp-rail-tab", value=_default_tab(client.run), className="lp-columns",
                                 options=[{"label": "Info", "value": "info"}, {"label": "Events", "value": "events"}],
-                                labelClassName="lp-columns-label", inputStyle={"display": "none"},
+                                labelClassName="lp-columns-label", inputClassName="lp-sr-radio",
                             ),
                         ]),
                         html.Div(id="lp-rail-info", className=_rail_views(client.run, _default_tab(client.run))[1], children=[
@@ -571,7 +575,11 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
                 figures.append(no_update)
             else:
                 view = EventsView(tuple(chosen), panel.id == top, width) if is_time_series(panel) else None
-                figures.append(figure_for(run, panel, colours, view))
+                try:
+                    figures.append(figure_for(run, panel, colours, view))
+                except Exception as exc:                   # one plot failing never stops the others
+                    logging.getLogger("orchid.viewer").warning("could not draw %s: %s", panel.id, exc, exc_info=True)
+                    figures.append(failed_figure(exc, colours))
         return figures, remembered
 
     # ── events: selection and the log ─────────────────────────────────
@@ -718,6 +726,28 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
                 return {**draft, "error": str(exc.args[0]) if isinstance(exc, KeyError) else str(exc)}, no_update
             return no_update, tick
         return no_update, no_update
+
+    # ── undo after removing a plot ────────────────────────────────────
+
+    @app.callback(
+        Output("lp-toast", "className"), Output("lp-toast-text", "children"),
+        Input("lp-poll", "n_intervals"), Input("lp-tick", "data"), State("lp-toast", "className"),
+    )
+    def show_undo(_, __, shown):
+        panel = state.recently_removed()
+        cls = "lp-toast" if panel is not None else "lp-toast vev-hidden"
+        if cls == shown and panel is None:
+            return no_update, no_update
+        return cls, f"Removed {panel.title}" if panel is not None else no_update
+
+    @app.callback(
+        Output("lp-tick", "data", allow_duplicate=True), Output("lp-toast", "className", allow_duplicate=True),
+        Input("lp-undo-btn", "n_clicks"), State("lp-tick", "data"), prevent_initial_call=True,
+    )
+    def undo_clicked(clicks, tick):
+        if not clicks or state.undo_remove() is None:
+            return no_update, "lp-toast vev-hidden"
+        return (tick or 0) + 1, "lp-toast vev-hidden"
 
     # ── sliders ───────────────────────────────────────────────────────
 

@@ -398,7 +398,7 @@ body {
   padding: 8px 10px; border-radius: var(--radius);
 }
 .lp-theme-option-label:hover { background: var(--accent-soft); }
-.lp-theme-option-label input[type="radio"] { display: none; }
+.lp-theme-option-label input[type="radio"] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .lp-theme-option-label:has(input:checked) { background: var(--accent-soft); }
 
 .lp-theme-option {

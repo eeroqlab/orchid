@@ -170,7 +170,10 @@
   letter-spacing: 0.1em; color: var(--ink-mute); cursor: pointer; border-left: 1px solid var(--hairline); white-space: nowrap;
   transition: transform .12s;
 }
-.vev-seg-radio { display: none; }
+.vev-seg-radio, .lp-sr-radio {           /* hidden from sight, not from the keyboard: Tab and the arrow keys still reach them */
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
 .vev-seg .dash-options-list-option:first-child .vev-seg-opt { border-left: none; }
 .vev-seg .dash-options-list-option.selected .vev-seg-opt { background: var(--ink); color: var(--panel); }
 .vev-seg-small { margin-top: 0; }
@@ -295,3 +298,24 @@
 .lp-left-toggle { display: inline-flex; align-items: center; justify-content: center; }
 .lp-left-collapsed .lp-left-mini { display: flex; align-items: center; justify-content: center; }   /* hidden while the rail is open */
 .lp-left-mini .lp-icon { width: 14px; height: 14px; }
+
+/* focus: one themed ring on everything the keyboard reaches, shown at once (no transition) */
+#lp-root :is(button, summary, a[href], input:not(.lp-sr-radio):not(.vev-seg-radio), select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+#lp-root .dash-options-list-option:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; position: relative; z-index: 1; }
+
+/* touch screens: 44 px targets for the small buttons (the plot-list rows are 47 px apart) */
+@media (pointer: coarse) {
+  .lp-btn-sm::after { inset: -13px -3px; }
+  .lp-left-toggle::after { inset: -11px -7px; }
+}
+
+/* undo after removing a plot */
+.lp-toast {
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 50;
+  display: flex; align-items: center; gap: 14px; padding: 10px 12px 10px 16px;
+  background: var(--panel); color: var(--ink); border: 1px solid var(--panel-border); border-radius: var(--radius);
+  box-shadow: 0 8px 28px color-mix(in srgb, var(--ink) 18%, transparent); font-size: 12px;
+}
+.lp-toast-text { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
