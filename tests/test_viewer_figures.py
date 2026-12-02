@@ -9,7 +9,7 @@ import pytest
 from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
 from orchid.plotting._themes import THEMES
 from orchid.viewer.events import DARK_PALETTE, EventsView
-from orchid.viewer.figures import figure_for
+from orchid.viewer.figures import figure_and_note
 from orchid.viewer.model import TIME, PanelSpec
 
 THEME = THEMES["orchid"]
@@ -19,6 +19,12 @@ Y = AxisInfo("y", 2, None, np.arange(5.0))
 S = ReadoutInfo("s", "scalar", unit="A")
 FREQ = np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
 T = ReadoutInfo("tr", "trace", shape=(6,), unit="dB", trailing_dims=(TrailingDim("freq", "Hz", values=FREQ),))
+
+def figure_for(run, panel, theme, view=None):
+    """The figure, with the card subtitle's note kept beside it for the tests (``_note``)."""
+    figure, note = figure_and_note(run, panel, theme, view)
+    return {**figure, "_note": note}
+
 
 
 def arr(value):
@@ -46,7 +52,7 @@ def panel(kind, readout, x=None, y=None, **kwargs):
 
 
 def title(fig):
-    return fig["layout"].get("title", {}).get("text")
+    return fig["_note"]
 
 
 class TestLineAndHeatmapSlices:

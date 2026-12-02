@@ -14,7 +14,7 @@ import numpy as np
 from ..endpoint.state import LiveRun
 
 __all__ = [
-    "LEFT_RAIL_MIN_WIDTH", "Progress", "Reading", "format_duration", "format_reading", "format_value", "left_rail_open", "position_rows", "progress", "readout_rows",
+    "LEFT_RAIL_MIN_WIDTH", "Progress", "Reading", "activity_text", "run_summary", "scan_direction", "format_duration", "format_reading", "format_value", "left_rail_open", "position_rows", "progress", "readout_rows",
     "schema_sections", "stop_button",
 ]
 
@@ -44,21 +44,27 @@ def format_value(value, unit=None) -> str:
     if unit in _BASE_UNITS and math.isfinite(value) and value != 0:
         for scale, prefix in _PREFIXES:
             if abs(value) >= scale * 0.9999999:
-                return f"{value / scale:.4g} {prefix}{unit}"
+                return f"{_g4(value / scale)} {prefix}{unit}"
         scale, prefix = _PREFIXES[-1]
-        return f"{value / scale:.4g} {prefix}{unit}"
-    text = f"{value:.4g}"
+        return f"{_g4(value / scale)} {prefix}{unit}"
+    text = _g4(value)
     return f"{text} {unit}" if unit else text
+
+
+def _g4(value: float) -> str:
+    """Four significant digits with a real minus sign (U+2212)."""
+    text = f"{abs(value):.4g}"
+    return (MINUS if value < 0 and float(text) != 0 else "") + text
 
 
 # ── readings: numbers that change in place without moving sideways ──
 
 @dataclass(frozen=True)
 class Reading:
-    """A value as the rail shows it, in columns that keep their width as the value changes: ``number`` (an optional
-    sign slot, " " or "-", then the digits padded with figure spaces, which are as wide as a digit in any font),
-    ``unit`` (with its SI prefix) and, for a sweep axis, ``count`` (``"\u20073/41"``, padded to the width of the
-    total)."""
+    """A value as the Now strip shows it, in columns that keep their width as the value changes: ``number`` (padding
+    in figure spaces, which are as wide as a digit in any font, then the sign slot, " " or "−", attached to the
+    digits), ``unit`` (with its SI prefix) and, for a sweep axis, ``count`` (``"\u20073/41"``, padded to the width of
+    the total)."""
 
     number: str
     unit: str = ""
@@ -70,6 +76,7 @@ class Reading:
 
 
 FIGURE_SPACE = "\u2007"         # as wide as a digit, so padding keeps the columns even in a proportional font
+MINUS = "\u2212"                # a real minus sign, attached to the number: −1.25 mV
 SWITCH_DOWN = 0.1                # a reading moves to a smaller range only below a tenth of it: values that wander across a
                                  # boundary (0.4 to 1.1 nA) keep one unit and columns, with at least 3 significant digits
 _PREFIX_SCALE = {prefix: scale for scale, prefix in _PREFIXES if prefix}
@@ -124,7 +131,7 @@ def format_reading(value, unit=None, ranges: dict | None = None, key=None) -> Re
     factor, base, prefixed = _split_unit(unit)
     value *= factor
     if not math.isfinite(value):
-        return Reading(f"{'-' if value < 0 else ' '}inf", base)
+        return Reading(f"{MINUS if value < 0 else ' '}inf", base)
     exponent = next_range(None if ranges is None else ranges.get(key), value)
     digits, prefix, width = _shown(value, exponent, prefixed)
     if float(digits) >= 10.0 ** (exponent - 3 * (exponent // 3 if prefixed else 0) + 1) - 1e-12 and value != 0:
@@ -132,8 +139,8 @@ def format_reading(value, unit=None, ranges: dict | None = None, key=None) -> Re
         digits, prefix, width = _shown(value, exponent, prefixed)
     if ranges is not None:
         ranges[key] = exponent
-    sign = "-" if value < 0 and float(digits) != 0 else " "
-    return Reading(sign + digits.rjust(width, FIGURE_SPACE), prefix + base)
+    sign = MINUS if value < 0 and float(digits) != 0 else " "
+    return Reading((sign + digits).rjust(width + 1, FIGURE_SPACE), prefix + base)
 
 
 def _axis_reading(axis, index: int) -> Reading:
@@ -153,9 +160,11 @@ def _axis_reading(axis, index: int) -> Reading:
     width = len(f"{largest / scale:.{decimals}f}")
     value = float(values[index])
     digits = f"{abs(value) / scale:.{decimals}f}"
-    sign = ("-" if value < 0 and float(digits) != 0 else " ") if (finite < 0).any() else ""
+    signed = bool((finite < 0).any())
+    sign = (MINUS if value < 0 and float(digits) != 0 else " ") if signed else ""
     total = len(axis.values)
-    return Reading(sign + digits.rjust(width, FIGURE_SPACE), prefix + base, str(index + 1).rjust(len(str(total)), FIGURE_SPACE) + f"/{total}")
+    return Reading((sign + digits).rjust(width + signed, FIGURE_SPACE), prefix + base,
+                   str(index + 1).rjust(len(str(total)), FIGURE_SPACE) + f"/{total}")
 
 
 # ── progress ──────────────────────────────────────────────────────────
@@ -207,7 +216,7 @@ def progress(run: LiveRun | None, now: float | None = None) -> Progress | None:
                 remaining = elapsed / done * (total - done)
             elif duration:
                 remaining = max(duration - elapsed, 0.0)
-        text = f"{done} / {total} points" + (f" · {round(100 * fraction)}%" if fraction is not None else "")
+        text = f"{done} / {total} pts"                                   # the bar under the header shows the fraction
         if remaining is not None:
             text += f" · ~{format_duration(_steady(remaining))} left"
     if finished:
@@ -282,6 +291,27 @@ def _trailing_text(dim) -> str:
     return f"{len(values)} pts · {format_value(np.min(values), dim.unit)} → {format_value(np.max(values), dim.unit)}"
 
 
+def run_summary(run: LiveRun | None) -> str:
+    """The Run info card's one line: ``sweep · 41 × 101 · snake``, ``monitor · 3 readouts``."""
+    if run is None:
+        return ""
+    if run.kind == "monitor":
+        return f"monitor · {len(run.readouts)} readout{'' if len(run.readouts) == 1 else 's'}"
+    parts = ["sweep", " × ".join(str(n) for n in run.shape) if run.shape else "1 point"]
+    if run.snake:
+        parts.append("snake")
+    return " · ".join(parts)
+
+
+def scan_direction(run: LiveRun | None) -> str | None:
+    """Which way the fastest axis is going in a snake scan ("forward" or "reverse"), None otherwise. In snake order
+    an axis runs backwards while the one outside it is at an odd index (see ExperimentRunner), so the position of the
+    fastest axis is a grid index, not progress along the row."""
+    if run is None or run.kind != "sweep" or not run.snake or run.last_index is None or len(run.shape) < 2:
+        return None
+    return "reverse" if run.last_index[-2] % 2 == 1 else "forward"
+
+
 def schema_sections(run: LiveRun | None) -> list[tuple[str, list[tuple[str, str]]]]:
     """The measurement schema as ``(title, [(key, value), ...])``: the run, its axes, readouts and controllers."""
     if run is None:
@@ -333,18 +363,46 @@ def left_rail_open(preference, width, editing: bool) -> bool:
     return width is None or width >= LEFT_RAIL_MIN_WIDTH
 
 
-RIGHT_RAIL_MIN_WIDTH = 1000      # window width (px) from which the right rail is open unless the user chose otherwise
+# ── activity: is the data still coming? ───────────────────────────
+
+STALL_FACTOR = 5         # no new data for this many expected intervals (1 / rate) means the measurement stalled
+STALL_MIN = 3.0          # … but never warn sooner than this many seconds
 
 
-def right_rail_open(preference, width) -> bool:
-    """Whether the right rail (Info, Events) is shown open: the user's choice (``"open"`` / ``"collapsed"``) if there is
-    one, else open unless the window is narrow (and before the width is known)."""
-    if preference in ("open", "collapsed"):
-        return preference == "open"
-    return width is None or width >= RIGHT_RAIL_MIN_WIDTH
+def _rate_text(rate: float) -> str:
+    return f"{rate:.1f}" if rate < 10 else f"{rate:.0f}"
+
+
+def activity_text(tracker: dict, run: LiveRun | None, live: bool, now: float, last_update: float | None = None) -> tuple[str, bool]:
+    """The Now strip's "updated 0.4 s ago · 8 pts/s", and True when the run is going but no new data came for
+    STALL_FACTOR expected intervals ("no new data for 12 s"): a stalled measurement, not a frozen viewer. ``tracker``
+    (per run, kept by the caller) remembers when the data last grew and how fast; ``last_update`` is when the client
+    last heard from the endpoint (more precise than ``now``). Empty for a finished or an earlier run."""
+    if run is None or not live or run.status is not None:
+        return "", False
+    entry = tracker.get(run)
+    if entry is None:
+        entry = tracker[run] = {"done": run.done, "t": now, "rate": None}
+    if run.done > entry["done"]:
+        when = last_update if last_update is not None and last_update > entry["t"] else now
+        if when > entry["t"]:
+            rate = (run.done - entry["done"]) / (when - entry["t"])
+            entry["rate"] = rate if entry["rate"] is None else 0.7 * entry["rate"] + 0.3 * rate
+        entry["done"], entry["t"] = run.done, when
+    since = max(now - entry["t"], 0.0)
+    unit = "samples/s" if run.kind == "monitor" else "pts/s"
+    rate = entry["rate"]
+    if rate and since > max(STALL_FACTOR / rate, STALL_MIN):
+        return f"no new data for {since:.0f} s", True
+    if not run.done:
+        return "waiting for the first point", False
+    return f"updated {since:.1f} s ago" + (f" · {_rate_text(rate)} {unit}" if rate else ""), False
 
 
 # ── the Stop button ───────────────────────────────────────────────────
+
+STOP_LABEL = "Stop run…"        # it asks first
+
 
 def stop_button(client, requested_for: str | None) -> tuple[str, bool, bool]:
     """``(label, disabled, done)`` for the Stop button (the page adds the icon). ``requested_for`` is the id of the
@@ -353,7 +411,7 @@ def stop_button(client, requested_for: str | None) -> tuple[str, bool, bool]:
     if run is not None and run.status == "stopped":
         return "Stopped", True, True
     if run is None or run.status is not None or client.connection != "connected":
-        return "Stop", True, False
+        return STOP_LABEL, True, False
     if requested_for == run.run_id:
         return "Stopping…", True, False
-    return "Stop", False, False
+    return STOP_LABEL, False, False

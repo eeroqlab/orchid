@@ -16,7 +16,7 @@
 
   // the Appearance menu and the status panel are <details>: they stay open until their summary is clicked again, so
   // close them when a press or the keyboard focus lands outside them, and on Esc (focus goes back to the summary)
-  var MENUS = 'details.lp-appearance[open], details.lp-status-details[open]';
+  var MENUS = 'details.lp-appearance[open], details.lp-status-details[open], details.lp-menu[open], details.lp-layout-menu[open]';
 
   function closeMenus(target) {
     var open = document.querySelectorAll(MENUS);
@@ -92,7 +92,7 @@
     }).observe(el, {attributes: true, attributeFilter: ['style']});
   }
 
-  // ── cards that fold (Schema, Events) ──
+  // ── cards that fold (Events) ──
   // A card with data-card="<key>" folds when its title row (.lp-card-fold) is clicked: data-folded on the card hides
   // its body. The choice is kept in localStorage per card and applied whenever the card (re)appears.
   function store(key, value) {
@@ -117,13 +117,37 @@
     }
   }
 
-  // the plot form lives in the Plots card: opening it (Add plot, Edit on a plot) unfolds the card, not remembered
-  function unfoldForForm() {
-    var form = document.getElementById('lp-builder'), card = document.querySelector('[data-card="plots"]');
-    if (form && card && form.childElementCount && card.hasAttribute('data-folded')) setFolded(card, false);
+  // ── the plot grid fills the window ──
+  // The layout's slot rows share the height left below the grid's top (--ov-avail, read by viewer.css), so a live run
+  // can be watched without scrolling; plots beyond the slots go below, where the page scrolls.
+  function fitGrid() {
+    var grid = document.getElementById('lp-plots');
+    if (!grid) return;
+    var top = grid.getBoundingClientRect().top + window.scrollY;
+    var pad = parseFloat(getComputedStyle(grid).getPropertyValue('--d-pad')) || 20;
+    var avail = Math.max(window.innerHeight - top - pad, 360);
+    if (grid.__orchidAvail !== avail) {
+      grid.__orchidAvail = avail;
+      grid.style.setProperty('--ov-avail', avail + 'px');
+    }
   }
 
   function clickedCard(e) {
+    var row = e.target.closest && e.target.closest('[data-target]');
+    if (row) {                                              // a plot-list row: bring its card into view
+      var target = document.getElementById(row.getAttribute('data-target'));
+      if (target) {
+        target.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+        target.classList.add('ov-plot-flash');
+        setTimeout(function () { target.classList.remove('ov-plot-flash'); }, 900);
+      }
+      return;
+    }
+    var picked = e.target.closest && e.target.closest('.lp-menu-panel button, .lp-layout-grid button');
+    if (picked) {                                           // a menu closes when something in it is picked
+      var menu = picked.closest('details');
+      if (menu) menu.open = false;
+    }
     var head = e.target.closest && e.target.closest('.lp-card-fold');
     if (head) {
       var card = head.closest('[data-card]');
@@ -211,8 +235,6 @@
       watchBar();
       restoreCards();
       document.addEventListener('click', clickedCard);
-      var form = document.getElementById('lp-builder');                    // static in the page: watch it once
-      if (form) new MutationObserver(unfoldForForm).observe(form, {childList: true});
       // Shift is written into the page's store as soon as it is known (a mouse press or a key), so the click that
       // follows already finds it there; a callback triggered by the click itself would run too late.
       var update = function (e) {
@@ -237,6 +259,15 @@
         }
         if (!isTextField(document.activeElement)) clearSelection();
       });
+      // Alt+1…9 picks a layout (the picker's buttons, in their order); not while typing
+      document.addEventListener('keydown', function (e) {
+        if (!e.altKey || e.ctrlKey || e.metaKey || isTextField(document.activeElement)) return;
+        var m = /^Digit([1-9])$/.exec(e.code || '');
+        if (!m) return;
+        var item = document.querySelector('.lp-layout-grid [data-key="' + m[1] + '"]');
+        if (item) { e.preventDefault(); item.click(); }
+      });
+      window.addEventListener('resize', fitGrid);
       document.addEventListener('pointerdown', function (e) { closeMenus(e.target); }, true);
       document.addEventListener('focusin', function (e) { closeMenus(e.target); });
       // a click on empty plot area clears the selection: Plotly only reports clicks on points, so a click
@@ -270,16 +301,40 @@
       return width;
     },
     plotWidth: function () {
-      var graph = document.querySelector('.lp-graph');
+      var graph = document.querySelector('.ov-figure');
       var width = graph ? Math.round(graph.clientWidth) : null;
       if (!width || width === lastWidth) return window.dash_clientside.no_update;
       lastWidth = width;
       return width;
     },
+    // The user's zoom per plot ({"<uirevision>": {"xaxis": [a, b], "yaxis": [c, d]}}), kept from the graphs'
+    // relayoutData. Dash's Graph re-plots with the zoomed layout right after a zoom, which makes Plotly forget it (its
+    // uirevision bookkeeping sees the app "accept" the change), so the next data update would reset the axes; the server
+    // puts these ranges into every figure it sends instead. A double-click (autorange) forgets them.
+    zoom: function (relayouts, zoom) {
+      var cc = window.dash_clientside.callback_context, out = Object.assign({}, zoom || {});
+      var trig = cc.triggered && cc.triggered[0];
+      if (!trig || !trig.value) return window.dash_clientside.no_update;
+      var id;
+      try { id = JSON.parse(trig.prop_id.split('.relayoutData')[0]); } catch (e) { return window.dash_clientside.no_update; }
+      var gd = document.getElementById(JSON.stringify({index: id.index, type: 'lp-graph'})), plot = gd && gd.querySelector('.js-plotly-plot');
+      var key = plot && plot._fullLayout && plot._fullLayout.uirevision;
+      if (!key) return window.dash_clientside.no_update;
+      var data = trig.value, entry = Object.assign({}, out[key] || {}), changed = false;
+      ['xaxis', 'yaxis'].forEach(function (axis) {
+        if (data[axis + '.autorange'] === true) { delete entry[axis]; changed = true; }
+        var lo = data[axis + '.range[0]'], hi = data[axis + '.range[1]'], both = data[axis + '.range'];
+        if (both) { lo = both[0]; hi = both[1]; }
+        if (lo !== undefined && hi !== undefined) { entry[axis] = [lo, hi]; changed = true; }
+      });
+      if (!changed) return window.dash_clientside.no_update;
+      if (Object.keys(entry).length) out[key] = entry; else delete out[key];
+      return out;
+    },
     bind: function () {
       watchBar();                                           // cheap: only does something when the bar is new
       restoreCards();                                       // likewise for cards
-      unfoldForForm();
+      fitGrid();
       var graphs = document.querySelectorAll('.js-plotly-plot');
       for (var i = 0; i < graphs.length; i++) {
         if (typeof graphs[i].on !== 'function' || bound.has(graphs[i])) continue;

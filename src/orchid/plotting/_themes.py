@@ -21,13 +21,14 @@ THEMES: dict[str, dict] = {
         "sub": "Default · violet",
         "mode": "light",
         "font": '"Helvetica Neue", Helvetica, Arial, sans-serif',  # the same as --font in liveplot.css; plots use it too
+        "mono": '"Helvetica Neue", Helvetica, Arial, sans-serif',  # the same as --mono in liveplot.css: tick labels
         "surface": "#f2f0f7",
         "panel": "#ffffff",
         "panel_border": "#ddd8ea",
         "hairline": "#ddd8ea",
         "ink": "#1a1628",
         "ink_mute": "#5c5470",
-        "ink_faint": "#9b96ab",
+        "ink_faint": "#6f6a7e",
         "accent": "#6d28d9",
         "accent_soft": "rgba(109, 40, 217, 0.10)",
         "on_accent": "#ffffff",
@@ -42,19 +43,23 @@ THEMES: dict[str, dict] = {
             [1.00, "#2e1065"],
         ],
         "plot_bg": "#ffffff",
+        # a line plot's one trace per outer value: lightness runs along it (dark to light; dim to bright on a dark
+        # theme) and its hue stays clear of the accent, which marks the row being measured
+        "sweep_colorscale": [[0.0, "#14324f"], [0.33, "#2f6f8f"], [0.67, "#5fa8a0"], [1.0, "#a8d5b8"]],
     },
     "t1000": {
         "name": "T1000",
         "sub": "Braun homage · warm cream",
         "mode": "light",
         "font": '"Helvetica Neue", Helvetica, Arial, sans-serif',  # the same as --font in liveplot.css; plots use it too
+        "mono": '"Helvetica Neue", Helvetica, Arial, sans-serif',  # the same as --mono in liveplot.css: tick labels
         "surface": "#e8e2d4",
         "panel": "#f1ecde",
         "panel_border": "#d2cab8",
         "hairline": "#c8c0ac",
         "ink": "#1f1b15",
         "ink_mute": "#5a5142",
-        "ink_faint": "#8b8170",
+        "ink_faint": "#6b6255",
         "accent": "#cc5500",
         "accent_soft": "rgba(204, 85, 0, 0.12)",
         "on_accent": "#fff",
@@ -69,19 +74,21 @@ THEMES: dict[str, dict] = {
             [1.00, "#1f1b15"],
         ],
         "plot_bg": "#fafaf6",
+        "sweep_colorscale": [[0.0, "#1f2a33"], [0.33, "#46606f"], [0.67, "#7f9aa6"], [1.0, "#b2c4ca"]],
     },
     "vitsoe": {
         "name": "Vitsœ",
         "sub": "Office calm · oxblood accent",
         "mode": "light",
         "font": '"Helvetica Neue", Helvetica, Arial, sans-serif',  # the same as --font in liveplot.css; plots use it too
+        "mono": '"Helvetica Neue", Helvetica, Arial, sans-serif',  # the same as --mono in liveplot.css: tick labels
         "surface": "#f4f0e8",
         "panel": "#f4f0e8",
         "panel_border": "transparent",
         "hairline": "#d8d2c4",
         "ink": "#1a1714",
         "ink_mute": "#6b6457",
-        "ink_faint": "#9a9384",
+        "ink_faint": "#696459",
         "accent": "#8a2a1f",
         "accent_soft": "rgba(138, 42, 31, 0.10)",
         "on_accent": "#fff",
@@ -96,19 +103,21 @@ THEMES: dict[str, dict] = {
             [1.00, "#28120c"],
         ],
         "plot_bg": "#fafaf6",
+        "sweep_colorscale": [[0.0, "#1f2b26"], [0.33, "#3f5a4c"], [0.67, "#7d9688"], [1.0, "#b3c4b8"]],
     },
     "modern": {
         "name": "Functional",
         "sub": "Modern neutral · green accent",
         "mode": "light",
         "font": 'Inter, system-ui, sans-serif',  # the same as --font in liveplot.css; plots use it too
+        "mono": '"JetBrains Mono", "IBM Plex Mono", ui-monospace, monospace',  # the same as --mono in liveplot.css: tick labels
         "surface": "#f6f6f4",
         "panel": "#ffffff",
         "panel_border": "#e5e4e0",
         "hairline": "#e5e4e0",
         "ink": "#16181a",
         "ink_mute": "#5e6166",
-        "ink_faint": "#9aa0a6",
+        "ink_faint": "#696e72",
         "accent": "#006a52",
         "accent_soft": "rgba(0, 106, 82, 0.10)",
         "on_accent": "#fff",
@@ -123,19 +132,21 @@ THEMES: dict[str, dict] = {
             [1.00, "#0a2820"],
         ],
         "plot_bg": "#ffffff",
+        "sweep_colorscale": [[0.0, "#1d2b4f"], [0.33, "#3b5b92"], [0.67, "#7a96c8"], [1.0, "#bccbe6"]],
     },
     "console": {
         "name": "Console",
         "sub": "Dark lab · amber accent",
         "mode": "dark",
         "font": 'Inter, system-ui, sans-serif',  # the same as --font in liveplot.css; plots use it too
+        "mono": '"IBM Plex Mono", ui-monospace, monospace',  # the same as --mono in liveplot.css: tick labels
         "surface": "#16140f",
         "panel": "#1f1c16",
         "panel_border": "#2e2a22",
         "hairline": "#2e2a22",
         "ink": "#e8e0cf",
         "ink_mute": "#a39a87",
-        "ink_faint": "#6b6557",
+        "ink_faint": "#948e7f",
         "accent": "#e0922f",
         "accent_soft": "rgba(224, 146, 47, 0.14)",
         "on_accent": "#1a1612",
@@ -150,6 +161,7 @@ THEMES: dict[str, dict] = {
             [1.00, "#fce8b4"],
         ],
         "plot_bg": "#0e0c08",
+        "sweep_colorscale": [[0.0, "#2e5a5a"], [0.33, "#3f8a85"], [0.67, "#6fbfae"], [1.0, "#b8ecd8"]],
     },
 }
 
@@ -199,26 +211,38 @@ def build_theme_picker(theme_name: str) -> tuple[list[dict], list]:
     return options, summary_swatches
 
 
+def _mix(a: str, b: str, t: float) -> str:
+    """``t`` of hex colour ``a`` over ``b`` (CSS color-mix(in srgb, a t, b)), as hex."""
+    ca, cb = (tuple(int(c[k:k + 2], 16) for k in (1, 3, 5)) for c in (a, b))
+    return "#" + "".join(f"{round(x * t + y * (1 - t)):02x}" for x, y in zip(ca, cb))
+
+
+def axis_color(theme: dict) -> str:
+    """The axis lines: the ink at 38 % over the panel (viewer.css --axis), quieter than text, firmer than the grid."""
+    return _mix(theme["ink"], theme["panel"], 0.38)
+
+
 def plotly_template(theme: dict) -> dict:
-    """Return a Plotly layout dict that themes any figure."""
-    grid = "rgba(255,255,255,0.06)" if theme["mode"] == "dark" else "rgba(0,0,0,0.06)"
+    """Return a Plotly layout dict that themes any figure: transparent backgrounds (the card shows through), the
+    theme's hairline for the grid and a quiet axis line, no tick marks or zero line, tick labels in the theme's mono
+    font and axis titles in its sans, both 11 px and muted (docs/redesign/orchid-redesign.css)."""
+    font = theme.get("font", '"Helvetica Neue", Helvetica, Arial, sans-serif')
     axis = dict(
         showgrid=True,
-        gridcolor=grid,
+        gridcolor=theme["hairline"],
+        gridwidth=1,
         zeroline=False,
-        linecolor=theme["ink"],
+        showline=True,
+        linecolor=axis_color(theme),
         linewidth=1,
         mirror=False,
-        ticks="outside",
-        ticklen=4,
-        tickwidth=1,
-        tickcolor=theme["ink"],
-        tickfont=dict(color=theme["ink_mute"], size=11),
-        title=dict(font=dict(color=theme["ink"], size=11), standoff=8),
+        ticks="",
+        tickfont=dict(family=theme.get("mono", font), color=theme["ink_mute"], size=11),
+        title=dict(font=dict(family=font, color=theme["ink_mute"], size=11), standoff=8),
     )
     return dict(
-        paper_bgcolor=theme["panel"],
-        plot_bgcolor=theme["panel"],
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
         font=dict(
             family=theme.get("font", '"Helvetica Neue", Helvetica, Arial, sans-serif'),
             color=theme["ink"],

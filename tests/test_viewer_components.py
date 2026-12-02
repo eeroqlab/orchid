@@ -12,10 +12,10 @@ from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
 from orchid.plotting._themes import THEMES
 from orchid.viewer import builder
 from orchid.viewer.events import LIGHT_PALETTE, compare_rows, event_records
-from orchid.viewer.figures import figure_for
+from orchid.viewer.figures import figure_and_note
 from orchid.viewer.layout import Layout, LayoutStore
 from orchid.viewer.model import (
-    MAX_TIME_ROWS, TIME, PanelSpec, component_dim, default_panels, make_spec, own_dims, panel_title, plot_data,
+    MAX_TIME_ROWS, TIME, PanelSpec, component_dim, default_panels, make_spec, own_dims, plot_data, plot_title,
     resolve_own, validate,
 )
 from orchid.viewer.state import ViewerState
@@ -35,6 +35,12 @@ OLD = ReadoutInfo("old", "image", shape=(3, 5), trailing_dims=(TrailingDim("comp
 LABELS = ReadoutInfo("ports", "trace", shape=(3,), trailing_dims=(TrailingDim("port", values=["a", "b", "c"]),))
 TR = ReadoutInfo("tr", "trace", shape=(5,), unit="dB", trailing_dims=(TrailingDim("freq", "Hz", values=F5),))
 ALL = (S, LOCK, VNA, COLS, CAM, OLD, LABELS, TR)
+
+def figure_for(run, panel, theme, view=None):
+    """The figure, with the card subtitle's note kept beside it for the tests (``_note``)."""
+    figure, note = figure_and_note(run, panel, theme, view)
+    return {**figure, "_note": note}
+
 
 
 def values(i):
@@ -86,7 +92,7 @@ def titles(f, n=""):
 
 
 def heading(f):
-    return f["layout"].get("title", {}).get("text")
+    return f["_note"]
 
 
 # ── the model ─────────────────────────────────────────────────────────
@@ -112,11 +118,11 @@ class TestComponents:
     def test_component_problems_say_why(self, panel, message):
         assert message in validate(sweep(), panel)
 
-    def test_titles_name_the_component_and_its_unit(self):
+    def test_titles_say_what_the_plot_is_and_subtitles_name_the_component(self):
         run = sweep()
-        assert panel_title(run, spec("line", "vna", "dim:freq", component="mag")) == "vna · mag (dB)"
-        assert panel_title(run, spec("line", "cols", "dim:freq", component="Q")) == "cols · Q"
-        assert panel_title(run, spec("heatmap", "cam", "dim:#1", "dim:#0")) == "cam (counts)"
+        assert plot_title(run, spec("line", "vna", "dim:freq", component="mag")) == ("Line cut", "vna · mag vs freq")
+        assert plot_title(run, spec("line", "cols", "dim:freq", component="Q")) == ("Line cut", "cols · Q vs freq")
+        assert plot_title(run, spec("heatmap", "cam", "dim:#1", "dim:#0")) == ("Cam map", "cam · #1 × #0")
 
 
 class TestDefaultPanels:
@@ -321,7 +327,7 @@ class TestSavedAndState:
         state = ViewerState(Client(), LayoutStore(tmp_path))
         state.sync()
         panel = state.add("line", "vna", "axis:Vgt", component="phase", index_axes=("x",))
-        assert (panel.component, panel.index_axes, panel.title) == ("phase", ("x",), "vna · phase (deg)")
+        assert (panel.component, panel.index_axes, panel.title) == ("phase", ("x",), "Vna · phase vs Vgt")
         assert state.set_slice(panel.id, "dim:freq", 9) is True and state.panel(panel.id).slices == {"dim:freq": 4}
         changed = state.update(panel.id, "line", "vna", "dim:freq", component="mag")
         assert changed.component == "mag" and changed.index_axes == () and changed.slices == {}

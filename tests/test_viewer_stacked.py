@@ -12,7 +12,7 @@ import pytest
 from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
 from orchid.plotting._themes import THEMES
 from orchid.viewer import builder
-from orchid.viewer.figures import MAX_CELLS, figure_for
+from orchid.viewer.figures import MAX_CELLS, figure_and_note, figure_for, sweep_legend
 from orchid.viewer.layout import Layout, LayoutStore
 from orchid.viewer.model import PanelSpec, dims_for, make_spec, panel_summary, plot_data, slider_dims, validate
 
@@ -130,10 +130,21 @@ class TestTheFigure:
         assert axis["title"]["text"] == "z ▸ x"
         assert [s["y0"] for s in separators(fig)] == [3.5, 7.5]
 
-    def test_a_line_against_a_stacked_axis(self):
-        fig = figure_for(cube(), spec("line", "s", "stack:z,x"), THEME)
-        assert list(fig["data"][0]["x"])[0] == "#0 · z = 10 T · x = 0 V" and len(arr(fig["data"][0]["y"])) == 12
-        assert [s["x0"] for s in separators(fig)] == [3.5, 7.5] and fig["layout"]["title"]["text"] == "y = 4 (latest)"
+    def test_a_line_against_a_stacked_axis_has_one_trace_per_sweep_coloured_by_the_outer_value(self):
+        fig, note = figure_and_note(cube(), spec("line", "s", "stack:z,x"), THEME)
+        traces = fig["data"]
+        assert [t["name"] for t in traces] == ["z = 10 T", "z = 20 T", "z = 30 T"]     # the live row last, on top
+        assert list(traces[0]["x"])[0] == "#0 · z = 10 T · x = 0 V" and all(len(arr(t["y"])) == 4 for t in traces)
+        assert traces[2]["line"] == {"color": THEME["accent"], "width": 2.2}            # z = 30 T is being measured
+        assert traces[0]["line"]["color"] != traces[1]["line"]["color"] and traces[0]["line"]["width"] == 1.3
+        assert not any(t["showlegend"] for t in traces)
+        assert [s["x0"] for s in separators(fig)] == [3.5, 7.5] and note == "y = 4 (latest)"
+
+    def test_the_sweep_legend_spans_the_finished_rows_and_names_the_live_one(self):
+        legend = sweep_legend(cube(), spec("line", "s", "stack:z,x"), THEME)
+        assert (legend["name"], legend["first"], legend["last"], legend["live"]) == ("z", "10 T", "20 T", "30 T")
+        assert legend["gradient"].startswith("linear-gradient(90deg, ")
+        assert sweep_legend(cube(), spec("heatmap", "tr", "dim:freq", "stack:z,x"), THEME) is None
 
     def test_many_blocks_get_fewer_ticks_and_no_separators(self):
         outer = AxisInfo("a", 0, "V", np.arange(70.0))
@@ -159,12 +170,12 @@ class TestTheCellBudget:
 
     def test_a_large_heatmap_is_binned_along_the_axis_that_is_not_stacked(self):
         run, freq = self.scan()
-        fig = figure_for(run, spec("heatmap", "s21", "dim:freq", "stack:Vsd,Vgt"), THEME)
+        fig, note = figure_and_note(run, spec("heatmap", "s21", "dim:freq", "stack:Vsd,Vgt"), THEME)
         z, x = arr(fig["data"][0]["z"]), arr(fig["data"][0]["x"])
         assert z.shape == (861, 267) and z.size <= MAX_CELLS
         np.testing.assert_allclose(z[42, 0], 1000 + 1 + 1.0)                    # the mean of points 0, 1, 2
         np.testing.assert_allclose(x[0], freq[:3].mean())
-        assert fig["layout"]["title"]["text"] == "freq binned ×3"
+        assert note == "freq binned ×3"
 
     def test_a_heatmap_within_the_budget_is_untouched(self):
         run, _ = self.scan(n_freq=101)

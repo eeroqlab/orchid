@@ -166,9 +166,9 @@ class TestDefaultPanels:
     def test_no_run_no_panels(self):
         assert default_panels(None) == []
 
-    def test_titles_name_the_readout_and_its_unit(self):
+    def test_titles_say_what_the_plot_is(self):
         (panel,) = default_panels(sweep([X], [S]))
-        assert panel.title == "s (A)"
+        assert panel.title == "S vs x"
 
 
 def filled(run, points):
@@ -184,9 +184,10 @@ class TestFigures:
         run = filled(sweep([X], [S]), [((0,), {"s": 1.0}), ((1,), {"s": 2.0})])
         (panel,) = default_panels(run)
         fig = figure_for(run, panel, self.theme)
-        (trace,) = fig["data"]
+        trace, newest = fig["data"]                       # the run is going: its newest point is marked
         np.testing.assert_allclose(arr(trace["x"]), X.values)
         np.testing.assert_allclose(arr(trace["y"]), [1, 2, np.nan, np.nan])
+        assert list(newest["x"]) == [X.values[1]] and list(newest["y"]) == [2.0]
         assert fig["layout"]["xaxis"]["title"]["text"] == "x (V)"
         assert fig["layout"]["yaxis"]["title"]["text"] == "s (A)"
 
@@ -265,8 +266,18 @@ class TestFigures:
     def test_the_theme_colours_the_figure(self):
         run = sweep([X], [S])
         for key, theme in THEMES.items():
-            fig = figure_for(run, default_panels(run)[0], theme)
-            assert fig["layout"]["paper_bgcolor"] == theme["panel"], key
+            layout = figure_for(run, default_panels(run)[0], theme)["layout"]
+            assert layout["paper_bgcolor"] == layout["plot_bgcolor"] == "rgba(0,0,0,0)", key      # the card shows through
+            axis = layout["xaxis"]
+            assert axis["gridcolor"] == theme["hairline"] and axis["zeroline"] is False and axis["ticks"] == "", key
+            assert axis["tickfont"] == {"family": theme["mono"], "color": theme["ink_mute"], "size": 11}, key
+            assert axis["title"]["font"] == {"family": theme["font"], "color": theme["ink_mute"], "size": 11}, key
+            assert layout["margin"] == {"l": 48, "r": 10, "t": 18, "b": 40}, key
+
+    def test_a_heatmaps_colour_bar_is_thin_without_an_outline(self):
+        run = sweep([X, Y], [S])
+        bar = figure_for(run, default_panels(run)[0], self.theme)["data"][0]["colorbar"]
+        assert (bar["thickness"], bar["outlinewidth"], bar["ticks"]) == (12, 0, "")
 
     def test_a_panel_for_something_the_run_does_not_have_gives_a_message_not_an_error(self):
         run = sweep([X], [S])

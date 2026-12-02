@@ -15,7 +15,7 @@
   --hairline: #ddd8ea;
   --ink: #1a1628;
   --ink-mute: #5c5470;
-  --ink-faint: #9b96ab;
+  --ink-faint: #6f6a7e;             /* ≥ 4.5:1 on panel and surface (small labels, units, indices) */
   --accent: #6d28d9;
   --accent-soft: rgba(109, 40, 217, 0.10);
   --on-accent: #ffffff;
@@ -43,7 +43,7 @@
   --hairline: #c8c0ac;
   --ink: #1f1b15;
   --ink-mute: #5a5142;
-  --ink-faint: #8b8170;
+  --ink-faint: #6b6255;             /* ≥ 4.5:1 on panel and surface (small labels, units, indices) */
   --accent: #cc5500;
   --accent-soft: rgba(204, 85, 0, 0.12);
   --on-accent: #fff;
@@ -71,7 +71,7 @@
   --hairline: #d8d2c4;
   --ink: #1a1714;
   --ink-mute: #6b6457;
-  --ink-faint: #9a9384;
+  --ink-faint: #696459;             /* ≥ 4.5:1 on panel and surface (small labels, units, indices) */
   --accent: #8a2a1f;
   --accent-soft: rgba(138, 42, 31, 0.10);
   --on-accent: #fff;
@@ -99,7 +99,7 @@
   --hairline: #e5e4e0;
   --ink: #16181a;
   --ink-mute: #5e6166;
-  --ink-faint: #9aa0a6;
+  --ink-faint: #696e72;             /* ≥ 4.5:1 on panel and surface (small labels, units, indices) */
   --accent: #006a52;
   --accent-soft: rgba(0, 106, 82, 0.10);
   --on-accent: #fff;
@@ -127,7 +127,7 @@
   --hairline: #2e2a22;
   --ink: #e8e0cf;
   --ink-mute: #a39a87;
-  --ink-faint: #6b6557;
+  --ink-faint: #948e7f;             /* ≥ 4.5:1 on panel and surface (small labels, units, indices) */
   --accent: #e0922f;
   --accent-soft: rgba(224, 146, 47, 0.14);
   --on-accent: #1a1612;

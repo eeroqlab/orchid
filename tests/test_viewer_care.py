@@ -16,7 +16,7 @@ from orchid.viewer.figures import figure_for
 from orchid.viewer.layout import LayoutStore
 from orchid.viewer.model import TIME, PanelSpec
 from orchid.viewer.state import ViewerState
-from test_viewer_app import send
+from test_viewer_app import figures_request, pattern_key, send
 
 THEME = THEMES["orchid"]
 CSS = (Path(viewer_app.__file__).resolve().parent.parent / "assets" / "viewer.css").read_text()
@@ -103,7 +103,7 @@ class TestUndo:
             "state": [{"id": "lp-toast", "property": "className", "value": "lp-toast vev-hidden"}], "changedPropIds": ["lp-poll.n_intervals"],
         }).get_json()["response"]
         assert reply["lp-toast"]["className"] == "lp-toast" and reply["lp-toast-text"]["children"] == f"Removed {victim.title}"
-        undo = next(k for k in app.callback_map if "lp-undo-btn" not in k and "lp-tick.data@" in k)
+        undo = next(k for k, spec in app.callback_map.items() if any(i["id"] == "lp-undo-btn" for i in spec["inputs"]))
         reply = send(app, {
             "output": undo, "outputs": [{"id": "lp-tick", "property": "data"}, {"id": "lp-toast", "property": "className"}],
             "inputs": [{"id": "lp-undo-btn", "property": "n_clicks", "value": 1}],
@@ -136,26 +136,16 @@ class TestPlotStates:
         app.orchid_state.sync()
         app.orchid_state.add("line", "s", "axis:y")
         panels = app.orchid_state.panels
-        real = viewer_app.figure_for
+        real = viewer_app.figure_and_note
 
         def flaky(run, panel, theme, view=None):
             if panel.id == panels[0].id:
                 raise RuntimeError("boom")
             return real(run, panel, theme, view)
 
-        monkeypatch.setattr(viewer_app, "figure_for", flaky)
-        key = next(k for k in app.callback_map if "lp-seen" in k and "lp-graph" in k)
-        graphs = [{"type": "lp-graph", "index": p.id} for p in panels]
-        reply = send(app, {
-            "output": key, "outputs": [[{"id": g, "property": "figure"} for g in graphs], {"id": "lp-seen", "property": "data"}],
-            "inputs": [{"id": "lp-poll", "property": "n_intervals", "value": 1}, {"id": "lp-structure", "property": "data", "value": "x"},
-                       {"id": "lp-theme-radio", "property": "value", "value": "orchid"}, {"id": "vev-selection", "property": "data", "value": None},
-                       {"id": "lp-plot-width", "property": "data", "value": None}],
-            "state": [{"id": "lp-seen", "property": "data", "value": None}], "changedPropIds": ["lp-poll.n_intervals"],
-        })
-        assert reply.status_code == 200
-        response = reply.get_json()["response"]
-        figures = [response[json.dumps(g, sort_keys=True, separators=(",", ":"))]["figure"] for g in graphs]
+        monkeypatch.setattr(viewer_app, "figure_and_note", flaky)
+        response = figures_request(app, [p.id for p in panels])
+        figures = [response[pattern_key("lp-graph", p.id)]["figure"] for p in panels]
         assert notes(figures[0])[0] == "Could not draw this plot: RuntimeError: boom"
         assert figures[1]["data"][0]["type"] == "scatter"
 
@@ -164,7 +154,7 @@ class TestKeyboardAndTouch:
     def test_segmented_radios_are_hidden_from_sight_not_from_the_keyboard(self):
         app = create_app(Client(sweep()))
         layout = json.dumps(app.server.test_client().get("/_dash-layout").get_json())
-        assert '"inputStyle"' not in layout and layout.count('"inputClassName": "lp-sr-radio"') >= 2
+        assert '"inputStyle"' not in layout and '"inputClassName": "lp-sr-radio"' in layout
         assert ".vev-seg-radio, .lp-sr-radio" in CSS and "clip-path: inset(50%)" in CSS
 
     def test_one_themed_focus_ring_and_touch_sized_targets(self):

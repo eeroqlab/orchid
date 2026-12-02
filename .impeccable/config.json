@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "src/orchid/assets/liveplot.css"
+        ],
+        "createdAt": "2026-12-02T04:26:19.863Z",
+        "reason": "Claude triage: L485 is the vitsoe theme's 1px --hairline column divider on .lp-rail (border: none, no radius, not an accent bar); predates this session (commit 5365954)"
+      }
+    ]
+  }
+}

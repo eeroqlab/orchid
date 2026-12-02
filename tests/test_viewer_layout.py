@@ -45,10 +45,11 @@ def store(tmp_path):
 
 class TestStore:
     def test_a_layout_survives_a_round_trip(self, store):
-        layout = Layout([spec("line", "s", "axis:x", slices={"axis:z": 1}), spec("heatmap", "u", "axis:y", "axis:x", id="p2")], columns=1)
+        layout = Layout([spec("line", "s", "axis:x", slices={"axis:z": 1}), spec("heatmap", "u", "axis:y", "axis:x", id="p2")],
+                        arrangement="g2x2")
         assert store.save("my scan", layout) is None
         loaded = store.load("my scan")
-        assert loaded.columns == 1
+        assert loaded.arrangement == "g2x2"
         assert [(p.id, p.kind, p.readout, p.x, p.y, p.slices) for p in loaded.panels] == [
             ("p1", "line", "s", "axis:x", None, {"axis:z": 1}), ("p2", "heatmap", "u", "axis:y", "axis:x", {}),
         ]
@@ -80,10 +81,12 @@ class TestStore:
         ]}))
         assert [p.id for p in store.load("x").panels] == ["p1"]
 
-    def test_bad_columns_fall_back_to_two(self, store):
+    def test_an_unknown_or_missing_layout_falls_back_to_main_plus_two_right(self, store):
         store.save("x", Layout([]))
-        store.path_for("x").write_text(json.dumps({"version": 1, "columns": 7, "panels": []}))
-        assert store.load("x").columns == 2
+        store.path_for("x").write_text(json.dumps({"version": 2, "layout": "nine-by-nine", "panels": []}))
+        assert store.load("x").arrangement == "main2r"
+        store.path_for("x").write_text(json.dumps({"version": 1, "columns": 1, "panels": []}))     # before the layout picker
+        assert store.load("x").arrangement == "main2r"
 
     def test_names_cannot_escape_the_folder_or_collide(self, store):
         for name in ["../escape", "a/b", "a b", "a_b", "", "x" * 500, "é ü"]:
@@ -120,7 +123,7 @@ class TestStateWhenARunStarts:
         run = cube()
         state = ViewerState(FakeClient(run), store)
         assert state.sync() is True
-        assert [p.id for p in state.panels] == [p.id for p in default_panels(run)] and state.columns == 2
+        assert [p.id for p in state.panels] == [p.id for p in default_panels(run)] and state.arrangement == "main2r"
 
     def test_syncing_again_changes_nothing(self, store):
         state = ViewerState(FakeClient(cube()), store)
@@ -141,11 +144,11 @@ class TestStateWhenARunStarts:
         state = ViewerState(client, store)
         state.sync()
         state.update(state.panels[0].id, "line", "s", "axis:x")
-        state.set_columns(1)
+        state.set_layout("cols3")
         client.run = cube(run_id="r2")
         assert state.sync() is True
         assert [(p.kind, p.readout, p.x) for p in state.panels][0] == ("line", "s", "axis:x")
-        assert state.columns == 1 and state.notes == []
+        assert state.arrangement == "cols3" and state.notes == []
 
     def test_a_fresh_state_object_finds_the_layout_a_previous_viewer_saved(self, store):
         first = ViewerState(FakeClient(cube()), store)
@@ -268,12 +271,22 @@ class TestEditing:
         assert victim not in [p.id for p in store.load("cube").panels]
         state.remove("already gone")                                 # harmless
 
-    def test_columns_are_one_or_two(self, store):
+    def test_the_layout_is_one_of_the_nine_and_is_saved_without_redrawing(self, store):
         state, _ = self.make(store)
-        state.set_columns(1)
-        assert state.columns == 1 and store.load("cube").columns == 1
-        with pytest.raises(ValueError, match="1 or 2"):
-            state.set_columns(3)
+        versions = (state.version, state.structure_version)
+        assert state.set_layout("g3x2") is True and state.set_layout("g3x2") is False
+        assert state.arrangement == "g3x2" and store.load("cube").arrangement == "g3x2"
+        assert (state.version, state.structure_version) == versions        # only the cards move
+        with pytest.raises(ValueError, match="unknown layout"):
+            state.set_layout("4x4")
+
+    def test_duplicate_puts_a_copy_right_after_the_plot(self, store):
+        state, _ = self.make(store)
+        first = state.panels[0]
+        copy = state.duplicate(first.id)
+        ids = [p.id for p in state.panels]
+        assert ids[1] == copy.id and copy.id not in [first.id] and (copy.kind, copy.x, copy.y) == (first.kind, first.x, first.y)
+        assert [p.id for p in store.load("cube").panels] == ids
 
     def test_reset_brings_back_the_defaults_and_saves_them(self, store):
         state, client = self.make(store)
@@ -293,8 +306,8 @@ class TestEditing:
         blocker.write_text("x")
         state = ViewerState(FakeClient(cube()), LayoutStore(blocker / "v"))
         state.sync()
-        state.set_columns(1)
-        assert state.columns == 1 and state.error
+        state.set_layout("single")
+        assert state.arrangement == "single" and state.error
 
 
 class TestSlicesAndVersions:
@@ -342,7 +355,7 @@ class TestSlicesAndVersions:
     def test_edits_change_both_versions(self, store):
         state, panel = self.make(store)
         structure, version = state.structure_version, state.version
-        state.set_columns(1)
+        state.add("line", "s", "axis:x")
         assert state.structure_version > structure and state.version > version
 
     def test_panels_are_returned_as_copies(self, store):

@@ -6,7 +6,7 @@ saved layout (panels that do not fit are left out, with a note); with none saved
 earlier run the client still holds (see :meth:`~orchid.endpoint.client.LiveClient.keep`) shows the view of its
 name: the same panels as the live run when the names match. Every edit is saved at once. Methods that read or edit
 panels take ``run`` (default: the live run). Two version counters let a page tell what changed:
-``structure_version`` for anything that needs the panels rebuilt (run, add, edit, remove, columns), ``version`` for
+``structure_version`` for anything that needs the panels rebuilt (run, add, edit, remove), ``version`` for
 those plus slice changes (figures only).
 """
 
@@ -16,7 +16,8 @@ import threading
 import time
 from dataclasses import dataclass, field, replace
 
-from .layout import COLUMN_CHOICES, Layout, LayoutStore
+from .arrangements import DEFAULT, LAYOUTS
+from .layout import Layout, LayoutStore
 from .model import PanelSpec, default_panels, make_spec, panel_title, resolve_own, slider_dims, validate
 
 __all__ = ["ViewerState"]
@@ -25,7 +26,7 @@ __all__ = ["ViewerState"]
 @dataclass
 class _View:
     panels: list = field(default_factory=list)
-    columns: int = 2
+    arrangement: str = DEFAULT
     hidden: list = field(default_factory=list)
     notes: list = field(default_factory=list)
 
@@ -67,9 +68,10 @@ class ViewerState:
         with self.lock:
             return list(self._view(run).panels)
 
-    def columns_for(self, run=None) -> int:
+    def layout_for(self, run=None) -> str:
+        """The plot layout (an arrangements.LAYOUTS id) of the run's procedure name."""
         with self.lock:
-            return self._view(run).columns
+            return self._view(run).arrangement
 
     def hidden_for(self, run=None) -> list[str]:
         """Readouts the user left out of the rail."""
@@ -85,8 +87,8 @@ class ViewerState:
         return self.panels_for()
 
     @property
-    def columns(self) -> int:
-        return self.columns_for()
+    def arrangement(self) -> str:
+        return self.layout_for()
 
     @property
     def hidden_readouts(self) -> list[str]:
@@ -128,7 +130,7 @@ class ViewerState:
         saved = self.store.load(run.name)
         if saved is None:
             return _View(default_panels(run))
-        view = _View([], saved.columns, list(saved.hidden))
+        view = _View([], saved.arrangement, list(saved.hidden))
         view.panels = self._adopt(run, saved, view.notes)
         return view
 
@@ -165,7 +167,7 @@ class ViewerState:
     def _save(self, name: str) -> None:
         view = self._views.get(name)
         if view is not None:
-            self.error = self.store.save(name, Layout(list(view.panels), view.columns, list(view.hidden)))
+            self.error = self.store.save(name, Layout(list(view.panels), list(view.hidden), view.arrangement))
 
     def add(self, kind: str, readout: str, x=None, y=None, *, component=None, index_axes=(), window=None,
             colormap=None, reverse=False, centre=False, run=None) -> PanelSpec:
@@ -234,24 +236,39 @@ class ViewerState:
             self._save(name)
             return panel
 
-    def set_columns(self, columns: int, run=None) -> None:
-        if columns not in COLUMN_CHOICES:
-            raise ValueError("columns must be 1 or 2")
+    def set_layout(self, arrangement: str, run=None) -> bool:
+        """Choose the plot layout (saved per procedure name). It only moves the cards, so no version changes: the
+        figures are not redrawn. True if it changed."""
+        if arrangement not in LAYOUTS:
+            raise ValueError(f"unknown layout {arrangement!r}")
         with self.lock:
             run = self._run(run)
             view = self._view(run)
-            if columns == view.columns:
-                return
-            view.columns = columns
+            if arrangement == view.arrangement:
+                return False
+            view.arrangement = arrangement
+            self._save(run.name)
+            return True
+
+    def duplicate(self, panel_id: str, run=None) -> PanelSpec:
+        """A copy of a plot (a new id), right after it in the list."""
+        with self.lock:
+            run = self._run(run)
+            view = self._view(run)
+            index, panel = self._find(view, panel_id)
+            numbers = [int(p.id[1:]) for p in view.panels if p.id[:1] == "p" and p.id[1:].isdigit()]
+            copy = replace(panel, id=f"p{max(numbers, default=0) + 1}", slices=dict(panel.slices))
+            view.panels.insert(index + 1, copy)
             self._bump(structure=True)
             self._save(run.name)
+            return copy
 
     def reset(self, run=None) -> None:
         """Back to the default panels for the run on screen (saved over the old layout)."""
         with self.lock:
             run = self._run(run)
             view = self._view(run)
-            view.panels, view.columns, view.notes = default_panels(run), 2, []
+            view.panels, view.arrangement, view.notes = default_panels(run), DEFAULT, []
             self._removed = None
             self._bump(structure=True)
             self._save(run.name)

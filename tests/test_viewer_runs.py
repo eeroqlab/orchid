@@ -1,8 +1,9 @@
-"""Earlier runs in the viewer: the client keeps the run that ended last and the runs the user chose (up to a limit),
-the page lets each tab look at one of them, and a run let go is really gone from memory."""
+"""Earlier runs in the viewer: the client keeps the runs the user chose (up to a limit) and lets an unkept run go when
+the next one starts, the page lets each tab look at one of them, and a run let go is really gone from memory."""
 
 import gc
 import json
+import re
 import time
 import weakref
 
@@ -16,7 +17,7 @@ from orchid.viewer.app import _runs_list, _view_state, _viewed, create_app
 from orchid.viewer.figures import figure_for
 from orchid.viewer.layout import LayoutStore
 from orchid.viewer.state import ViewerState
-from test_viewer_app import call, post, send
+from test_viewer_app import call, figures_request, post, send
 
 S = ReadoutInfo("s", "scalar", unit="A")
 
@@ -38,31 +39,33 @@ def finish(client, status="completed"):
 
 
 class TestKeepingRuns:
-    def test_the_run_before_stays_as_the_previous_one(self):
+    def test_an_unkept_run_is_let_go_when_the_next_one_starts(self):
         client = LiveClient("ws://x", keep_runs=5)
         first = start(client, make_run("r1"))
+        finish(client)
+        assert client.held_runs() == [first]                       # ended: still the current run until the next one
+        ref = weakref.ref(first)
+        del first
         second = start(client, make_run("r2"))
-        assert client.previous is first and client.run is second
-        start(client, make_run("r3"))
-        assert client.previous is second                            # rolls over: r1 is gone
-        assert [r.run_id for r in client.held_runs()] == ["r3", "r2"]
+        gc.collect()
+        assert client.held_runs() == [second] and ref() is None and client.find("r1") is None
 
     def test_without_keep_runs_nothing_earlier_is_held(self):
         client = LiveClient("ws://x")
         start(client, make_run("r1"))
         start(client, make_run("r2"))
-        assert client.previous is None and [r.run_id for r in client.held_runs()] == ["r2"]
+        assert [r.run_id for r in client.held_runs()] == ["r2"]
         with pytest.raises(ValueError, match="turned off"):
             client.keep("r2")
 
-    def test_a_kept_run_outlives_the_previous_slot(self):
+    def test_a_kept_run_outlives_the_next_runs(self):
         client = LiveClient("ws://x", keep_runs=5)
         start(client, make_run("r1"))
         client.keep("r1")                                           # kept while it is still the current run
         start(client, make_run("r2"))
         start(client, make_run("r3"))
-        assert [r.run_id for r in client.held_runs()] == ["r3", "r2", "r1"]
-        assert client.is_kept("r1") and not client.is_kept("r2")
+        assert [r.run_id for r in client.held_runs()] == ["r3", "r1"]          # r2 was not kept: gone
+        assert client.is_kept("r1") and not client.is_kept("r3")
 
     def test_keeping_more_than_the_limit_is_refused(self):
         client = LiveClient("ws://x", keep_runs=2)
@@ -94,26 +97,18 @@ class TestKeepingRuns:
         assert client.find("r0") is None
         cleared = client.clear()
         assert cleared == runs[1:] and client.kept == []
-        assert client.find("r1") is None and client.find("r2") is client.previous   # r2 is still the previous run
+        assert client.find("r1") is None and client.find("r2") is None
         assert client.restore(cleared + [runs[0]]) == runs[1:] + [runs[0]]
         assert client.restore([runs[0]]) == []                                    # already there / no room
 
     def test_a_reconnect_resending_the_same_run_does_not_count_twice(self):
         client = LiveClient("ws://x", keep_runs=3)
-        first = start(client, make_run("r1"))
+        start(client, make_run("r1"))
         start(client, make_run("r2"))
         client.keep("r2")
         again = start(client, make_run("r2"))                       # the server resends run_started after a reconnect
-        assert client.previous is first and client.kept == [again]
-        assert [r.run_id for r in client.held_runs()] == ["r2", "r1"]
-
-    def test_a_short_run_between_two_polls_is_still_caught(self):
-        client = LiveClient("ws://x", keep_runs=1)
-        start(client, make_run("scan"))
-        record = start(client, make_run("rec", name="record", points=1))
-        finish(client)
-        start(client, make_run("next"))                             # all before the page polls again
-        assert client.previous is record and record.status == "completed"
+        assert client.run is again and client.kept == [again]
+        assert [r.run_id for r in client.held_runs()] == ["r2"]
 
     def test_a_run_knows_its_size(self):
         run = make_run("r1", points=10)
@@ -162,10 +157,10 @@ class TestPanelsForEarlierRuns:
         state = ViewerState(client, LayoutStore(tmp_path))
         old = start(client, other_run("o1"))
         state.sync()
-        state.set_columns(1)
+        state.set_layout("single")
         start(client, make_run("r2"))
         state.sync()
-        assert state.columns == 2 and state.columns_for(old) == 1         # each name keeps its own layout
+        assert state.arrangement == "main2r" and state.layout_for(old) == "single"     # each name keeps its own layout
         state.remove(state.panels_for(old)[0].id, run=old)
         assert len(state.panels_for(old)) == 1 and len(LayoutStore(tmp_path).load("other").panels) == 1
         assert [p.readout for p in state.panels] == ["s"]                  # the live run's plots are untouched
@@ -175,12 +170,12 @@ class TestPanelsForEarlierRuns:
         state = ViewerState(client, LayoutStore(tmp_path))
         old = start(client, other_run("o1"))
         state.sync()
-        state.set_columns(1)
+        state.set_layout("single")
         client.keep("o1")
         for i in range(3):                                                  # other names come and go
             start(client, make_run(f"r{i}", name=f"n{i}"))
             state.sync()
-        assert state.columns_for(old) == 1
+        assert state.layout_for(old) == "single"
 
     def test_a_shared_plot_that_does_not_fit_the_earlier_run_says_so(self, tmp_path):
         client = connected()
@@ -228,12 +223,7 @@ class TestLettingGo:
         state.add("line", "s", "axis:x", run=client.find("r1"))
         structure = call(app, "lp-plots", [("lp-poll", "n_intervals", 1), ("lp-tick", "data", 0)],
                          [("lp-structure", "data", "idle")], view=view)
-        graphs = [{"type": "lp-graph", "index": p.id} for p in state.panels_for(client.find("r1"))]
-        key = next(k for k in app.callback_map if "lp-seen" in k and "lp-graph" in k)
-        post(app, key, [[{"id": g, "property": "figure"} for g in graphs], {"id": "lp-seen", "property": "data"}],
-             [("lp-poll", "n_intervals", 1), ("lp-structure", "data", structure["lp-structure"]["data"]),
-              ("lp-theme-radio", "value", "orchid"), ("vev-selection", "data", None), ("lp-plot-width", "data", None)],
-             [("lp-seen", "data", None)], view=view)
+        figures_request(app, structure=structure["lp-structure"]["data"], view=view, run=client.find("r1"))
         call(app, "lp-run-name", [("lp-poll", "n_intervals", 1)], view=view)
         call(app, "lp-rail-live", [("lp-poll", "n_intervals", 1)], [("lp-rail-seen", "data", None)], view=view)
         ref = weakref.ref(client.find("r1"))
@@ -260,52 +250,64 @@ def texts(children):
 class TestRunsList:
     def sections(self, client, state, view=None):
         body = texts(_runs_list(client, _viewed(client, state, view)))
-        labels = [label for label in ("Live", "Recent", "Kept") if f'"children": "{label}", "className": "lp-label lp-runs-label"' in body]
+        labels = [label for label in ("Live", "Latest", "Kept") if f'"children": "{label}", "className": "ov-label ov-runs-label"' in body]
         return body, labels
 
     def names(self, client):
         from orchid.viewer.app import _run_sections
         return {section: [r.run_id for r in runs] for section, runs in _run_sections(client)}
 
-    def test_live_recent_and_kept_each_run_once(self, tmp_path):
+    def test_the_current_run_and_the_kept_ones_each_once(self, tmp_path):
         client, state, app = page(tmp_path, keep_runs=3)
         start(client, make_run("k1", name="vna"))
         finish(client)
         client.keep("k1")
         start(client, make_run("p1", name="record"))
-        finish(client)
+        finish(client)                                          # not kept: gone when the next run starts
         start(client, make_run("l1", name="scan"))
-        assert self.names(client) == {"live": ["l1"], "recent": ["p1"], "kept": ["k1"]}
+        assert self.names(client) == {"live": ["l1"], "kept": ["k1"]}
         body, labels = self.sections(client, state)
-        assert labels == ["Live", "Recent", "Kept"]
-        assert "· running" in body and "· done" in body and "lp-run-dot" in body and "/3" not in body    # no point counts
-        assert body.count('"className": "lp-run-size"') == 3 and "1 of 3 kept" in body and "B total" in body
+        assert labels == ["Live", "Kept"] and "record" not in body
+        assert "· running" in body and "· done" in body and "ov-dot" in body and "/3" not in body    # no point counts
+        metas = re.findall(r'"children": "([^"]*)", "className": "ov-run-item-meta"', body)
+        assert len(metas) == 2 and all(m.count(" · ") == 2 for m in metas)              # time · status · size, one line
+        assert body.count('"Keep"') == 1 and "Keep run" not in body                    # the live run; kept has ×
         assert body.count('"title": "Follow the live run", "aria-pressed": "true"') == 1       # the tab follows live
         assert body.count('"lp-btn lp-btn-sm lp-btn-ghost lp-run-keep lp-run-remove"') == 1     # × on the kept run only
 
-    def test_a_finished_live_run_moves_to_recent_and_live_disappears(self, tmp_path):
-        client, state, app = page(tmp_path, keep_runs=3)
-        start(client, make_run("p1"))
-        finish(client)
-        start(client, make_run("l1"))
-        finish(client)
-        assert self.names(client) == {"live": [], "recent": ["l1", "p1"], "kept": []}
-        body, labels = self.sections(client, state)
-        assert labels == ["Recent"] and "Follow the live run" not in body
-        assert body.count('"title": "Show this run", "aria-pressed": "true"') == 1      # still the run the tab shows
+    def test_the_count_is_all_that_is_said_and_sits_last(self, tmp_path):
+        client, state, app = page(tmp_path, keep_runs=5)
+        start(client, make_run("r1"))
+        body, _ = self.sections(client, state)
+        assert '"children": "0 of 5 runs kept.", "className": "ov-note ov-runs-count"' in body and "cleared" not in body
+        client.keep("r1")
+        start(client, make_run("r2"))
+        body, _ = self.sections(client, state)
+        assert body.index("Clear all") < body.index("1 of 5 runs kept.")
 
-    def test_keep_moves_a_recent_run_to_kept_and_a_kept_live_run_stays_live_until_it_ends(self, tmp_path):
+    def test_a_finished_run_stays_as_latest_until_the_next_one_starts(self, tmp_path):
         client, state, app = page(tmp_path, keep_runs=3)
         start(client, make_run("p1"))
         finish(client)
+        assert self.names(client) == {"live": ["p1"], "kept": []}
+        body, labels = self.sections(client, state)
+        assert labels == ["Latest"] and body.count('"title": "Follow the live run", "aria-pressed": "true"') == 1
         start(client, make_run("l1"))
+        assert self.names(client) == {"live": ["l1"], "kept": []}                      # p1 was not kept: gone
+
+    def test_keep_moves_a_finished_run_to_kept_and_a_kept_live_run_stays_live_until_it_ends(self, tmp_path):
+        client, state, app = page(tmp_path, keep_runs=3)
+        start(client, make_run("p1"))
+        finish(client)
         client.keep("p1")
+        assert self.names(client) == {"live": [], "kept": ["p1"]}                      # ended and kept: in Kept
+        start(client, make_run("l1"))
         client.keep("l1")
-        assert self.names(client) == {"live": ["l1"], "recent": [], "kept": ["p1"]}
+        assert self.names(client) == {"live": ["l1"], "kept": ["p1"]}
         body, _ = self.sections(client, state)
         assert '"className": "lp-btn lp-btn-sm lp-btn-ghost lp-run-keep lp-run-kept"' in body and "✓" not in body
         finish(client)
-        assert self.names(client) == {"live": [], "recent": [], "kept": ["p1", "l1"]}   # straight to Kept
+        assert self.names(client) == {"live": [], "kept": ["p1", "l1"]}                 # straight to Kept
 
     def test_nothing_is_listed_when_earlier_runs_are_off(self, tmp_path):
         client, state, app = page(tmp_path, keep_runs=0)
@@ -319,7 +321,7 @@ class TestRunsList:
         start(client, make_run("r2"))
         body, labels = self.sections(client, state)
         assert "All kept places are used. Remove a kept run to keep another." in body and '"disabled": true' in body
-        assert "1 of 1 kept" in body and labels == ["Live", "Kept"]
+        assert "1 of 1 runs kept" in body and labels == ["Live", "Kept"]
 
     def test_clear_all_sits_under_the_kept_runs_and_only_with_them(self, tmp_path):
         client, state, app = page(tmp_path, keep_runs=3)
@@ -329,7 +331,7 @@ class TestRunsList:
         assert labels == ["Live"] and "Clear all" not in body
         start(client, make_run("r2"))
         body, labels = self.sections(client, state)
-        assert labels == ["Live", "Kept"] and body.index('"children": "Kept"') < body.index("Clear all") < body.index("1 of 3 kept")
+        assert labels == ["Live", "Kept"] and body.index('"children": "Kept"') < body.index("Clear all") < body.index("1 of 3 runs kept")
 
     def test_the_list_is_rebuilt_only_when_what_it_shows_changes(self, tmp_path):
         client, state, app = page(tmp_path)
@@ -364,6 +366,7 @@ class TestChoosingARun:
         start(client, make_run("r1", name="old scan"))
         client.run.set_point((0,), {"s": 1.0})
         finish(client, "stopped")
+        client.keep("r1")                                       # else the next run lets it go
         start(client, make_run("r2"))
         state.sync()
         return client, state, app
@@ -385,10 +388,11 @@ class TestChoosingARun:
 
     def test_choosing_the_latest_finished_run_stays_on_it_when_the_next_run_starts(self, tmp_path):
         client, state, app = self.setup(tmp_path)
-        finish(client)                                          # r2 ends: it moves from Live to Recent
+        finish(client)                                          # r2 ends: it stays the current run, as Latest
         view = pick(app, "r2")["lp-view"]["data"]
         assert view == {"run_id": "r2", "name": "scan", "live": "r2"}
         assert _view_state(client, _viewed(client, state, view), view)["tag"] is None       # nothing newer yet
+        client.keep("r2")
         start(client, make_run("r3", name="next"))
         assert _viewed(client, state, view).run.run_id == "r2"                                # stays put
         said = _view_state(client, _viewed(client, state, view), view)
@@ -407,8 +411,7 @@ class TestChoosingARun:
         view = {"run_id": "r1", "name": "old scan", "live": "r2"}
         said = _view_state(client, _viewed(client, state, view), view)
         assert said["tag"].startswith("earlier run · ") and said["button"] == "Back to live" and said["gone"] is None
-        client.keep("r1")                                                   # else the next run pushes it out
-        start(client, make_run("r3", name="next"))
+        start(client, make_run("r3", name="next"))                         # r1 is kept (setup), so it stays
         said = _view_state(client, _viewed(client, state, view), view)
         assert said["button"] == "New run: next" and "A new run started" in said["title"]
         assert _view_state(client, _viewed(client, state, None), None) == {"tag": None, "button": None, "title": None, "gone": None}
@@ -437,6 +440,7 @@ class TestChoosingARun:
 
     def test_edits_on_an_earlier_run_go_to_its_plots(self, tmp_path):
         client, state, app = self.setup(tmp_path)
+        client.keep("r2")
         start(client, other_run("r3"))
         state.sync()
         view = {"run_id": "r2", "name": "scan", "live": "r3"}
@@ -449,7 +453,8 @@ class TestChoosingARun:
                 inputs.append([])
             else:
                 inputs.append({"id": dep["id"], "property": dep["property"], "value": 1 if dep["id"] == "lp-reset" else None})
-        reply = send(app, {"output": key, "outputs": [{"id": "lp-draft", "property": "data"}, {"id": "lp-tick", "property": "data"}],
+        outputs = [{"id": o.component_id, "property": o.component_property.split("@")[0]} for o in spec["output"]]
+        reply = send(app, {"output": key, "outputs": outputs,
                            "inputs": inputs, "state": [{"id": "lp-draft", "property": "data", "value": None},
                                                        {"id": "lp-tick", "property": "data", "value": 0}],
                            "changedPropIds": ["lp-reset.n_clicks"]}, view)
@@ -477,8 +482,8 @@ class TestKeepingFromThePage:
     def test_keep_toggles_and_clear_offers_undo(self, tmp_path):
         client, state, app = page(tmp_path, keep_runs=1)
         start(client, make_run("r1"))
-        start(client, make_run("r2"))
         assert keep_post(app, "r1")["lp-runs-error"]["children"] == "" and client.is_kept("r1")
+        start(client, make_run("r2"))
         reply = keep_post(app, "r2")
         assert reply["lp-runs-error"]["children"] == "1 runs are kept already; remove a kept run first."
         keep_post(app, "r1")

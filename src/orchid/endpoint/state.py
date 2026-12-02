@@ -195,6 +195,19 @@ class LiveRun:
             return self._buffers[name][: self._n]
         return self._arrays[name]
 
+    def recent(self, name: str, n: int) -> np.ndarray:
+        """The last ``n`` values of a scalar readout in the order they were measured (a sweep's snake rows and pins
+        do not matter): what a sparkline draws. Fewer before ``n`` points exist."""
+        with self.lock:
+            if self.kind == "monitor":
+                return np.array(self._buffers[name][max(self._n - n, 0):self._n], dtype=np.float64).reshape(-1)
+            stamps = self._stamp.reshape(-1)
+            written = np.flatnonzero(stamps)
+            if written.size > n:
+                written = written[np.argpartition(stamps[written], -n)[-n:]]
+            order = written[np.argsort(stamps[written])]
+            return np.asarray(self._arrays[name].reshape(stamps.size, -1)[order, 0], dtype=np.float64)
+
     def last_write(self, region=Ellipsis) -> int:
         """When ``region`` of a sweep's grid was last written (a write counter, 0 if never); a monitor's sample
         count. Lets a viewer tell whether the part of the run a plot shows has changed."""

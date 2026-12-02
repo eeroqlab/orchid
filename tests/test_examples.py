@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from orchid.endpoint.client import LiveClient
-from orchid.viewer.figures import figure_for
+from orchid.viewer.figures import figure_and_note, figure_for
 from orchid.viewer.model import default_panels, validate
 from orchid.plotting._themes import THEMES
 
@@ -85,8 +85,8 @@ def test_the_vna_scan_saves_the_whole_image_and_plots_a_layer_against_the_gate(t
         saved = open_run(run.data_dir).values("s21", component="phase")
         assert saved.shape == (5, 9, 801) and (saved == run.data("s21")[:, :, 1]).all()
         panel = make_spec(run, "heatmap", "s21", "dim:freq", "axis:Vgt", component="phase", slices={"axis:Vsd": 2})
-        figure = figure_for(run, panel, THEMES["orchid"])
-        assert figure["layout"]["title"]["text"] == "Vsd = 0 mV"
+        figure, note = figure_and_note(run, panel, THEMES["orchid"])
+        assert note == "Vsd = 0 mV" and "title" not in figure["layout"]          # the note goes to the card's subtitle
         assert figure["data"][0]["colorbar"]["title"]["text"] == "s21 · phase (deg)"
     finally:
         client.close()

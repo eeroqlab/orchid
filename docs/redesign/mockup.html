@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orchid Viewer — redesign mockup</title>
+<!--
+  Standalone mockup of the Orchid Viewer redesign. Open in a browser.
+  - Styling comes from orchid-redesign.css (keep it next to this file).
+  - Charts here are hand-drawn stand-ins with synthetic data; in the app
+    they are dcc.Graph figures placed inside .ov-figure.
+  - The script at the bottom only drives the mockup (fake data, layout
+    picker, line-cut slider). It is a behavior reference, not app code.
+  URL params: ?layout=<id>&menu=open   (ids: single main2r g2x2 cols2 main2b main3r rows2 cols3 g3x2)
+-->
+<link rel="stylesheet" href="orchid-redesign.css">
+<style>
+  /* mockup-only chart scaffolding (Plotly does this in the app) */
+  .mk-chart { position: absolute; inset: 0; }
+  .mk-plot { position: absolute; left: 48px; right: 10px; top: 18px; bottom: 40px; border-left: 1px solid var(--axis); border-bottom: 1px solid var(--axis); }
+  .mk-chart.has-cbar .mk-plot { right: 66px; }
+  .mk-grid-y { position: absolute; left: 0; right: 0; border-top: 1px solid var(--hair); }
+  .mk-grid-x { position: absolute; top: 0; bottom: 0; border-left: 1px solid #f2f4f3; }
+  .mk-tick-y { position: absolute; right: calc(100% + 6px); transform: translateY(-50%); font: 400 11px/1 var(--font-mono); color: var(--muted); white-space: nowrap; }
+  .mk-tick-x { position: absolute; top: calc(100% + 7px); transform: translateX(-50%); font: 400 11px/1 var(--font-mono); color: var(--muted); }
+  .mk-unit-y { position: absolute; left: 0; top: 0; font-size: 11px; color: var(--muted); }
+  .mk-unit-x { position: absolute; left: 48px; right: 10px; bottom: 0; text-align: center; font-size: 11px; color: var(--muted); }
+  .mk-chart.has-cbar .mk-unit-x { right: 66px; }
+  .mk-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .mk-plot polyline { fill: none; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+  .mk-plot canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
+  .mk-head { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px rgba(31, 107, 79, 0.18); }
+  .mk-cbar { position: absolute; right: 34px; top: 18px; bottom: 40px; width: 12px; border-radius: 2px; }
+  .mk-cbar .mk-tick-y { right: auto; left: calc(100% + 6px); }
+  .mk-cbar-title { position: absolute; right: 8px; top: 0; font-size: 11px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="ov-root">
+
+  <!-- ============ Header ============ -->
+  <header class="ov-header">
+    <div class="ov-header-row">
+      <div class="ov-brand">
+        <div class="ov-brand-mark" aria-hidden="true"></div>
+        <div class="ov-brand-text"><span class="ov-brand-name">orchid</span><span class="ov-brand-sub">Viewer</span></div>
+      </div>
+      <div class="ov-vsep"></div>
+      <div class="ov-run">
+        <span class="ov-run-name">heatmap</span>
+        <span class="ov-run-path">~/Documents/claude/orchid/examples/data/live_viewer/0087</span>
+      </div>
+      <div class="ov-header-stats">
+        <div class="ov-stat"><span class="ov-label">Progress</span><span class="ov-stat-value">1614 / 4141 pts · ~01:15 left</span></div>
+        <div class="ov-stat"><span class="ov-label">Elapsed</span><span class="ov-stat-value">00:48</span></div>
+        <span class="ov-pill" data-status="running">Running</span>
+        <button type="button" class="ov-btn ov-btn-stop">Stop run…</button>
+        <button type="button" class="ov-btn" aria-label="Appearance (theme)">
+          <span style="display:flex;width:22px;height:14px;border-radius:3px;overflow:hidden" aria-hidden="true"><span style="flex:1;background:#14324f"></span><span style="flex:1;background:#5fa8a0"></span><span style="flex:1;background:#fcfdbf"></span></span>
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 4.5l3 3 3-3"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="ov-progress" style="--p: 39%" role="progressbar" aria-valuenow="39" aria-valuemin="0" aria-valuemax="100"><span></span></div>
+  </header>
+
+  <div class="ov-body">
+
+    <!-- ============ Sidebar ============ -->
+    <aside class="ov-sidebar">
+      <section class="ov-card ov-runs">
+        <div class="ov-card-head"><h2 class="ov-card-title">Runs</h2><span class="ov-num ov-label">55.0 kB</span></div>
+        <div class="ov-run-item">
+          <div class="ov-run-item-top"><span class="ov-dot"></span><span class="ov-run-item-name">heatmap</span><button type="button" class="ov-btn ov-btn-sm">Keep run</button></div>
+          <span class="ov-run-item-meta">20:44 · running · 55.0 kB</span>
+        </div>
+        <p class="ov-note">0 of 5 runs kept. Unkept runs are cleared after [N] newer runs.</p>
+      </section>
+
+      <section class="ov-card">
+        <div class="ov-card-head">
+          <h2 class="ov-card-title">Plots</h2>
+          <button type="button" class="ov-btn ov-btn-sm ov-btn-accent">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 1.5v9M1.5 6h9"/></svg>Add plot
+          </button>
+        </div>
+        <ul class="ov-plotlist">
+          <li><span class="ov-plotlist-glyph" data-kind="heatmap"></span><span class="ov-plotlist-text"><span class="ov-plotlist-name">Current map</span><span class="ov-plotlist-sub">Heatmap · Vgt × Vsd</span></span></li>
+          <li><span class="ov-plotlist-glyph"><svg width="18" height="14" viewBox="0 0 18 14" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M1 10l3-4 3 5 3-9 3 7 4-3"/></svg></span><span class="ov-plotlist-text"><span class="ov-plotlist-name">Line cut</span><span class="ov-plotlist-sub">Line · Vgt at fixed Vsd</span></span></li>
+          <li><span class="ov-plotlist-glyph"><svg width="18" height="14" viewBox="0 0 18 14" fill="none" stroke-width="1.4" aria-hidden="true"><path d="M1 4l4 2 4-3 4 2 4-1" stroke="var(--sweep-3)"/><path d="M1 8l4 2 4-3 4 2 4-1" stroke="var(--sweep-1)"/><path d="M1 12l4 1 4-3 4 2 4-1" stroke="var(--sweep-0)"/></svg></span><span class="ov-plotlist-text"><span class="ov-plotlist-name">Gate sweeps</span><span class="ov-plotlist-sub">Line · Vgt, one trace per Vsd</span></span></li>
+        </ul>
+      </section>
+
+      <details class="ov-card ov-runinfo">
+        <summary><span class="ov-runinfo-sum"><span class="ov-card-title">Run info</span><span>sweep · 41 × 101 · snake</span></span></summary>
+        <div class="ov-runinfo-body">
+          <div class="ov-kv"><span>Started</span><span>2026-12-01 20:44:47</span></div>
+          <div class="ov-kv"><span>Write mode</span><span>pointwise</span></div>
+          <div class="ov-kv"><span>Scan order</span><span>snake</span></div>
+          <div class="ov-kv"><span>1. Vsd</span><span>41 pts · −5 → 5 mV</span></div>
+          <div class="ov-kv"><span>2. Vgt</span><span>101 pts · −1 → 1 V</span></div>
+          <div class="ov-kv"><span>Readout</span><span>current · scalar · nA</span></div>
+        </div>
+      </details>
+    </aside>
+
+    <!-- ============ Main ============ -->
+    <main class="ov-main">
+
+      <section class="ov-card ov-now" aria-label="Live values">
+        <div class="ov-now-item"><span class="ov-label">Vsd</span><span class="ov-now-line"><span class="ov-now-value">−1.25 mV</span><span class="ov-now-index">16/41</span></span></div>
+        <div class="ov-now-item"><span class="ov-label">Vgt</span><span class="ov-now-line"><span class="ov-now-value">−0.96 V</span><span class="ov-now-index">3/101</span>
+          <span class="ov-dir"><svg width="12" height="10" viewBox="0 0 12 10" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M11 5H1.5M5 1.5L1.5 5 5 8.5"/></svg>reverse</span></span></div>
+        <div class="ov-now-sep"></div>
+        <div class="ov-now-item"><span class="ov-label">current</span><span class="ov-now-value is-readout" id="now-current">−48.2 pA</span></div>
+        <div class="ov-now-item"><span class="ov-label">last 40 points</span><svg id="spark" width="160" height="28" viewBox="0 0 200 40" preserveAspectRatio="none" role="img" aria-label="Last 40 readings"></svg></div>
+        <div class="ov-fresh">updated 0.4 s ago · 8 pts/s</div>
+      </section>
+
+      <div class="ov-toolbar">
+        <span class="ov-toolbar-info">3 plots</span>
+        <div class="ov-layout-picker" id="picker">
+          <button type="button" class="ov-btn ov-layout-trigger" id="picker-trigger" aria-haspopup="true" aria-expanded="false">
+            <span class="ov-layout-icon is-small" id="picker-icon"></span>
+            <span>Layout: <strong id="picker-name">Main + 2 right</strong></span>
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 4.5l3 3 3-3"/></svg>
+          </button>
+          <div class="ov-layout-menu" role="menu" aria-label="Plot layout">
+            <div class="ov-layout-menu-head"><span>Layout</span><span class="ov-kbd">Alt+1…9</span></div>
+            <div class="ov-layout-grid" id="picker-grid"></div>
+            <div class="ov-layout-menu-foot"><span id="picker-foot"></span><button type="button" class="ov-link" id="picker-reset">Reset layout</button></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="ov-grid" id="grid" data-layout="main2r"></div>
+      <div class="ov-overflow-divider" id="overflow-divider" hidden></div>
+      <div class="ov-overflow" id="overflow"></div>
+
+      <!-- Plot cards (moved into slots by the script) -->
+      <div hidden id="card-pool">
+        <section class="ov-card ov-plot" id="plot-map">
+          <div class="ov-plot-head">
+            <div class="ov-plot-titles"><h3 class="ov-plot-title">Current map</h3><span class="ov-plot-sub">current · Vgt × Vsd</span></div>
+            <span class="ov-chip">magma</span>
+            <button type="button" class="ov-iconbtn" aria-label="Current map options"><svg width="16" height="4" viewBox="0 0 16 4" fill="currentColor" aria-hidden="true"><circle cx="2" cy="2" r="1.6"/><circle cx="8" cy="2" r="1.6"/><circle cx="14" cy="2" r="1.6"/></svg></button>
+          </div>
+          <div class="ov-figure" id="fig-map"></div>
+        </section>
+
+        <section class="ov-card ov-plot" id="plot-cut">
+          <div class="ov-plot-head">
+            <div class="ov-plot-titles"><h3 class="ov-plot-title">Line cut</h3><span class="ov-plot-sub" id="cut-sub"></span></div>
+            <button type="button" class="ov-iconbtn" aria-label="Line cut options"><svg width="16" height="4" viewBox="0 0 16 4" fill="currentColor" aria-hidden="true"><circle cx="2" cy="2" r="1.6"/><circle cx="8" cy="2" r="1.6"/><circle cx="14" cy="2" r="1.6"/></svg></button>
+          </div>
+          <div class="ov-controlbar">
+            <label for="cut-slider">Vsd</label>
+            <input id="cut-slider" type="range" min="0" max="15" step="1" value="15">
+            <span class="ov-num" id="cut-value"></span>
+            <label class="ov-check"><input type="checkbox" id="cut-follow" checked>Follow latest row</label>
+          </div>
+          <div class="ov-figure" id="fig-cut"></div>
+        </section>
+
+        <section class="ov-card ov-plot" id="plot-sweeps">
+          <div class="ov-plot-head">
+            <div class="ov-plot-titles"><h3 class="ov-plot-title">Gate sweeps</h3><span class="ov-plot-sub">current vs Vgt, one trace per Vsd, colored by Vsd</span></div>
+            <button type="button" class="ov-iconbtn" aria-label="Gate sweeps options"><svg width="16" height="4" viewBox="0 0 16 4" fill="currentColor" aria-hidden="true"><circle cx="2" cy="2" r="1.6"/><circle cx="8" cy="2" r="1.6"/><circle cx="14" cy="2" r="1.6"/></svg></button>
+          </div>
+          <div class="ov-sweep-legend">
+            <span>Vsd −5 mV<span class="ov-sweep-ramp"></span>−1.5 mV</span>
+            <span><span class="ov-sweep-live"></span>live · −1.25 mV</span>
+          </div>
+          <div class="ov-figure" id="fig-sweeps"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script>
+(function () {
+  /* ---------------- synthetic run (41 × 101 snake scan, stopped at point 1614) ---------------- */
+  const NG = 101, NS = 41, CUR = 15, HEAD = 2;              // active row index, active column (row runs right→left)
+  const PEAKS = [[-0.62, 0.9], [-0.1, 1.0], [0.32, 1.6], [0.78, 0.8]];
+  const vg = (i) => -1 + 2 * i / (NG - 1);
+  const vs = (j) => -5 + 0.25 * j;
+  const cur = (i, j) => {                                   // nA
+    const v = vs(j), x = vg(i), w = 0.045 + 0.012 * Math.abs(v);
+    let g = 0.18;
+    for (const p of PEAKS) g += p[1] * w * w / ((x - p[0]) ** 2 + w * w);
+    const r = Math.sin(i * 12.9898 + j * 78.233) * 43758.5453;
+    return v * 0.22 * g + 0.03 * (r - Math.floor(r) - 0.5);
+  };
+  const filled = (i, j) => j < CUR || (j === CUR && i >= HEAD);
+
+  /* ---------------- helpers ---------------- */
+  const MINUS = '−';
+  const fmt = (v, d) => { const s = Math.abs(v).toFixed(d); return (v < 0 && +s !== 0 ? MINUS : '') + s; };
+  const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const hex = (h) => [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16));
+  const ramp = (stops, t) => {
+    t = Math.max(0, Math.min(1, t));
+    const n = stops.length - 1, k = Math.min(n - 1, Math.floor(t * n)), u = t * n - k;
+    const a = hex(stops[k]), b = hex(stops[k + 1]);
+    return a.map((c, m) => Math.round(c + (b[m] - c) * u));
+  };
+  const rgb = (c) => 'rgb(' + c.join(',') + ')';
+  const MAGMA = ['#000004', '#3b0f70', '#8c2981', '#de4968', '#fe9f6d', '#fcfdbf'];
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const svgEl = (tag, attrs) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+  function ticks(lo, hi, n) {
+    const raw = (hi - lo) / n, p = 10 ** Math.floor(Math.log10(raw)), m = raw / p;
+    const step = (m < 1.5 ? 1 : m < 3 ? 2 : m < 7 ? 5 : 10) * p;
+    const d = (String(+step.toFixed(6)).split('.')[1] || '').length, out = [];
+    for (let k = Math.ceil(lo / step - 1e-9); k * step <= hi + 1e-9; k++) out.push({ v: k * step, label: fmt(k * step, d) });
+    return out;
+  }
+
+  /* ---------------- chart scaffolding (stand-in for Plotly) ---------------- */
+  function axes(fig, { xlo, xhi, ylo, yhi, xunit, yunit, xticks, yticks, cbar }) {
+    fig.innerHTML = '';
+    const chart = el('div', 'mk-chart' + (cbar ? ' has-cbar' : ''));
+    const plot = el('div', 'mk-plot');
+    for (const t of (yticks || ticks(ylo, yhi, 4))) {
+      const top = (1 - (t.v - ylo) / (yhi - ylo)) * 100 + '%';
+      const g = el('div', 'mk-grid-y'); g.style.top = top; plot.append(g);
+      const l = el('div', 'mk-tick-y', t.label); l.style.top = top; plot.append(l);
+    }
+    for (const t of (xticks || ticks(xlo, xhi, 4))) {
+      const left = (t.v - xlo) / (xhi - xlo) * 100 + '%';
+      const g = el('div', 'mk-grid-x'); g.style.left = left; plot.append(g);
+      const l = el('div', 'mk-tick-x', t.label); l.style.left = left; plot.append(l);
+    }
+    chart.append(el('div', 'mk-unit-y', yunit), plot, el('div', 'mk-unit-x', xunit));
+    fig.append(chart);
+    return { chart, plot,
+      X: (x) => ((x - xlo) / (xhi - xlo) * 1000).toFixed(1),
+      Y: (y) => ((yhi - y) / (yhi - ylo) * 1000).toFixed(1) };
+  }
+  function lines(plot, series) {
+    const svg = svgEl('svg', { viewBox: '0 0 1000 1000', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+    for (const s of series) svg.append(svgEl('polyline', { points: s.points, stroke: s.color, style: 'stroke-width:' + s.width }));
+    plot.append(svg);
+  }
+
+  /* ---------------- heatmap ---------------- */
+  function drawMap() {
+    const LIM = 2;
+    const { chart, plot } = axes(document.getElementById('fig-map'), {
+      xlo: -1, xhi: 1, ylo: -5, yhi: 5, xunit: 'Vgt (V)', yunit: 'Vsd (mV)', cbar: true,
+      yticks: [-5, -2.5, 0, 2.5, 5].map((v) => ({ v, label: fmt(v, v % 1 ? 1 : 0) })),
+    });
+    const cv = document.createElement('canvas'); cv.width = NG; cv.height = NS;
+    const ctx = cv.getContext('2d'), img = ctx.createImageData(NG, NS);
+    for (let j = 0; j < NS; j++) for (let i = 0; i < NG; i++) {
+      if (!filled(i, j)) continue;
+      const c = ramp(MAGMA, (cur(i, j) + LIM) / (2 * LIM)), o = ((NS - 1 - j) * NG + i) * 4;
+      img.data[o] = c[0]; img.data[o + 1] = c[1]; img.data[o + 2] = c[2]; img.data[o + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+    plot.prepend(cv);
+    const bar = el('div', 'mk-cbar');
+    bar.style.background = 'linear-gradient(to top,' + MAGMA.join(',') + ')';
+    for (const v of [2, 1, 0, -1, -2]) { const l = el('div', 'mk-tick-y', fmt(v, 0)); l.style.top = (LIM - v) / (2 * LIM) * 100 + '%'; bar.append(l); }
+    chart.append(bar, el('div', 'mk-cbar-title', 'current (nA)'));
+  }
+
+  /* ---------------- line cut (slider + follow latest) ---------------- */
+  const slider = document.getElementById('cut-slider'), follow = document.getElementById('cut-follow');
+  function drawCut() {
+    const j = follow.checked ? CUR : +slider.value;
+    slider.value = j;
+    const pts = [];
+    for (let i = 0; i < NG; i++) if (filled(i, j)) pts.push([vg(i), cur(i, j)]);
+    let lo = Math.min(...pts.map((p) => p[1])), hi = Math.max(...pts.map((p) => p[1]));
+    const pad = (hi - lo) * 0.12 || 0.1; lo -= pad; hi += pad;
+    const { plot, X, Y } = axes(document.getElementById('fig-cut'), { xlo: -1, xhi: 1, ylo: lo, yhi: hi, xunit: 'Vgt (V)', yunit: 'current (nA)' });
+    lines(plot, [{ points: pts.map((p) => X(p[0]) + ',' + Y(p[1])).join(' '), color: css('--text'), width: 1.6 }]);
+    if (j === CUR) {                                          // newest point of the live row
+      const h = el('div', 'mk-head'); h.style.left = X(pts[0][0]) / 10 + '%'; h.style.top = Y(pts[0][1]) / 10 + '%'; plot.append(h);
+    }
+    const label = fmt(vs(j), 2) + ' mV';
+    document.getElementById('cut-value').textContent = label;
+    document.getElementById('cut-sub').textContent = 'current vs Vgt at Vsd = ' + label + (j === CUR ? ' (latest)' : '');
+  }
+  slider.addEventListener('input', () => { follow.checked = false; drawCut(); });   // moving the slider stops following
+  follow.addEventListener('change', drawCut);
+
+  /* ---------------- gate sweeps colored by Vsd (§6b) ---------------- */
+  function drawSweeps() {
+    let lo = Infinity, hi = -Infinity;
+    for (let j = 0; j <= CUR; j++) for (let i = 0; i < NG; i++) if (filled(i, j)) { const v = cur(i, j); lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    const pad = (hi - lo) * 0.06; lo -= pad; hi += pad;
+    const { plot, X, Y } = axes(document.getElementById('fig-sweeps'), { xlo: -1, xhi: 1, ylo: lo, yhi: hi, xunit: 'Vgt (V)', yunit: 'current (nA)' });
+    const stops = ['--sweep-0', '--sweep-1', '--sweep-2', '--sweep-3'].map(css);
+    const series = [];
+    for (let j = 0; j < CUR; j++) {
+      const pts = []; for (let i = 0; i < NG; i++) pts.push(X(vg(i)) + ',' + Y(cur(i, j)));
+      series.push({ points: pts.join(' '), color: rgb(ramp(stops, j / (CUR - 1))), width: 1.3 });
+    }
+    const live = []; for (let i = HEAD; i < NG; i++) live.push(X(vg(i)) + ',' + Y(cur(i, CUR)));
+    series.push({ points: live.join(' '), color: css('--accent'), width: 2.2 });  // live row on top
+    lines(plot, series);
+  }
+
+  /* ---------------- now strip ---------------- */
+  function drawNow() {
+    document.getElementById('now-current').textContent = fmt(cur(HEAD, CUR) * 1000, 1) + ' pA';
+    const recent = []; for (let i = HEAD + 39; i >= HEAD; i--) recent.push(cur(i, CUR));   // time order
+    const lo = Math.min(...recent), rs = (Math.max(...recent) - lo) || 1;
+    const svg = document.getElementById('spark');
+    svg.append(svgEl('polyline', { points: recent.map((v, k) => (k / 39 * 200).toFixed(1) + ',' + (36 - (v - lo) / rs * 32).toFixed(1)).join(' '),
+      fill: 'none', stroke: css('--accent'), style: 'stroke-width:1.5;vector-effect:non-scaling-stroke' }));
+  }
+
+  /* ---------------- layouts (§5b): one definition drives icons AND grid ---------------- */
+  const T = 1 / 3;
+  const LAYOUTS = [   // menu order = Alt+1…9 order; rects = [left, top, width, height] as fractions; first rect = slot a
+    { id: 'single', name: 'Single',         main: false, rects: [[0, 0, 1, 1]] },
+    { id: 'main2r', name: 'Main + 2 right', main: true,  rects: [[0, 0, 2 * T, 1], [2 * T, 0, T, 0.5], [2 * T, 0.5, T, 0.5]] },
+    { id: 'g2x2',   name: '2 × 2',          main: false, rects: [[0, 0, 0.5, 0.5], [0.5, 0, 0.5, 0.5], [0, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]] },
+    { id: 'cols2',  name: '2 columns',      main: false, rects: [[0, 0, 0.5, 1], [0.5, 0, 0.5, 1]] },
+    { id: 'main2b', name: 'Main + 2 below', main: true,  rects: [[0, 0, 1, 0.6], [0, 0.6, 0.5, 0.4], [0.5, 0.6, 0.5, 0.4]] },
+    { id: 'main3r', name: 'Main + 3 right', main: true,  rects: [[0, 0, 2 * T, 1], [2 * T, 0, T, T], [2 * T, T, T, T], [2 * T, 2 * T, T, T]] },
+    { id: 'rows2',  name: '2 rows',         main: false, rects: [[0, 0, 1, 0.5], [0, 0.5, 1, 0.5]] },
+    { id: 'cols3',  name: '3 columns',      main: false, rects: [[0, 0, T, 1], [T, 0, T, 1], [2 * T, 0, T, 1]] },
+    { id: 'g3x2',   name: '3 × 2',          main: false, rects: [[0, 0, T, 0.5], [T, 0, T, 0.5], [2 * T, 0, T, 0.5], [0, 0.5, T, 0.5], [T, 0.5, T, 0.5], [2 * T, 0.5, T, 0.5]] },
+  ];
+  const SLOT = 'abcdef';
+  const PLOTS = ['plot-map', 'plot-cut', 'plot-sweeps'];   // sidebar order; first heatmap → slot a
+  const picker = document.getElementById('picker'), trigger = document.getElementById('picker-trigger');
+
+  function fillIcon(icon, ly) {
+    icon.innerHTML = '';
+    ly.rects.forEach((r, k) => {
+      const c = el('i', ly.main && k > 0 ? 'is-secondary' : '');
+      c.style.left = r[0] * 100 + '%'; c.style.top = r[1] * 100 + '%';
+      c.style.width = 'calc(' + r[2] * 100 + '% - 3px)'; c.style.height = 'calc(' + r[3] * 100 + '% - 3px)';
+      icon.append(c);
+    });
+  }
+  function emptySlot(letter) {
+    const d = el('div', 'ov-slot-empty'); d.dataset.slot = letter;
+    const b = el('button', 'ov-btn ov-btn-sm ov-btn-accent');
+    b.type = 'button';
+    b.innerHTML = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 1.5v9M1.5 6h9"/></svg>Add plot';
+    d.append(b); return d;
+  }
+  function applyLayout(id) {
+    const ly = LAYOUTS.find((l) => l.id === id) || LAYOUTS[1];
+    const grid = document.getElementById('grid'), over = document.getElementById('overflow'), div = document.getElementById('overflow-divider');
+    const pool = document.getElementById('card-pool');
+    PLOTS.forEach((p) => pool.append(document.getElementById(p)));          // detach cards (no redraw needed)
+    grid.innerHTML = ''; over.innerHTML = '';
+    grid.dataset.layout = ly.id;
+    const slots = ly.rects.length;
+    PLOTS.forEach((p, k) => {
+      const card = document.getElementById(p);
+      if (k < slots) { card.dataset.slot = SLOT[k]; grid.append(card); }
+      else { delete card.dataset.slot; over.append(card); }
+    });
+    for (let k = PLOTS.length; k < slots; k++) grid.append(emptySlot(SLOT[k]));
+    const extra = Math.max(0, PLOTS.length - slots);
+    div.hidden = extra === 0;
+    div.textContent = ly.name + ' shows ' + slots + ' · ' + extra + ' more below';
+    document.getElementById('picker-name').textContent = ly.name;
+    document.getElementById('picker-foot').textContent = slots + (slots === 1 ? ' slot' : ' slots');
+    fillIcon(document.getElementById('picker-icon'), ly);
+    document.querySelectorAll('.ov-layout-option').forEach((o) => o.setAttribute('aria-checked', String(o.dataset.id === ly.id)));
+    try { localStorage.setItem('ov-layout', ly.id); } catch (e) {}
+  }
+  function setMenu(open) { picker.classList.toggle('is-open', open); trigger.setAttribute('aria-expanded', String(open)); }
+
+  const pgrid = document.getElementById('picker-grid');
+  LAYOUTS.forEach((ly, k) => {
+    const b = el('button', 'ov-layout-option');
+    b.type = 'button'; b.dataset.id = ly.id;
+    b.setAttribute('role', 'menuitemradio');
+    b.title = ly.name + ' (Alt+' + (k + 1) + ')'; b.setAttribute('aria-label', b.title);
+    const icon = el('span', 'ov-layout-icon'); fillIcon(icon, ly); b.append(icon);
+    b.addEventListener('click', () => { applyLayout(ly.id); setMenu(false); trigger.focus(); });
+    pgrid.append(b);
+  });
+  trigger.addEventListener('click', (e) => { e.stopPropagation(); setMenu(!picker.classList.contains('is-open')); });
+  document.addEventListener('click', (e) => { if (!picker.contains(e.target)) setMenu(false); });
+  document.getElementById('picker-reset').addEventListener('click', () => { applyLayout('main2r'); setMenu(false); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') setMenu(false);
+    const tag = (e.target.tagName || '').toLowerCase();
+    if (e.altKey && /^Digit[1-9]$/.test(e.code) && tag !== 'input' && tag !== 'textarea') {
+      e.preventDefault(); applyLayout(LAYOUTS[+e.code.slice(5) - 1].id);
+    }
+  });
+
+  /* ---------------- boot ---------------- */
+  const q = new URLSearchParams(location.search);
+  let start = q.get('layout');
+  if (!start) { try { start = localStorage.getItem('ov-layout'); } catch (e) {} }
+  drawMap(); drawCut(); drawSweeps(); drawNow();
+  applyLayout(start || 'main2r');
+  if (q.get('menu') === 'open') setMenu(true);
+})();
+</script>
+</body>
+</html>

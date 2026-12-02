@@ -5,9 +5,9 @@
 stays in ``client.run`` while disconnected and until the next run starts. Read the run under
 ``client.run.lock`` if you need a consistent view of arrays that are still being filled.
 
-With ``keep_runs=N`` (the viewer uses it) earlier runs stay in memory too: the run that ended last is in
-``client.previous`` until the next one ends, and up to N runs the user chose with :meth:`LiveClient.keep` stay until
-:meth:`LiveClient.release` or :meth:`LiveClient.clear`. Nothing is dropped behind the user's back.
+With ``keep_runs=N`` (the viewer uses it) up to N runs the user chose with :meth:`LiveClient.keep` stay in memory
+until :meth:`LiveClient.release` or :meth:`LiveClient.clear`. A run that was not kept is let go when the next one
+starts; a kept run is never dropped behind the user's back.
 """
 
 from __future__ import annotations
@@ -38,7 +38,6 @@ class LiveClient:
     connection : "connecting", "connected" or "disconnected".
     info : the server's ``hello_ok`` fields (orchid version, run state).
     error : the last problem worth showing, or None.
-    previous : the run before ``run`` (``keep_runs`` > 0 only), or None.
     kept : the runs kept with :meth:`keep`, in the order they were kept.
     """
 
@@ -52,7 +51,6 @@ class LiveClient:
         self._token = token
         self.run: LiveRun | None = None
         self.keep_runs = max(int(keep_runs), 0)
-        self.previous: LiveRun | None = None
         self.kept: list[LiveRun] = []
         self.connection = "disconnected"
         self.info: dict = {}
@@ -98,9 +96,9 @@ class LiveClient:
     # ── earlier runs ──────────────────────────────────────────────────
 
     def held_runs(self) -> list[LiveRun]:
-        """Every run in memory, once each: the current one, the previous one, then the kept ones."""
+        """Every run in memory, once each: the current one, then the kept ones."""
         with self.changed:
-            runs = [self.run, self.previous, *self.kept]
+            runs = [self.run, *self.kept]
         seen, held = set(), []
         for run in runs:
             if run is not None and id(run) not in seen:
@@ -117,7 +115,7 @@ class LiveClient:
             return any(run.run_id == run_id for run in self.kept)
 
     def keep(self, run_id: str) -> None:
-        """Keep a run in memory (the current one or the previous one) until it is released.
+        """Keep the current run in memory until it is released.
 
         Raises ValueError when it is not in memory, or when ``keep_runs`` runs are kept already."""
         with self.changed:
@@ -133,7 +131,7 @@ class LiveClient:
         self._set()
 
     def release(self, run_id: str) -> LiveRun | None:
-        """Stop keeping a run; returns it (None if it was not kept). It stays while it is the current or previous run."""
+        """Stop keeping a run; returns it (None if it was not kept). It stays while it is the current run."""
         with self.changed:
             run = next((r for r in self.kept if r.run_id == run_id), None)
             if run is not None:
@@ -163,17 +161,13 @@ class LiveClient:
         return restored
 
     def _started(self, run: LiveRun) -> None:
-        """A run_started arrived: the run before becomes the previous one; the same run again (after a reconnect)
+        """A run_started arrived: the run before is let go unless it is kept; the same run again (after a reconnect)
         replaces itself, wherever it is held."""
         with self.changed:
             old = self.run
             self.run = run
-            if old is None or not self.keep_runs:
-                return
-            if old.run_id == run.run_id:
+            if old is not None and self.keep_runs and old.run_id == run.run_id:
                 self.kept = [run if r is old else r for r in self.kept]
-            else:
-                self.previous = old
 
     def wait(self, predicate, timeout: float | None = 10.0) -> bool:
         """Block until ``predicate(client)`` is true (checked after every change); False on timeout."""

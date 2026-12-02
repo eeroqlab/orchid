@@ -530,3 +530,69 @@ Layouts saved before are translated when loaded.
     saved are notes at the top of the Plots card; a chosen run that was let go sends the tab back to live with a
     short message at the bottom (lp-flash, FLASH_SECONDS = 6, per tab). lp-notice-slot, lp-view-notice and the
     .lp-notice styles are gone. tests/test_viewer_runs.py, test_viewer_app.py; docs.
+26. viewer: the redesign of docs/orchid-viewer-redesign.md (viewer/app.py, arrangements.py, model.py, figures.py,
+    rail.py, layout.py, state.py, endpoint/state.py, plotting/_themes.py, assets/liveplot.css, viewer.css, viewer.js)
+    Page: the right column is gone; the centre is a Now strip, a toolbar and the plot grid; Run info (the old
+    Schema, folded, with a one-line summary) and Events (monitors) moved into the sidebar. Layout picker
+    (arrangements.py): nine layouts on one 6-column grid (LAYOUTS, ORDER, DEFAULT = "main2r"), Alt+1…9, slots
+    sized to the window (--ov-avail from viewer.js), a main slot taking the first heatmap, extras two to a row below
+    "N more below", "+ Add plot" in empty slots; switching moves the cards only (place_cards). The layout is saved
+    with the plots (Layout.arrangement, JSON key "layout"; the old "columns" is dropped, an unknown value falls
+    back to the default), ViewerState.set_layout / layout_for; set_columns, COLUMN_CHOICES and lp-columns removed.
+    Titles: model.plot_title / plot_titles (S map, Line cut, S vs time, Vgt sweeps; made unique with the readout,
+    then a number); the slice notes are the card's subtitle (figure_and_note, _Figure.notes) instead of a Plotly
+    title; every figure has the same margins. Cards: a ⋯ menu with Edit…, Duplicate (ViewerState.duplicate) and
+    Remove (asks first while the run is going: lp-confirm-remove, remove_confirmed); the plot list's rows scroll to
+    their card (data-target) and lost Edit/✕. Line cut: a slider bar per free dimension with the value it selects
+    (cut_value), "Follow latest row" / "Follow latest sample", a range up to the last measured row (cut_max); the
+    page tells its own slider moves from the user's (lp-pushed); a dot on the newest point. A line along a stacked
+    axis is one trace per outer value on the theme's sweep_colorscale (by its place on the whole axis), the live row
+    in the accent colour, and a gradient legend in the header (sweep_legend). Now strip: controllers with a
+    forward/reverse chip in snake scans (rail.scan_direction), readouts, a sparkline of the last 40 readings in
+    measurement order (LiveRun.recent), "updated N s ago · R pts/s" or "no new data for N s" in --warn
+    (rail.activity_text, STALL_FACTOR = 5, STALL_MIN = 3 s). Header: "Stop run…" asks first (lp-confirm-stop,
+    stop_confirmed) and is drawn in --danger, never the accent; the status is a pill; progress reads "123 / 400 pts"
+    (no %). Runs: total memory in the title, the retention rule as a sentence at the bottom. Zoom: Dash re-plots
+    with the zoomed layout, which makes Plotly forget the zoom on the next update, so viewer.js keeps each plot's
+    ranges (lp-zoom, keyed by uirevision) and the server puts them back (app.with_zoom). Contrast: --ink-faint and
+    the plot themes' ink_faint raised to at least 4.5:1 on their backgrounds in all five themes (DashPlotter, which
+    shares liveplot.css, too); --accent-ink for accent text where the accent itself is too light (t1000). The real
+    minus sign (U+2212) in readings, slider values and slice notes (figures.num, rail). Cards are built in their
+    places (_panel_divs, _grid_style), so no graph is drawn at a wrong size on the first page; Dash 4's number box
+    next to a slider is off (allow_direct_input=False; it showed the row index). Removed: the right rail and
+    its toggle (RIGHT_RAIL_MIN_WIDTH, right_rail_open), the readings grid. tests/test_viewer_redesign.py (new) and
+    the viewer tests; docs (tour, Building your own plots, Earlier runs).
+27. viewer: plot cards styled after docs/redesign (mockup.html, orchid-redesign.css) (viewer/app.py, figures.py,
+    plotting/_themes.py, assets/viewer.css, viewer.js)
+    Markup only, no callback or data change: a card is section.ov-card.ov-plot > .ov-plot-head (.ov-plot-titles with
+    h3.ov-plot-title and .ov-plot-sub, the chip slot, the ⋯ menu as .ov-iconbtn), .ov-controlbar (one .ov-control row
+    per slider: name, slider, .ov-num value, .ov-check Follow latest row), .ov-figure around the dcc.Graph; a heatmap's
+    .ov-chip and a sweep plot's .ov-sweep-legend go into the same chip slot (display: contents, so the legend wraps
+    onto its own row under the head); .ov-slot-empty and .ov-overflow-divider are dashed. The old .lp-panel / .lp-cut /
+    .lp-legend card rules are gone from viewer.css (liveplot.css keeps .lp-panel for DashPlotter). New theme roles
+    mixed from each theme's colours: --ink-2, --chip-soft, --dash, --axis, --card-radius (10 px on orchid and modern;
+    t1000, vitsoe and console keep their square --radius); console's --chip and --chip-soft are stronger so they stand
+    off the dark card. The per-theme overrides now use #lp-root.theme-*, as plain .theme-* lost to #lp-root. Figures:
+    plotly_template gives transparent backgrounds, the hairline grid, an --axis line (axis_color), no tick marks or
+    zero line, 11 px tick labels in the theme's mono (new "mono" theme key, = --mono) and 11 px muted axis titles;
+    MARGIN is l=48 r=10 t=18 b=40 on every card (the monitor plot's sides too); colour bars are 12 px without outline
+    or ticks. With plots beyond the layout's slots, the slots leave 120 px (--ov-more, --ov-peek) so the "more
+    below" line and the next cards show. tests: theme/template checks in test_viewer_model.py, class names.
+28. viewer: sidebar cards styled after docs/redesign (viewer/app.py, assets/viewer.css, viewer.js)
+    Runs, Plots, Run info and Events are .ov-card sections with an .ov-card-head (h2.ov-card-title 13 px semibold, a
+    note or button on the right, no rule under it). Runs: each run is an .ov-run-item block (dot, name, "Keep run";
+    then one mono line "time · status · size"), the shown run tinted with --accent-tint; section labels, the rule
+    and notes are .ov-label / .ov-note. Plots no longer folds (unfoldForForm gone); Add plot is a 30 px outlined
+    button; the list rows (.ov-plotlist-item) have a hairline above, a 28 px glyph (a colour-map square, a trace, three
+    waves in the sweep ramp), the name 13 px and what it is 11 px muted. Run info is a <details> with the title, the
+    mono summary and a chevron that turns up when open; its schema rows are .ov-kv. The « button that folds the
+    sidebar has its own row above the cards (.ov-sidebar-bar). --sweep-3 is defined for every theme, and console's
+    --sweep-0…3 now match its plot ramp. Vitsoe keeps borderless sections with hairlines between them. Tests updated.
+29. viewer: a simpler Runs card; an unkept run is let go when the next one starts (endpoint/client.py, viewer/app.py,
+    assets/viewer.css)
+    Recent is gone, and so is LiveClient.previous (the run before the current one, which stayed until the second newer
+    run started). A finished run stays as the current run, labelled Latest instead of Live, until the next run starts;
+    then it is let go unless it was kept. Keep on a finished run moves it to Kept, as before. The note at the bottom is
+    only "N of M runs kept.", centred under Clear all; the button reads Keep (30 px tall). Trade-off: a run that ends
+    and is followed by the next one between two polls of the page (a quick runner.record) can no longer be looked
+    at. tests/test_viewer_runs.py; docs (Earlier runs, What the viewer remembers, LiveClient).

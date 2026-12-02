@@ -1,4 +1,4 @@
-"""Saved layouts: the panels and column count a user set up for a procedure, one small JSON file per
+"""Saved layouts: the panels and the plot layout a user set up for a procedure, one small JSON file per
 procedure name under ``~/.orchid/viewer/``. Reading is forgiving (a damaged file or a bad entry is
 skipped, never an error) and writing never raises: a layout that cannot be saved is reported as text.
 """
@@ -14,19 +14,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..endpoint.server import orchid_home
+from .arrangements import DEFAULT, LAYOUTS
 from .model import COLORMAPS, PanelSpec, legacy_panel
 
 __all__ = ["Layout", "LayoutStore"]
 
 FORMAT_VERSION = 2
-COLUMN_CHOICES = (1, 2)
 
 
 @dataclass
 class Layout:
     panels: list[PanelSpec] = field(default_factory=list)
-    columns: int = 2
-    hidden: list[str] = field(default_factory=list)       # readouts left out of the rail
+    hidden: list[str] = field(default_factory=list)       # readouts left out of the Now strip
+    arrangement: str = DEFAULT                            # the plot layout (arrangements.LAYOUTS)
 
 
 def _panel_to_dict(panel: PanelSpec) -> dict:
@@ -97,17 +97,17 @@ class LayoutStore:
             return None
         if not isinstance(data, dict) or data.get("version") not in (1, FORMAT_VERSION) or not isinstance(data.get("panels"), list):
             return None
-        columns = data.get("columns")
         panels = [p for p in map(_panel_from_dict, data["panels"]) if p is not None]
         hidden = data.get("rail_hidden")
         if not isinstance(hidden, list) or not all(isinstance(n, str) for n in hidden):
             hidden = []
-        return Layout(panels, columns if columns in COLUMN_CHOICES else 2, hidden)
+        arrangement = data.get("layout")                      # files from before the layout picker have "columns"
+        return Layout(panels, hidden, arrangement if arrangement in LAYOUTS else DEFAULT)
 
     def save(self, name: str, layout: Layout) -> str | None:
         """Write the layout; None on success, else a message saying why it was not saved."""
         path = self.path_for(name)
-        body = json.dumps({"version": FORMAT_VERSION, "procedure": name, "columns": layout.columns,
+        body = json.dumps({"version": FORMAT_VERSION, "procedure": name, "layout": layout.arrangement,
                            "rail_hidden": list(layout.hidden), "panels": [_panel_to_dict(p) for p in layout.panels]}, indent=1)
         temp = None
         try:

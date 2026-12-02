@@ -187,7 +187,7 @@ class TestMakeSpec:
         run = cube()
         panel = make_spec(run, "heatmap", "s", "axis:y", "axis:x", existing_ids=["p1", "p2"])
         assert (panel.kind, panel.readout, panel.x, panel.y, panel.id) == ("heatmap", "s", "axis:y", "axis:x", "p3")
-        assert panel.title == "s (A)" and validate(run, panel) is None
+        assert panel.title == "S map" and validate(run, panel) is None
 
     def test_ids_never_reuse_a_removed_one_while_it_is_the_highest(self):
         assert make_spec(cube(), "line", "tr", "dim:freq", existing_ids=["p7", "line:s"]).id == "p8"
@@ -209,7 +209,7 @@ class TestMakeSpec:
 
     def test_the_window_and_index_are_kept(self):
         panel = make_spec(monitor(), "line", "s", TIME, window=60)
-        assert panel.window == 60.0 and panel.title == "s (A)"
+        assert panel.window == 60.0 and panel.title == "S vs time"
         assert make_spec(cube(), "heatmap", "s", "axis:y", "axis:x", index_axes=["y", "x", "y"]).index_axes == ("x", "y")
 
 

@@ -1,0 +1,264 @@
+/* =====================================================================
+   Orchid Viewer — redesign reference stylesheet
+   ---------------------------------------------------------------------
+   Pairs with orchid-viewer-redesign.md (the implementation brief) and
+   mockup.html (a standalone page that uses every class below).
+
+   Use: drop into the Dash app's assets/ folder (Dash loads it
+   automatically) or merge into Orchid's existing CSS.
+
+   THEMES: all colors are CSS custom properties. The values in :root are
+   the light reference theme from the mockup. Orchid has several themes:
+   map each variable onto the existing theme system, i.e. define the same
+   variables for every theme (e.g. under [data-theme="…"]). Keep the
+   ROLES: --muted must stay >= 4.5:1 on --panel; --accent is for
+   go/active/selected only; Stop uses --danger, never --accent.
+
+   FONTS: Inter + IBM Plex Mono are the mockup's choice. If Orchid already
+   ships fonts, point --font-sans / --font-mono at those and drop the
+   @import.
+   ===================================================================== */
+
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap");
+
+:root {
+  /* surfaces */
+  --bg: #f4f6f5;
+  --panel: #ffffff;
+  --chip: #f1f3f2;
+  --chip-soft: #f6f7f6;
+  /* lines */
+  --border: #e2e6e3;
+  --border-strong: #d6ddd9;
+  --hair: #eef0ee;
+  --dash: #c9d1cd;
+  --axis: #9aa5a0;
+  /* text */
+  --text: #17201c;
+  --text-2: #3f4a45;
+  --muted: #5f6b66;
+  /* accent = go / active / selected */
+  --accent: #1f6b4f;
+  --accent-ink: #165a41;
+  --accent-tint: #e7f2ec;
+  --accent-soft: #8fc2ab;
+  --live: #1f8a5f;
+  /* states */
+  --warn: #b7791f;
+  --warn-tint: #fbf1de;
+  --danger: #b8402c;
+  --danger-ink: #8a2a1c;
+  --danger-tint: #f8e7e3;
+  --danger-border: #d9c5c1;
+  /* multi-line plots colored by outer axis (§6b): dark -> light */
+  --sweep-0: #14324f;
+  --sweep-1: #2f6f8f;
+  --sweep-2: #5fa8a0;
+  --sweep-3: #a8d5b8;
+  /* layout-picker icon cells */
+  --icon-cell: #3f4a45;
+  --icon-cell-2: #b7bfbb;
+  /* misc */
+  --radius: 10px;
+  --gap: 16px;
+  --shadow-pop: 0 12px 32px rgba(23, 32, 28, 0.14), 0 2px 6px rgba(23, 32, 28, 0.06);
+  --font-sans: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* ---------- base ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 var(--font-sans); }
+button { font: inherit; color: inherit; }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type="range"], input[type="checkbox"] { accent-color: var(--accent); }
+input[type="checkbox"] { width: 16px; height: 16px; margin: 0; }
+
+.ov-num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.ov-label { font-size: 11px; color: var(--muted); }
+.ov-muted { color: var(--muted); }
+
+/* ---------- app shell: header + body fill the window ---------- */
+.ov-root { display: flex; flex-direction: column; height: 100vh; }
+.ov-body { flex: 1; min-height: 0; display: flex; gap: var(--gap); padding: 20px 24px 24px; }
+.ov-sidebar { flex: 0 0 264px; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--gap); }
+.ov-main { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--gap); }
+
+/* ---------- header ---------- */
+.ov-header { flex: none; background: var(--panel); border-bottom: 1px solid var(--border); }
+.ov-header-row { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 28px; padding: 14px 24px; }
+.ov-brand { display: flex; align-items: center; gap: 12px; }
+.ov-brand-mark { width: 32px; height: 32px; border-radius: 9px; background: var(--accent); display: grid; place-items: center; }
+.ov-brand-mark::after { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--panel); }
+.ov-brand-text { display: flex; flex-direction: column; gap: 2px; }
+.ov-brand-name { font-weight: 600; font-size: 15px; }
+.ov-brand-sub { font: 400 11px/1 var(--font-mono); color: var(--muted); }
+.ov-vsep { width: 1px; height: 32px; background: var(--border); }
+.ov-run { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.ov-run-name { font-weight: 600; font-size: 16px; }
+.ov-run-path { font: 400 12px/1.2 var(--font-mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-header-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
+.ov-stat { display: flex; flex-direction: column; gap: 4px; align-items: flex-end; }
+.ov-stat-value { font: 500 14px/1 var(--font-mono); font-variant-numeric: tabular-nums; }
+
+/* progress bar: set --p on the element, e.g. style="--p: 39%" */
+.ov-progress { height: 3px; background: var(--hair); }
+.ov-progress > span { display: block; height: 100%; width: var(--p, 0%); background: var(--accent); transition: width 0.4s ease; }
+
+/* status pill: data-status = running | done | stopped | error */
+.ov-pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; background: var(--chip); color: var(--text-2); }
+.ov-pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.ov-pill[data-status="running"] { background: var(--accent-tint); color: var(--accent-ink); }
+.ov-pill[data-status="running"]::before { background: var(--live); }
+.ov-pill[data-status="error"] { background: var(--danger-tint); color: var(--danger-ink); }
+
+/* ---------- buttons ---------- */
+.ov-btn { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--panel); color: var(--text); font-size: 13px; cursor: pointer; }
+.ov-btn:hover { background: var(--chip); }
+.ov-btn-sm { height: 30px; padding: 0 10px; font-size: 12px; }
+.ov-btn-accent { color: var(--accent); font-weight: 600; }
+.ov-btn-stop { height: 40px; padding: 0 16px; font-weight: 600; color: var(--danger-ink); border-color: var(--danger-border); }
+.ov-btn-stop::before { content: ""; width: 10px; height: 10px; border-radius: 2px; background: var(--danger); }
+.ov-btn-stop:disabled { opacity: 0.5; cursor: default; }
+.ov-link { border: 0; background: transparent; padding: 0 4px; height: 28px; font-size: 12px; color: var(--text-2); text-decoration: underline; cursor: pointer; }
+.ov-iconbtn { width: 32px; height: 32px; display: inline-grid; place-items: center; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.ov-iconbtn:hover { background: var(--chip); color: var(--text); }
+
+/* ---------- cards ---------- */
+.ov-card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; min-width: 0; }
+.ov-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ov-card-title { margin: 0; font-size: 13px; font-weight: 600; }
+
+/* ---------- sidebar: runs ---------- */
+.ov-runs { display: flex; flex-direction: column; gap: 10px; }
+.ov-run-item { background: var(--accent-tint); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.ov-run-item-top { display: flex; align-items: center; gap: 8px; }
+.ov-run-item-name { flex: 1; font-weight: 600; }
+.ov-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--live); flex: none; }
+.ov-run-item-meta { font: 400 11px/1.3 var(--font-mono); color: var(--text-2); }
+.ov-note { margin: 0; font-size: 12px; line-height: 1.4; color: var(--muted); }
+
+/* ---------- sidebar: plot list ---------- */
+.ov-plotlist { list-style: none; margin: 4px 0 0; padding: 0; }
+.ov-plotlist li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--hair); cursor: pointer; }
+.ov-plotlist-glyph { width: 28px; height: 28px; border-radius: 6px; background: var(--chip); display: grid; place-items: center; flex: none; }
+.ov-plotlist-glyph[data-kind="heatmap"] { background: linear-gradient(135deg, #000004, #8c2981 45%, #fe9f6d 80%, #fcfdbf); }
+.ov-plotlist-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ov-plotlist-name { font-size: 13px; font-weight: 500; }
+.ov-plotlist-sub { font-size: 11px; color: var(--muted); }
+
+/* ---------- sidebar: run info (html.Details) ---------- */
+.ov-runinfo { padding: 0 16px; }
+.ov-runinfo > summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 12px 0; cursor: pointer; }
+.ov-runinfo > summary::-webkit-details-marker { display: none; }
+.ov-runinfo > summary::after { content: ""; width: 7px; height: 7px; border-right: 1.6px solid var(--muted); border-bottom: 1.6px solid var(--muted); transform: rotate(45deg) translateY(-2px); transition: transform 0.15s; }
+.ov-runinfo[open] > summary::after { transform: rotate(-135deg); }
+.ov-runinfo-sum { flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.ov-runinfo-sum span:last-child { font: 400 11px/1.2 var(--font-mono); color: var(--muted); }
+.ov-kv { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--hair); font-size: 12px; }
+.ov-kv > :first-child { color: var(--muted); }
+.ov-kv > :last-child { font-family: var(--font-mono); text-align: right; }
+.ov-runinfo-body { padding-bottom: 10px; }
+
+/* ---------- now strip ---------- */
+.ov-now { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 32px; padding: 12px 18px; flex: none; }
+.ov-now-item { display: flex; flex-direction: column; gap: 4px; }
+.ov-now-line { display: flex; align-items: baseline; gap: 8px; }
+.ov-now-value { font: 500 18px/1 var(--font-mono); font-variant-numeric: tabular-nums; }
+.ov-now-value.is-readout { font-weight: 600; }
+.ov-now-index { font: 400 12px/1 var(--font-mono); color: var(--muted); }
+.ov-now-sep { width: 1px; align-self: stretch; background: var(--hair); }
+.ov-dir { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 4px; background: var(--chip); font-size: 11px; color: var(--text-2); }
+.ov-fresh { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.ov-fresh::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--live); }
+.ov-fresh.is-stale { color: var(--warn); }
+.ov-fresh.is-stale::before { background: var(--warn); }
+
+/* ---------- plot toolbar + layout picker (§5b) ---------- */
+.ov-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; flex: none; }
+.ov-toolbar-info { font-size: 13px; color: var(--muted); }
+.ov-layout-picker { position: relative; }
+.ov-layout-trigger { gap: 10px; padding: 0 10px 0 8px; font-size: 12px; }
+.ov-layout-trigger strong { font-weight: 600; }
+.ov-layout-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; width: 252px; padding: 12px; display: none; flex-direction: column; gap: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-pop); }
+.ov-layout-picker.is-open .ov-layout-menu { display: flex; }
+.ov-layout-menu-head, .ov-layout-menu-foot { display: flex; justify-content: space-between; align-items: center; }
+.ov-layout-menu-head { font-size: 12px; font-weight: 600; }
+.ov-layout-menu-foot { border-top: 1px solid var(--hair); padding-top: 10px; font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.ov-kbd { font: 400 11px/1 var(--font-mono); color: var(--muted); font-weight: 400; }
+.ov-layout-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.ov-layout-option { height: 52px; display: grid; place-items: center; padding: 0; border-radius: 8px; border: 1px solid transparent; background: var(--panel); cursor: pointer; }
+.ov-layout-option:hover { background: var(--chip); }
+.ov-layout-option[aria-checked="true"] { background: var(--accent-tint); border-color: var(--accent); --icon-cell: var(--accent); --icon-cell-2: var(--accent-soft); }
+
+/* layout icon: frame + absolutely placed cells (left/top/width/height in % from LAYOUTS) */
+.ov-layout-icon { position: relative; display: block; width: 40px; height: 28px; border: 2px solid var(--icon-cell); border-radius: 5px; }
+.ov-layout-icon > i { position: absolute; border-radius: 1.5px; background: var(--icon-cell); margin: 1.5px; }
+.ov-layout-icon > i.is-secondary { background: var(--icon-cell-2); }
+.ov-layout-icon.is-small { width: 26px; height: 18px; border-radius: 4px; --icon-cell: var(--text); --icon-cell-2: var(--axis); }
+.ov-layout-icon.is-small > i { margin: 1px; }
+
+/* ---------- plot grid: layouts (§5b) ---------- */
+/* Fills the remaining height of .ov-main; rows split it evenly. */
+.ov-grid { display: grid; gap: var(--gap); flex: 1 0 480px; min-height: 0; }
+.ov-grid > [data-slot="a"] { grid-area: a; }
+.ov-grid > [data-slot="b"] { grid-area: b; }
+.ov-grid > [data-slot="c"] { grid-area: c; }
+.ov-grid > [data-slot="d"] { grid-area: d; }
+.ov-grid > [data-slot="e"] { grid-area: e; }
+.ov-grid > [data-slot="f"] { grid-area: f; }
+
+.ov-grid[data-layout="single"] { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); grid-template-areas: "a"; }
+.ov-grid[data-layout="main2r"] { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); grid-template-rows: repeat(2, minmax(0, 1fr)); grid-template-areas: "a b" "a c"; }
+.ov-grid[data-layout="g2x2"]   { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); grid-template-areas: "a b" "c d"; }
+.ov-grid[data-layout="cols2"]  { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); grid-template-areas: "a b"; }
+.ov-grid[data-layout="main2b"] { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); grid-template-areas: "a a" "b c"; }
+.ov-grid[data-layout="main3r"] { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); grid-template-rows: repeat(3, minmax(0, 1fr)); grid-template-areas: "a b" "a c" "a d"; }
+.ov-grid[data-layout="rows2"]  { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(2, minmax(0, 1fr)); grid-template-areas: "a" "b"; }
+.ov-grid[data-layout="cols3"]  { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); grid-template-areas: "a b c"; }
+.ov-grid[data-layout="g3x2"]   { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); grid-template-areas: "a b c" "d e f"; }
+
+/* empty slot */
+.ov-slot-empty { display: grid; place-items: center; border: 1.5px dashed var(--dash); border-radius: var(--radius); min-height: 140px; }
+
+/* plots that don't fit the layout */
+.ov-overflow-divider { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--text-2); flex: none; }
+.ov-overflow-divider::before, .ov-overflow-divider::after { content: ""; flex: 1; border-top: 1px dashed var(--dash); }
+.ov-overflow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); flex: none; }
+.ov-overflow > .ov-plot { height: 380px; }
+.ov-overflow:empty, .ov-overflow-divider[hidden] { display: none; }
+
+/* ---------- plot card ---------- */
+.ov-plot { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px 12px; min-height: 0; }
+.ov-plot-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; }
+.ov-plot-titles { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.ov-plot-title { margin: 0; font-size: 14px; font-weight: 600; }
+.ov-plot-sub { font-size: 12px; color: var(--muted); }
+.ov-chip { height: 24px; display: inline-flex; align-items: center; padding: 0 8px; border-radius: 6px; background: var(--chip); font: 400 11px/1 var(--font-mono); color: var(--text-2); }
+.ov-controlbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 12px; background: var(--chip-soft); border-radius: 8px; font-size: 12px; color: var(--text-2); }
+.ov-controlbar input[type="range"] { flex: 1 1 140px; min-width: 100px; }
+.ov-controlbar .ov-num { min-width: 72px; font-weight: 500; color: var(--text); }
+.ov-check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+/* the dcc.Graph goes in here with style={"height": "100%"} */
+.ov-figure { flex: 1; min-height: 140px; position: relative; }
+
+/* legend for multi-line plots colored by outer axis (§6b) */
+.ov-sweep-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; font: 400 11px/1 var(--font-mono); color: var(--text-2); }
+.ov-sweep-legend > span { display: inline-flex; align-items: center; gap: 8px; }
+.ov-sweep-ramp { width: 110px; height: 8px; border-radius: 2px; background: linear-gradient(90deg, var(--sweep-0), var(--sweep-1), var(--sweep-2), var(--sweep-3)); }
+.ov-sweep-live { width: 18px; border-top: 2px solid var(--accent); }
+
+/* ---------- narrow screens ---------- */
+@media (max-width: 900px) {
+  .ov-root { height: auto; min-height: 100vh; }
+  .ov-body { flex-direction: column; padding: 16px; }
+  .ov-sidebar { flex: none; overflow: visible; }
+  .ov-main { overflow: visible; }
+  .ov-grid { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: none !important; grid-template-areas: none !important; flex: none; }
+  .ov-grid > * { grid-area: auto !important; }
+  .ov-grid > .ov-plot, .ov-overflow > .ov-plot { height: 360px; }
+  .ov-slot-empty, .ov-overflow-divider { display: none !important; }
+  .ov-overflow { grid-template-columns: minmax(0, 1fr); }
+  .ov-fresh { margin-left: 0; flex-basis: 100%; }
+}

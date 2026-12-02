@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import time
+from collections import Counter
 from dataclasses import dataclass, field, replace
 
 import numpy as np
@@ -16,7 +17,7 @@ __all__ = [
     "COLORMAPS", "KIND_LABELS", "MAX_DEFAULT_PANELS", "MAX_TIME_ROWS", "TIME", "Dim", "PanelSpec", "PlotData", "Summary", "axis_title",
     "STACK_MARK", "component_dim", "coords", "data_dir_parts", "data_key", "default_panels", "default_xy", "dim_name", "dims_for", "display_time",
     "elapsed_text", "grid_axes", "index_axes_for", "is_time_series", "kinds_for", "legacy_panel", "make_spec", "own_dims",
-    "panel_summary", "panel_title", "plot_data", "readouts_for", "resolve_own", "shown_elapsed", "shows_time", "slice_notes",
+    "panel_summary", "panel_title", "plot_data", "plot_title", "plot_titles", "readouts_for", "resolve_own", "shown_elapsed", "shows_time", "slice_notes",
     "slider_dims", "stacked_dims", "summarize", "validate", "value_label",
 ]
 
@@ -473,9 +474,50 @@ def data_key(run: LiveRun, panel: PanelSpec) -> list:
         return [pins, run.last_write(tuple(region)), run.status]
 
 
+def _capital(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def plot_title(run: LiveRun | None, panel: PanelSpec) -> tuple[str, str]:
+    """``(title, subtitle)`` of a plot, built from its type and axes: a heatmap is ``Current map`` (``current · Vgt ×
+    Vsd``); a line along a stacked axis ``Vgt sweeps`` (one block per outer value); a line with sliders (a cut through
+    more dimensions) ``Line cut``; a line against time ``Current vs time``; any other line ``Current vs Vgt``. The
+    subtitle names the readout (and component) and the axes; where the sliders are is added by the page."""
+    what = panel.readout + (f" · {panel.component}" if panel.component else "")
+    x, y = dim_name(panel.x), dim_name(panel.y)
+    if panel.kind == "heatmap":
+        return f"{_capital(what)} map", f"{what} · {x} × {y}"
+    if panel.x is not None and panel.x.startswith("stack:"):
+        outer, _, inner = panel.x.partition(":")[2].partition(",")
+        return f"{inner} sweeps", f"{what} vs {inner}, one trace per {outer}, colored by {outer}"
+    if panel.x == TIME:
+        return f"{_capital(what)} vs time", what + (f" · last {_window_text(panel.window)}" if panel.window else "")
+    cut = run is not None and panel.readout in run.readouts and any(
+        d.source in ("axis", "time") for d in slider_dims(run, panel))
+    return ("Line cut" if cut else f"{_capital(what)} vs {x}"), f"{what} vs {x}"
+
+
+def plot_titles(run: LiveRun | None, panels) -> dict[str, tuple[str, str]]:
+    """:func:`plot_title` for every panel, made unique: plots that would share a title get their readout added
+    (``Line cut · phase``), then a number (``Line cut 2``)."""
+    titles = {p.id: plot_title(run, p) for p in panels}
+    counts = Counter(t for t, _ in titles.values())
+    for p in panels:
+        title, sub = titles[p.id]
+        what = p.readout + (f" · {p.component}" if p.component else "")
+        if counts[title] > 1 and not title.lower().startswith(what.lower() + " "):     # "S map" names it already
+            titles[p.id] = (f"{title} · {what}", sub)
+    seen: Counter = Counter()
+    for p in panels:
+        title, sub = titles[p.id]
+        seen[title] += 1
+        if seen[title] > 1:
+            titles[p.id] = (f"{title} {seen[title]}", sub)
+    return titles
+
+
 def panel_title(run: LiveRun, panel: PanelSpec) -> str:
-    info = run.readouts.get(panel.readout)
-    return panel.readout if info is None else value_label(info, panel.component)
+    return plot_title(run, panel)[0]
 
 
 def _window_text(seconds: float) -> str:

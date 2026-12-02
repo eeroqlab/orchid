@@ -56,6 +56,43 @@ def post(app, key, outputs, inputs, state=(), view=None):
     return reply.get_json()["response"]
 
 
+def figure_outputs(app, panel_ids, run=None):
+    """Every output of refresh_figures for these panels: figures, lp-seen, subtitles, chips and the line-cut controls."""
+    from orchid.viewer.model import slice_notes
+
+    state = app.orchid_state
+    run = run if run is not None else state.client.run
+    panels = {p.id: p for p in state.panels_for(run)} if run is not None else {}
+    sliders = [{"type": "lp-slider", "panel": pid, "axis": d.id} for pid in panel_ids if pid in panels
+               for d, _, _ in slice_notes(run, panels[pid])]
+
+    def ids(kind, prop):
+        return [{"id": {"type": kind, "index": pid}, "property": prop} for pid in panel_ids]
+
+    def cut(kind, prop):
+        return [{"id": {**s, "type": kind}, "property": prop} for s in sliders]
+
+    return [ids("lp-graph", "figure"), {"id": "lp-seen", "property": "data"}, ids("lp-sub", "children"), ids("lp-chip", "children"),
+            cut("lp-slider", "value"), cut("lp-slider", "max"), cut("lp-pushed", "data"), cut("lp-cut-value", "children")]
+
+
+def figures_request(app, panel_ids=None, *, seen=None, structure="x", theme="orchid", selection=None, width=900, zoom=None,
+                    view=None, run=None):
+    """One refresh_figures request for these panels (all of the run's by default); the ``response`` part."""
+    state = app.orchid_state
+    run = run if run is not None else state.client.run
+    panel_ids = [p.id for p in state.panels_for(run)] if panel_ids is None and run is not None else (panel_ids or [])
+    key = next(k for k in app.callback_map if "lp-seen" in k and "lp-graph" in k)
+    return post(app, key, figure_outputs(app, panel_ids, run),
+                [("lp-poll", "n_intervals", 1), ("lp-structure", "data", structure), ("lp-theme-radio", "value", theme),
+                 ("vev-selection", "data", selection), ("lp-plot-width", "data", width)],
+                [("lp-seen", "data", seen), ("lp-zoom", "data", zoom or {})], view=view)
+
+
+def pattern_key(kind: str, panel_id: str) -> str:
+    return json.dumps({"index": panel_id, "type": kind}, sort_keys=True, separators=(",", ":"))
+
+
 def call(app, first_output, inputs, state=(), view=None):
     """Post to the callback whose outputs include ``first_output``, with all of its (plain) outputs."""
     key = next(k for k in app.callback_map if k.lstrip(".").startswith(first_output + "."))
@@ -69,7 +106,7 @@ def test_the_page_is_served_with_the_chosen_theme():
     client = app.server.test_client()
     assert client.get("/").status_code == 200
     layout = json.dumps(client.get("/_dash-layout").get_json())
-    assert "theme-t1000" in layout and "lp-stop-btn" in layout and "lp-rail" in layout
+    assert "theme-t1000" in layout and "lp-stop-btn" in layout and "lp-now" in layout
 
 
 def test_an_unknown_theme_is_refused():
@@ -84,7 +121,8 @@ def test_the_header_shows_the_run_and_where_it_is_saved():
     assert "lp-dot-pulse" in response["lp-dot"]["className"]
     assert json.dumps(response["lp-data-info"]["children"]).count("my_scan") == 1
     assert response["lp-status-panel"]["children"].startswith("Connected") or response["lp-status-panel"]["children"] == "Running"
-    assert response["lp-status-box"]["className"] == "lp-status lp-status-details" and response["lp-plot-notes"]["children"] == []
+    assert response["lp-status-box"]["className"] == "lp-status lp-status-details lp-pill-running"      # the status pill
+    assert response["lp-plot-notes"]["children"] == []
 
 
 def test_the_header_of_an_idle_viewer_says_how_to_connect():
@@ -99,8 +137,8 @@ def test_panels_are_rebuilt_only_when_the_run_or_its_panel_set_changed():
     app = create_app(client)
     first = call(app, "lp-plots", [("lp-poll", "n_intervals", 1), ("lp-tick", "data", 0)], [("lp-structure", "data", "idle")])
     assert first["lp-structure"]["data"] == "r1|1"
-    assert "lp-graph" in json.dumps(first["lp-plots"]["children"])
-    assert first["lp-plots"]["className"] == "lp-plots-grid lp-cols-2" and first["lp-columns"]["value"] == 2
+    assert "lp-graph" in json.dumps(first["lp-plots"]["children"]) and first["lp-now"]["className"] == "lp-now"
+    assert first["lp-plot-count"]["children"] == "1 plot"
     again = call(app, "lp-plots", [("lp-poll", "n_intervals", 2), ("lp-tick", "data", 0)], [("lp-structure", "data", "r1|1")])
     assert again == {}                                      # nothing to send
 
@@ -108,21 +146,15 @@ def test_panels_are_rebuilt_only_when_the_run_or_its_panel_set_changed():
 def test_figures_are_sent_when_the_data_changed_and_skipped_when_it_did_not():
     client = FakeClient("connected", make_run())
     app = create_app(client)
-    key = next(k for k in app.callback_map if "lp-seen" in k and "lp-graph" in k)
-    graph = {"type": "lp-graph", "index": "heatmap:s"}
-    graph_key = json.dumps(graph, sort_keys=True, separators=(",", ":"))
+    graph_key = pattern_key("lp-graph", "heatmap:s")
 
     def ask(seen):
-        return post(
-            app, key, [[{"id": graph, "property": "figure"}], {"id": "lp-seen", "property": "data"}],
-            [("lp-poll", "n_intervals", 1), ("lp-structure", "data", "r1|heatmap:s"), ("lp-theme-radio", "value", "orchid"),
-             ("vev-selection", "data", None), ("lp-plot-width", "data", None)],
-            [("lp-seen", "data", seen)],
-        )
+        return figures_request(app, ["heatmap:s"], seen=seen, structure="r1|heatmap:s")
 
     sent = ask(None)
     figure = sent[graph_key]["figure"]
     assert figure["data"][0]["type"] == "heatmap" and figure["layout"]["paper_bgcolor"]
+    assert figure["layout"]["uirevision"]                       # the user's zoom survives a redraw
     assert ask(sent["lp-seen"]["data"]) == {}                   # same data, same theme: nothing to send
     client.version += 1                                          # an update that did not touch this plot
     assert ask(sent["lp-seen"]["data"]) == {}
@@ -131,14 +163,17 @@ def test_figures_are_sent_when_the_data_changed_and_skipped_when_it_did_not():
     assert again[graph_key]["figure"]["data"][0]["type"] == "heatmap"
 
 
+def test_a_zoomed_plot_keeps_its_zoom_when_it_is_redrawn():
+    app, _ = app_with_run()
+    zoom = {"r1:heatmap:s": {"xaxis": [0.5, 1.5], "yaxis": [1, 2]}}          # kept by uirevision (viewer.js zoom)
+    figure = figures_request(app, ["heatmap:s"], zoom=zoom)[pattern_key("lp-graph", "heatmap:s")]["figure"]
+    assert figure["layout"]["xaxis"]["range"] == [0.5, 1.5] and figure["layout"]["xaxis"]["autorange"] is False
+    assert figure["layout"]["yaxis"]["range"] == [1, 2]
+
+
 def test_an_idle_page_with_no_panels_gets_no_figures_and_no_error():
     app = create_app(FakeClient("disconnected"))
-    key = next(k for k in app.callback_map if "lp-seen" in k and "lp-graph" in k)
-    response = post(app, key, [[], {"id": "lp-seen", "property": "data"}],
-                    [("lp-poll", "n_intervals", 1), ("lp-structure", "data", "idle"), ("lp-theme-radio", "value", "orchid"),
-                     ("vev-selection", "data", None), ("lp-plot-width", "data", None)],
-                    [("lp-seen", "data", None)])
-    assert response == {}
+    assert figures_request(app, [], structure="idle") == {}
 
 
 
@@ -148,8 +183,9 @@ def edit_key(app):
     return next(k for k in app.callback_map if "lp-draft.data" in k and "lp-tick.data" in k)
 
 
-def act(app, trigger, draft=None, tick=0, values=None, panels=()):
-    """One edit_layout request. ``trigger`` is the prop id that changed; ``values`` its new value."""
+def act(app, trigger, draft=None, tick=0, values=None, panels=(), full=False):
+    """One edit_layout request. ``trigger`` is the prop id that changed; ``values`` its new value. Returns
+    ``(draft, tick)`` ("unchanged" when not sent), or the whole response with ``full``."""
     state = app.orchid_state
     ids = [p.id for p in state.panels] if panels == () else panels
     def pattern(kind, prop, value=0):
@@ -162,11 +198,11 @@ def act(app, trigger, draft=None, tick=0, values=None, panels=()):
         fields += [{"id": {"type": "lp-field", "name": f"index_{n}"}, "property": "value",
                     "value": ["on"] if n in (draft.get("index") or []) else []} for n in ("x", "y") if n in names]
     buttons = [{"id": {"type": "lp-bbtn", "name": n}, "property": "n_clicks", "value": 0} for n in ("apply", "cancel")]
+    slots = [{"id": {"type": "lp-slot-add", "index": n}, "property": "n_clicks", "value": 0} for n in range(2)]
     inputs = [
         {"id": "lp-add", "property": "n_clicks", "value": 0}, pattern("lp-edit", "n_clicks"), pattern("lp-remove", "n_clicks"),
-        fields, buttons, {"id": "lp-columns", "property": "value", "value": state.columns},
-        {"id": "lp-reset", "property": "n_clicks", "value": 0},
-        {"id": "lp-add-mini", "property": "n_clicks", "value": 0}, pattern("lp-edit-l", "n_clicks"), pattern("lp-remove-l", "n_clicks"),
+        pattern("lp-dup", "n_clicks"), fields, buttons, {"id": "lp-reset", "property": "n_clicks", "value": 0},
+        {"id": "lp-add-mini", "property": "n_clicks", "value": 0}, slots,
     ]
     component = json.dumps(trigger[0], sort_keys=True, separators=(",", ":")) if isinstance(trigger[0], dict) else trigger[0]
     changed = f"{component}.{trigger[1]}"
@@ -179,8 +215,10 @@ def act(app, trigger, draft=None, tick=0, values=None, panels=()):
             entry["value"] = values
     put(inputs)
     body = {
-        "output": "..lp-draft.data...lp-tick.data..",
-        "outputs": [{"id": "lp-draft", "property": "data"}, {"id": "lp-tick", "property": "data"}],
+        "output": edit_key(app),
+        "outputs": [{"id": "lp-draft", "property": "data"}, {"id": "lp-tick", "property": "data"},
+                    {"id": "lp-confirm-remove", "property": "displayed"}, {"id": "lp-confirm-remove", "property": "message"},
+                    {"id": "lp-remove-pending", "property": "data"}],
         "inputs": inputs,
         "state": [{"id": "lp-draft", "property": "data", "value": draft}, {"id": "lp-tick", "property": "data", "value": tick}],
         "changedPropIds": [changed],
@@ -188,6 +226,8 @@ def act(app, trigger, draft=None, tick=0, values=None, panels=()):
     reply = send(app, body)
     assert reply.status_code == 200, reply.get_data(as_text=True)
     response = reply.get_json()["response"]
+    if full:
+        return response
     return response.get("lp-draft", {}).get("data", "unchanged"), response.get("lp-tick", {}).get("data", "unchanged")
 
 
@@ -266,13 +306,16 @@ def test_notes_about_the_plots_are_in_the_plots_card_not_above_the_plots():
     notes = json.dumps(response["lp-plot-notes"]["children"])
     assert "left out" in notes and "lp-plot-note-err" in notes and "could not save" in notes
     layout = json.dumps(app.server.test_client().get("/_dash-layout").get_json())
-    assert "lp-notice" not in layout and layout.index('"id": "lp-plot-notes"') < layout.index('"id": "lp-add"')
+    assert '"lp-notice"' not in layout and layout.index('"id": "lp-add"') < layout.index('"id": "lp-plot-notes"') < layout.index('"id": "lp-plot-list"')
 
 
-def test_the_plots_card_folds_like_the_others():
+def test_the_sidebar_cards_have_plain_title_rows_and_the_fold_button_has_its_own_row():
     app, _ = app_with_run()
-    layout = json.dumps(app.server.test_client().get("/_dash-layout").get_json(), ensure_ascii=False)
-    assert '"data-card": "plots"' in layout and '"aria-controls": "lp-plots-body"' in layout
+    layout = layout_of(app)
+    text = json.dumps(layout, ensure_ascii=False)
+    assert '"data-card": "plots"' not in text and "lp-plots-body" not in text           # Plots does not fold
+    assert text.count('"className": "ov-card-title"') >= 3                               # Runs, Plots, Run info (+ Events)
+    assert text.index('"id": "lp-left-toggle"') < text.index('"className": "lp-left-body"')   # « above the cards
 
 
 def test_changing_a_field_updates_the_draft():
@@ -282,22 +325,39 @@ def test_changing_a_field_updates_the_draft():
     assert changed["kind"] == "heatmap" and changed["y"] is not None
 
 
-def test_remove_drops_the_panel_and_ticks():
+def test_remove_while_the_run_goes_asks_first():
     app, _ = app_with_run()
     state = app.orchid_state
     victim = state.panels[0].id
-    draft, tick = act(app, ({"type": "lp-remove", "index": victim}, "n_clicks"), values=1)
+    response = act(app, ({"type": "lp-remove", "index": victim}, "n_clicks"), values=1, full=True)
+    assert response["lp-confirm-remove"]["displayed"] is True and response["lp-remove-pending"]["data"] == victim
+    assert "‘S map’ while the run is going" in response["lp-confirm-remove"]["message"] and len(state.panels) == 1
+    tick = call(app, "lp-tick", [("lp-confirm-remove", "submit_n_clicks", 1)], [("lp-remove-pending", "data", victim), ("lp-tick", "data", 4)])
+    assert state.panels == [] and tick == {"lp-tick": {"data": 5}}
+
+
+def test_remove_after_the_run_is_immediate():
+    app, client = app_with_run()
+    client.run.finish("completed")
+    state = app.orchid_state
+    draft, tick = act(app, ({"type": "lp-remove", "index": state.panels[0].id}, "n_clicks"), values=1)
     assert state.panels == [] and tick == 1 and draft == "unchanged"
 
 
-def test_columns_and_reset():
+def test_duplicate_and_reset():
     app, _ = app_with_run()
     state = app.orchid_state
-    _, tick = act(app, ("lp-columns", "value"), values=1)
-    assert state.columns == 1 and tick == 1
-    state.remove(state.panels[0].id)
+    original = state.panels[0]
+    _, tick = act(app, ({"type": "lp-dup", "index": original.id}, "n_clicks"), values=1)
+    assert len(state.panels) == 2 and state.panels[1].kind == original.kind and tick == 1
     _, tick = act(app, ("lp-reset", "n_clicks"), values=1)
     assert len(state.panels) == 1 and tick == 1
+
+
+def test_an_empty_slot_opens_the_add_form():
+    app, _ = app_with_run()
+    draft, _ = act(app, ({"type": "lp-slot-add", "index": 1}, "n_clicks"), values=1)
+    assert draft["target"] == "new"
 
 
 def test_add_without_a_run_explains_instead_of_failing():
@@ -306,60 +366,69 @@ def test_add_without_a_run_explains_instead_of_failing():
     assert draft["target"] == "none" and "Start a run" in draft["error"]
 
 
-def slider_post(app, which, key, value):
-    state = app.orchid_state
+def slider_post(app, which, key, value, pushed=None):
+    """follow_toggled (``which="follow"``) or slider_moved, as the browser asks them."""
     if which == "follow":
-        k = next(k for k in app.callback_map if "lp-sliderbox" in k)
-        outputs = [{"id": {"type": "lp-sliderbox", **key}, "property": "className"},
-                   {"id": {"type": "lp-slider", **key}, "property": "value"}, {"id": {"type": "lp-slider", **key}, "property": "max"}]
+        k = next(k for k in app.callback_map if "lp-sink" in k and "lp-follow" not in k)
+        outputs = {"id": {"type": "lp-sink", **key}, "property": "children"}
         inputs = [{"id": {"type": "lp-follow", **key}, "property": "value", "value": value}]
+        state = []
         changed = json.dumps({"type": "lp-follow", **key}, sort_keys=True, separators=(",", ":")) + ".value"
     else:
-        k = next(k for k in app.callback_map if "lp-sink" in k)
-        outputs = [{"id": {"type": "lp-sink", **key}, "property": "children"}]
+        k = next(k for k in app.callback_map if "lp-follow" in k and "lp-sink" in k)
+        outputs = [{"id": {"type": "lp-follow", **key}, "property": "value"}, {"id": {"type": "lp-sink", **key}, "property": "children"}]
         inputs = [{"id": {"type": "lp-slider", **key}, "property": "value", "value": value}]
+        state = [{"id": {"type": "lp-pushed", **key}, "property": "data", "value": pushed}]
         changed = json.dumps({"type": "lp-slider", **key}, sort_keys=True, separators=(",", ":")) + ".value"
-    reply = send(app, {
-        "output": k, "outputs": outputs if len(outputs) > 1 else outputs[0], "inputs": inputs, "state": [], "changedPropIds": [changed],
-    })
+    reply = send(app, {"output": k, "outputs": outputs, "inputs": inputs, "state": state, "changedPropIds": [changed]})
     assert reply.status_code == 200, reply.get_data(as_text=True)
     return reply.get_json()["response"]
 
 
-def test_unfollowing_pins_where_the_latest_point_is_and_following_again_releases():
+def test_moving_the_slider_selects_that_row_and_unticks_follow():
     app, _ = app_with_run()
     state = app.orchid_state
     panel = state.add("line", "s", "axis:x")                    # y is free; the latest point is at y index 2
     key = {"panel": panel.id, "axis": "axis:y"}
-    response = slider_post(app, "follow", key, [])
-    box = json.dumps({"type": "lp-sliderbox", **key}, sort_keys=True, separators=(",", ":"))
-    slider = json.dumps({"type": "lp-slider", **key}, sort_keys=True, separators=(",", ":"))
-    assert response[box] == {"className": "lp-slice-slider"} and response[slider] == {"value": 2, "max": 2}
-    assert state.panel(panel.id).slices == {"axis:y": 2}
-    slider_post(app, "slider", key, 1)
-    assert state.panel(panel.id).slices == {"axis:y": 1}
-    response = slider_post(app, "follow", key, ["latest"])
-    assert response[box] == {"className": "lp-slice-slider lp-following"} and slider not in response
+    follow = json.dumps({"type": "lp-follow", **key}, sort_keys=True, separators=(",", ":"))
+    response = slider_post(app, "slider", key, 1, pushed=2)
+    assert response[follow] == {"value": []} and state.panel(panel.id).slices == {"axis:y": 1}
+    slider_post(app, "follow", key, ["latest"])                 # ticking it goes back to the latest row
     assert state.panel(panel.id).slices == {}
+    slider_post(app, "follow", key, [])                         # unticking it stays where the latest row is now
+    assert state.panel(panel.id).slices == {"axis:y": 2}
 
 
-def test_a_slider_that_is_following_does_not_pin():
+def test_the_page_moving_a_following_slider_is_not_a_choice():
     app, _ = app_with_run()
     state = app.orchid_state
     panel = state.add("line", "s", "axis:x")
-    slider_post(app, "slider", {"panel": panel.id, "axis": "axis:y"}, 1)
+    assert slider_post(app, "slider", {"panel": panel.id, "axis": "axis:y"}, 2, pushed=2) == {}   # the value the page set
     assert state.panel(panel.id).slices == {}
+
+
+def test_a_following_cut_moves_its_slider_and_says_where_it_is():
+    app, _ = app_with_run()
+    state = app.orchid_state
+    panel = state.add("line", "s", "axis:x")
+    response = figures_request(app, [panel.id])
+    key = json.dumps({"axis": "axis:y", "panel": panel.id, "type": "lp-slider"}, sort_keys=True, separators=(",", ":"))
+    pushed = json.dumps({"axis": "axis:y", "panel": panel.id, "type": "lp-pushed"}, sort_keys=True, separators=(",", ":"))
+    value = json.dumps({"axis": "axis:y", "panel": panel.id, "type": "lp-cut-value"}, sort_keys=True, separators=(",", ":"))
+    assert response[key] == {"value": 2, "max": 2} and response[pushed] == {"data": 2}
+    assert response[value] == {"children": "2 V"}
+    assert response[pattern_key("lp-sub", panel.id)]["children"] == "s vs x at y = 2 V (latest)"
 
 
 # ── progress, Stop and the rail ───────────────────────────────────────
 
 def test_the_header_shows_progress_and_an_enabled_stop_while_a_run_is_going():
     response = call(create_app(FakeClient("connected", make_run())), "lp-run-name", [("lp-poll", "n_intervals", 1)])
-    assert response["lp-progress-text"]["children"].startswith("1 / 12 points · 8%")
+    assert response["lp-progress-text"]["children"].startswith("1 / 12 pts")
     assert response["lp-progress-fill"]["style"] == {"transform": "scaleX(0.0833)"}          # a transform: no layout per poll
     stop = response["lp-stop-btn"]
     assert (stop["disabled"], stop["className"]) == (False, "lp-btn lp-btn-stop")
-    assert icon_and_label(stop["children"]) == ("lp-icon lp-icon-stop", "Stop")
+    assert icon_and_label(stop["children"]) == ("lp-icon lp-icon-stop", "Stop run…")
 
 
 def test_an_idle_viewer_has_no_progress_and_a_disabled_stop():
@@ -376,26 +445,38 @@ def test_a_failed_run_colours_the_progress_bar():
     assert response["lp-status-text"]["children"] == "Failed" and response["lp-stop-btn"]["disabled"] is True
 
 
-def test_one_click_on_stop_sends_it_and_shows_stopping():
+def test_stop_asks_first_and_the_confirmation_sends_it_and_shows_stopping():
     client = FakeClient("connected", make_run())
     app = create_app(client)
-    response = call(app, "lp-stop-btn", [("lp-stop-btn", "n_clicks", 1)])
+    assert call(app, "lp-confirm-stop", [("lp-stop-btn", "n_clicks", 1)]) == {"lp-confirm-stop": {"displayed": True}}
+    assert client.stops == 0                                                    # nothing is sent before the answer
+    response = call(app, "lp-stop-btn", [("lp-confirm-stop", "submit_n_clicks", 1)])
     assert client.stops == 1 and app.orchid_state.stop_requested == "r1"
     assert response["lp-stop-btn"]["children"] == "Stopping…" and response["lp-stop-btn"]["disabled"] is True
     header = call(app, "lp-run-name", [("lp-poll", "n_intervals", 2)])
     assert header["lp-stop-btn"]["children"] == "Stopping…"                    # and the next poll agrees
 
 
+def test_stop_is_never_in_the_accent_colour():
+    response = call(create_app(FakeClient("connected", make_run())), "lp-run-name", [("lp-poll", "n_intervals", 1)])
+    assert "lp-btn-primary" not in response["lp-stop-btn"]["className"]
+    from pathlib import Path
+    css = (Path(create_app.__code__.co_filename).resolve().parent.parent / "assets" / "viewer.css").read_text()
+    rule = css[css.index(".lp-btn.lp-btn-stop {"):]
+    rule = rule[:rule.index("}")]
+    assert "--danger" in rule and "--accent" not in rule
+
+
 def test_a_phantom_click_does_nothing():
     client = FakeClient("connected", make_run())
-    assert call(create_app(client), "lp-stop-btn", [("lp-stop-btn", "n_clicks", 0)]) == {}
+    assert call(create_app(client), "lp-stop-btn", [("lp-confirm-stop", "submit_n_clicks", 0)]) == {}
     assert client.stops == 0
 
 
 def test_the_stop_button_cannot_reach_a_lost_connection():
     client = FakeClient("disconnected", make_run())
-    response = call(create_app(client), "lp-stop-btn", [("lp-stop-btn", "n_clicks", 1)])
-    assert client.stops == 0 and icon_and_label(response["lp-stop-btn"]["children"])[1] == "Stop"
+    response = call(create_app(client), "lp-stop-btn", [("lp-confirm-stop", "submit_n_clicks", 1)])
+    assert client.stops == 0 and icon_and_label(response["lp-stop-btn"]["children"])[1] == "Stop run…"
     assert response["lp-stop-btn"]["disabled"] is True
 
 
@@ -403,7 +484,8 @@ def test_the_rail_shows_the_position_and_the_latest_values():
     app, client = app_with_run()
     response = call(app, "lp-rail-live", [("lp-poll", "n_intervals", 1)], [("lp-rail-seen", "data", None)])
     text = json.dumps(response["lp-rail-live"]["children"], ensure_ascii=False)
-    assert "Controllers" in text and "Readouts" in text and '7.000"' in text and '"2/4"' in text and "lp-reading-unit" in text
+    labels = [item["props"]["children"][0]["props"]["children"] for item in response["lp-rail-live"]["children"][:2]]
+    assert labels == ["x", "y"] and '"s"' in text and '7.000"' in text and '"2/4"' in text and "lp-reading-unit" in text
     stamp = response["lp-rail-seen"]["data"]
     assert call(app, "lp-rail-live", [("lp-poll", "n_intervals", 2)], [("lp-rail-seen", "data", stamp)]) == {}
     client.version += 1
@@ -413,7 +495,7 @@ def test_the_rail_shows_the_position_and_the_latest_values():
 def test_the_structure_update_brings_the_schema_and_the_readout_choice():
     app, _ = app_with_run()
     response = call(app, "lp-plots", [("lp-poll", "n_intervals", 1), ("lp-tick", "data", 0)], [("lp-structure", "data", "idle")])
-    assert response["lp-rail"]["className"] == "lp-rail"
+    assert response["lp-now"]["className"] == "lp-now" and response["lp-runinfo-sum"]["children"] == "sweep · 4 × 3"
     text = json.dumps(response["lp-rail-static"]["children"], ensure_ascii=False)
     for expected in ("my scan", "4 × 3 = 12 points", "1. x"):
         assert expected in text, expected
@@ -431,9 +513,9 @@ def test_choosing_readouts_hides_the_others_from_the_rail_and_remembers_it():
     assert app.orchid_state.hidden_readouts == []
 
 
-def test_without_a_run_the_rail_is_not_shown():
-    layout = json.dumps(create_app(FakeClient("disconnected")).server.test_client().get("/_dash-layout").get_json())
-    assert '"id": "lp-rail", "className": ""' in layout or '"className": "", "id": "lp-rail"' in layout
+def test_without_a_run_the_now_strip_is_not_shown():
+    layout = layout_of(create_app(FakeClient("disconnected")))
+    assert find_component(layout, "lp-now")["className"] == "lp-now vev-hidden"
 
 
 # ── events: selection, the log, the compare panel, the tabs, the chips ─
@@ -556,13 +638,12 @@ def test_a_stopped_run_shows_a_check_and_the_glyph_buttons_are_icons_with_names(
     app, _ = app_with_run()
     layout = json.dumps(app.server.test_client().get("/_dash-layout").get_json(), ensure_ascii=False)
     assert "lp-icon lp-icon-plus" in layout and '"aria-label": "Add a plot"' in layout
-    from orchid.viewer.app import _panel_divs, _plot_list
-    parts = json.dumps([_plot_list(app.orchid_state.client.run, app.orchid_state),
-                        _panel_divs(app.orchid_state.client.run, app.orchid_state)],
+    from orchid.viewer.app import _panel_divs
+    parts = json.dumps(_panel_divs(app.orchid_state.client.run, app.orchid_state),
                        default=lambda o: o.to_plotly_json(), ensure_ascii=False)
-    assert parts.count("lp-icon lp-icon-x") == 2 * len(app.orchid_state.panels)       # remove, in the list and on the plot
+    assert parts.count("lp-icon lp-icon-dots") == len(app.orchid_state.panels)         # the ⋯ menu, drawn
     rendered = layout + parts
-    assert '"aria-label": "Remove this plot"' in rendered
+    assert '"aria-label": "S map options"' in rendered
     assert not any(glyph in rendered for glyph in ("✕", "⏹", "＋", "«", "»"))
 
 
@@ -622,7 +703,7 @@ def test_a_sweep_has_an_empty_log():
 
 def test_the_events_card_is_there_for_monitors_only():
     app, _ = monitor_app()
-    assert call(app, "lp-rail-events", [("lp-structure", "data", "x")]) == {"lp-rail-events": {"className": "lp-rail-card lp-events-card"}}
+    assert call(app, "lp-rail-events", [("lp-structure", "data", "x")]) == {"lp-rail-events": {"className": "ov-card lp-events-card"}}
     sweep, _ = app_with_run()
     assert call(sweep, "lp-rail-events", [("lp-structure", "data", "x")])["lp-rail-events"]["className"].endswith("vev-hidden")
 
@@ -630,21 +711,14 @@ def test_the_events_card_is_there_for_monitors_only():
 def test_a_monitors_now_card_has_its_readouts_and_no_controllers_or_events():
     app, client = monitor_app()
     text = json.dumps(call(app, "lp-rail-live", [("lp-poll", "n_intervals", 1)], [("lp-rail-seen", "data", None)])["lp-rail-live"]["children"])
-    assert "Readouts" in text and "Controllers" not in text and "Recent events" not in text and "→" not in text
+    assert '"s"' in text and '"u"' in text and "lp-dir-chip" not in text and "Recent events" not in text
 
 
 def figures_post(app, selection=None, width=900):
     state = app.orchid_state
-    graphs = [{"type": "lp-graph", "index": p.id} for p in state.panels]
-    key = next(k for k in app.callback_map if "lp-seen" in k and "lp-graph" in k)
-    structure = f"m1|{state.structure_version}"
-    response = post(
-        app, key, [[{"id": g, "property": "figure"} for g in graphs], {"id": "lp-seen", "property": "data"}],
-        [("lp-poll", "n_intervals", 1), ("lp-structure", "data", structure), ("lp-theme-radio", "value", "orchid"),
-         ("vev-selection", "data", selection), ("lp-plot-width", "data", width)],
-        [("lp-seen", "data", None)],
-    )
-    return {g["index"]: response[json.dumps(g, sort_keys=True, separators=(",", ":"))]["figure"] for g in graphs}
+    ids = [p.id for p in state.panels]
+    response = figures_request(app, ids, structure=f"m1|{state.structure_version}", selection=selection, width=width)
+    return {pid: response[pattern_key("lp-graph", pid)]["figure"] for pid in ids}
 
 
 def test_selected_events_get_guides_on_every_monitor_plot_and_chips_on_the_top_one_only():
@@ -689,13 +763,15 @@ def left_post(app, preference=None, width=1600, draft=None):
     return call(app, "lp-left", [("lp-left-pref", "data", preference), ("lp-win-width", "data", width), ("lp-draft", "data", draft)])
 
 
-def test_the_layout_has_the_left_rail_with_the_controls_and_no_bar_above_the_plots():
+def test_the_page_is_the_sidebar_then_the_now_strip_the_toolbar_and_the_plots_with_no_right_column():
     app, _ = app_with_run()
     layout = json.dumps(app.server.test_client().get("/_dash-layout").get_json())
-    for expected in ("lp-left", "lp-add", "lp-reset", "lp-columns", "lp-builder", "lp-plot-list", "lp-left-toggle"):
+    for expected in ("lp-left", "lp-add", "lp-reset", "lp-builder", "lp-plot-list", "lp-left-toggle", "lp-plot-count"):
         assert f'"id": "{expected}"' in layout, expected
-    assert "lp-toolbar" not in layout
-    assert layout.index('"id": "lp-left"') < layout.index('"id": "lp-plots"') < layout.index('"id": "lp-rail"')
+    assert '"id": "lp-rail"' not in layout and "lp-right-toggle" not in layout and "lp-columns" not in layout
+    assert (layout.index('"id": "lp-left"') < layout.index('"id": "lp-now"') < layout.index('"id": "lp-plot-count"')
+            < layout.index('"id": "lp-plots"'))
+    assert layout.index('"id": "lp-plot-list"') < layout.index('"id": "lp-rail-static"') < layout.index('"id": "lp-rail-events"')
 
 
 def test_the_left_rail_is_open_on_a_wide_window_and_collapsed_on_a_narrow_one():
@@ -728,47 +804,17 @@ def test_the_toggle_flips_what_is_shown_and_remembers_it():
     assert toggle_post(app, 0) == {}
 
 
-# ── the right rail ────────────────────────────────────────────────────
+# ── readings ──────────────────────────────────────────────────────────
 
-def test_readings_in_a_group_share_columns_so_their_numbers_line_up():
-    from orchid.viewer.app import _group
+def test_a_reading_is_one_span_per_part_so_its_digits_stay_put():
+    from orchid.viewer.app import _reading_spans
     from orchid.viewer.rail import Reading
 
-    group = _group("Now", [("Vsd", Reading("-3.50", "mV", "\u20077/41")), ("Vgt", Reading("-0.78", "V", " 12/101")),
-                           ("Bfield", Reading("1.0", "T")), ("waiting", "—")]).to_plotly_json()
-    assert group["props"]["className"] == "lp-readings"
-    rows = group["props"]["children"][1:]
-    parts = [[c.className for c in row.children[1].children] for row in rows[:3]]
-    assert parts == [["lp-reading-sign", "lp-reading-num", "lp-reading-unit", "lp-reading-count"]] * 3    # always four columns
-    assert [c.children for c in rows[2].children[1].children] == ["", "1.0", "T", ""]                      # empty sign and count
-    assert _group("Measurement", [("Name", "scan")]).to_plotly_json()["props"].get("className") is None
-
-
-def right_post(app, preference=None, width=1600):
-    return call(app, "lp-body", [("lp-right-pref", "data", preference), ("lp-win-width", "data", width)])
-
-
-def test_the_right_rail_folds_like_the_left_one():
-    app, _ = app_with_run()
-    layout = json.dumps(app.server.test_client().get("/_dash-layout").get_json())
-    assert layout.index('"id": "lp-right-toggle"') < layout.index('"id": "lp-rail-live"') < layout.index('"id": "lp-rail"')  # its first child
-    wide, narrow = right_post(app, width=1600), right_post(app, width=900)
-    assert wide["lp-body"] == {"className": "lp-body"} and narrow["lp-body"] == {"className": "lp-body lp-right-collapsed"}
-    assert wide["lp-right-toggle"]["children"]["props"]["className"] == "lp-icon lp-icon-expand"      # » folds it right
-    assert narrow["lp-right-toggle"]["children"]["props"]["className"] == "lp-icon lp-icon-collapse"  # « brings it back
-    assert right_post(app, "open", 900)["lp-body"]["className"] == "lp-body"
-    assert right_post(app, "collapsed", 1600)["lp-body"]["className"] == "lp-body lp-right-collapsed"
-
-
-def test_the_right_toggle_flips_and_remembers():
-    app, _ = app_with_run()
-
-    def toggle(clicks, preference=None, width=1600):
-        return call(app, "lp-right-pref", [("lp-right-toggle", "n_clicks", clicks)],
-                    [("lp-right-pref", "data", preference), ("lp-win-width", "data", width)])
-
-    assert toggle(1) == {"lp-right-pref": {"data": "collapsed"}} and toggle(1, None, 900) == {"lp-right-pref": {"data": "open"}}
-    assert toggle(1, "collapsed") == {"lp-right-pref": {"data": "open"}} and toggle(0) == {}
+    spans = [c.to_plotly_json()["props"] for c in _reading_spans(Reading("\u2007\u22123.50", "mV", "\u20077/41"))]
+    assert [s["className"] for s in spans] == ["lp-reading-num", "lp-reading-unit", "lp-reading-count"]
+    number = [c.to_plotly_json()["props"] for c in spans[0]["children"]]
+    assert [n["children"] for n in number] == ["\u2007", "\u2212", "3.50"] and number[1]["className"] == "lp-reading-sign"
+    assert [c.to_plotly_json()["props"]["className"] for c in _reading_spans("—")] == ["lp-reading-num"]
 
 
 def test_the_appearance_menu_closes_when_you_turn_elsewhere():
@@ -786,8 +832,9 @@ def test_the_plot_list_names_each_plot_and_says_what_it_is():
     app.orchid_state.add("line", "s", "axis:x")
     response = call(app, "lp-plots", [("lp-poll", "n_intervals", 1), ("lp-tick", "data", 0)], [("lp-structure", "data", "idle")])
     text = text_of(response["lp-plot-list"]["children"])
-    assert "s (A)" in text and "Heatmap · y × x" in text and "Line · x" in text
-    assert text.count("lp-edit-l") == 2 and text.count("lp-remove-l") == 2
+    assert "S map" in text and "Line cut" in text and "Heatmap · y × x" in text and "Line · x" in text
+    assert "lp-edit" not in text and "lp-remove" not in text                       # editing is on the card
+    assert text.count('"data-target"') == 2 and pattern_key("lp-card", "heatmap:s").replace('"', '\\"') in text
 
 
 def test_an_empty_plot_list_says_so():
@@ -797,16 +844,6 @@ def test_an_empty_plot_list_says_so():
         state.remove(panel.id)
     response = call(app, "lp-plots", [("lp-poll", "n_intervals", 1), ("lp-tick", "data", 0)], [("lp-structure", "data", "idle")])
     assert "No plots yet." in text_of(response["lp-plot-list"]["children"])
-
-
-def test_the_list_buttons_edit_and_remove_like_the_buttons_on_the_plots():
-    app, _ = app_with_run()
-    state = app.orchid_state
-    target = state.panels[0].id
-    draft, _ = act(app, ({"type": "lp-edit-l", "index": target}, "n_clicks"), values=1)
-    assert draft["target"] == target and draft["kind"] == "heatmap"
-    _, tick = act(app, ({"type": "lp-remove-l", "index": target}, "n_clicks"), values=1)
-    assert state.panels == [] and tick == 1
 
 
 def test_the_small_plus_of_the_collapsed_rail_adds_a_plot():
@@ -840,18 +877,29 @@ def layout_of(app):
 def test_the_first_page_already_shows_the_right_cards():
     sweep, _ = app_with_run()
     layout = layout_of(sweep)
-    assert find_component(layout, "lp-rail-events")["className"] == "lp-rail-card lp-events-card vev-hidden"
+    assert find_component(layout, "lp-rail-events")["className"] == "ov-card lp-events-card vev-hidden"
     text = json.dumps(layout, ensure_ascii=False)
-    assert '"data-card": "schema"' in text and '"data-folded": "true"' in text                    # Schema starts folded
-    assert text.index('"Now"') < text.index('"Schema"') < text.index('"Events"')
+    assert '"Run info"' in text and "ov-runinfo" in text                                     # Run info, folded (no open)
+    assert '"open": true' not in json.dumps(find_component(layout, "lp-rail-static"))
+    assert text.index('"Plots"') < text.index('"Run info"') < text.index('"Events"')
     monitor, _ = monitor_app()
     layout = layout_of(monitor)
-    assert find_component(layout, "lp-rail-events")["className"] == "lp-rail-card lp-events-card"
+    assert find_component(layout, "lp-rail-events")["className"] == "ov-card lp-events-card"
     events = json.dumps(find_component(layout, "lp-rail-events"))
     assert '"data-card": "events"' in events and '"data-folded"' not in events                     # Events starts open
 
 
-def test_the_first_page_without_a_run_has_no_rail():
+def test_the_first_page_without_a_run_has_no_now_strip_and_no_events():
     layout = layout_of(create_app(FakeClient("disconnected")))
-    assert find_component(layout, "lp-rail")["className"] == ""
-    assert find_component(layout, "lp-rail-events")["className"] == "lp-rail-card lp-events-card vev-hidden"
+    assert find_component(layout, "lp-now")["className"] == "lp-now vev-hidden"
+    assert find_component(layout, "lp-rail-events")["className"] == "ov-card lp-events-card vev-hidden"
+
+
+def test_the_first_page_has_the_cards_in_their_places_already():
+    app, _ = app_with_run()
+    app.orchid_state.add("line", "s", "axis:x")
+    layout = layout_of(app)
+    assert find_component(layout, "lp-plots")["style"]["--ov-rows"] == "2"
+    assert find_component(layout, {"type": "lp-card", "index": "heatmap:s"})["style"] == {"gridRow": "1 / 3", "gridColumn": "1 / 5"}
+    slots = find_component(layout, "lp-slots")["children"]
+    assert len(slots) == 1 and slots[0]["props"]["className"] == "ov-slot-empty"          # Main + 2 right has 3 slots

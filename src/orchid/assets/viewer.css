@@ -34,23 +34,28 @@
 #lp-root input[type="checkbox"], #lp-root input[type="radio"] { accent-color: var(--accent); }
 #lp-root.theme-console { color-scheme: dark; }            /* native boxes and scrollbars dark on the dark theme */
 
-.lp-main { display: flex; flex-direction: column; height: calc(100vh - var(--d-header)); min-width: 0; }
-.lp-main .lp-body { flex: 1 1 auto; height: auto; min-height: 0; }
-
-/* several panels: a grid that fills the window, scrolling when the panels get too small */
-.lp-plots-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
-  grid-auto-rows: minmax(400px, 1fr);
-  gap: var(--d-gap);
-  overflow: auto;
-  min-width: 0;
-  min-height: 0;
+/* ───────────────────── Page: header, then a sidebar and the main column (they wrap on a narrow window) ───────── */
+.lp-main { min-width: 0; }
+.lp-main .lp-body {
+  display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--d-gap); padding: var(--d-gap) var(--d-pad) var(--d-pad);
+  height: auto;                    /* liveplot.css fixes the plotter's body to the window; here the page grows below it */
 }
-.lp-plots-grid .lp-panel { flex: none; min-height: 0; }
+.lp-center { flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: var(--d-gap); }
 
+/* the plot grid: six columns that every layout's fractions divide (arrangements.py); the slot rows share the window's
+   height (--ov-avail, set by viewer.js), plots beyond the slots get rows of --ov-extra-h below, where the page scrolls */
+.lp-plots-grid {
+  /* with plots beyond the slots (--ov-more: 1) the slots leave room for the "more below" line and the top of the
+     next cards, so the page shows there is more (as in docs/redesign/mockup-single-overflow.png) */
+  --ov-row: calc((var(--ov-avail, 70vh) - var(--ov-more, 0) * var(--ov-peek) - (var(--ov-rows, 2) - 1) * var(--d-gap)) / var(--ov-rows, 2));
+  --ov-peek: 120px;
+  --ov-extra-h: 420px;
+  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--d-gap); min-width: 0;
+}
+.lp-plots-grid .ov-plot { min-height: 0; min-width: 0; }
+.lp-slots { display: contents; }
 .lp-empty {
-  grid-column: 1 / -1;
+  grid-column: 1 / -1; min-height: 360px;
   display: flex; align-items: center; justify-content: center;
   color: var(--ink-faint); font-size: 13px; text-wrap: pretty; text-align: center;
   border: 1px dashed var(--hairline); border-radius: var(--radius);
@@ -96,15 +101,6 @@
 .lp-builder-error { margin-top: 10px; color: var(--err); font-size: 12px; }
 .lp-builder-note { color: var(--ink-mute); font-size: 12px; }
 
-/* ───────────────────── Slice controls under a plot ─────────────── */
-.lp-slice { display: flex; align-items: center; gap: 12px; padding: 6px 4px 0; font-size: 11px; color: var(--ink-mute); }
-.lp-slice-name { min-width: 52px; font-family: var(--mono); color: var(--ink); }
-.lp-slice-follow-label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; padding: 6px 4px; margin: -6px -4px; }
-.lp-slice-follow-label input { accent-color: var(--accent); }
-.lp-slice-slider { flex: 1 1 auto; min-width: 80px; }
-.lp-panel .lp-graph { flex: 1 1 0; }
-.lp-slice-slider.lp-following { visibility: hidden; }
-
 /* ───────────────────── Progress bar and Stop ───────────────────── */
 .lp-progress { height: 3px; background: var(--hairline); flex: 0 0 3px; }
 .lp-progress-fill {
@@ -118,20 +114,36 @@
 .lp-btn:disabled:hover { border-color: var(--hairline); }
 .lp-btn-stop:disabled:not(.lp-btn-stop-done) { border-color: var(--hairline); color: var(--ink-mute); }
 
-/* ───────────────────── Rail: the Now, Schema and Events cards ────────── */
-.lp-rail { min-height: 0; min-width: 0; }
-.lp-rail-live { display: flex; flex-direction: column; gap: 14px; }
-.lp-rail-live:empty { display: none; }
-.lp-rail-sub { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 0; padding-bottom: 2px; }
-.lp-readings > .lp-rail-sub, .lp-readings > .lp-rail-note { grid-column: 1 / -1; }
-.lp-rail-note { font-size: 11px; color: var(--ink-faint); }
-.lp-rail-static { display: flex; flex-direction: column; gap: 16px; }
-.lp-rail-static .lp-kv-k { max-width: 42%; text-transform: none; letter-spacing: 0; }
-.lp-rail-static .lp-kv-v { white-space: normal; word-break: break-word; font-size: 11px; }
-.lp-rail-static .lp-group-head { border-bottom-color: var(--hairline); }        /* sections inside the card, not cards */
-/* the readout choice: opened by Choose in the Readouts label */
-.lp-rail-choose { padding-top: 2px; }
+/* ───────────────────── Now strip: live values above the plots ────────── */
+.lp-now {
+  position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: 10px 24px; padding: 12px 16px;
+  background: var(--panel); border: 1px solid var(--panel-border); border-radius: var(--radius);
+}
+.lp-now-values { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px 28px; min-width: 0; }
+.lp-now-values:empty { display: none; }
+.lp-now-group { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px 28px; padding-left: 24px; border-left: 1px solid var(--hairline); }
+.lp-now-values > .lp-now-group:first-child { padding-left: 0; border-left: 0; }
+.lp-now-item { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.lp-now-label { font-size: 11px; color: var(--ink-mute); white-space: nowrap; }
+.lp-now-value { font-size: 18px; line-height: 1.2; color: var(--ink); font-family: var(--mono); }
+.lp-now-value .lp-reading-unit { font-size: 13px; min-width: 0; margin-left: 0.3ch; }
+.lp-now-value .lp-reading-count { font-size: 12px; color: var(--ink-faint); margin-left: 0.8ch; }
+.lp-now-value .lp-dir-chip { margin-left: 10px; align-self: center; }
+.lp-now-choose { align-self: flex-end; margin-bottom: 4px; font-size: 11px; }
+.lp-spark { display: block; width: 160px; height: 28px; background: var(--accent);
+  -webkit-mask: var(--lp-spark) center / 100% 100% no-repeat; mask: var(--lp-spark) center / 100% 100% no-repeat; }
+.lp-now-status { margin-left: auto; font-size: 11px; color: var(--ink-mute); white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+.lp-now-status:empty { display: none; }
+.lp-now-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--live); }
+.lp-now-status.lp-now-stalled { color: var(--warn); }
+.lp-now-status.lp-now-stalled::before { background: var(--warn); }
+/* the readout choice: a small popover opened by Choose */
+.lp-rail-choose {
+  position: absolute; z-index: 40; top: calc(100% + 6px); left: 16px; padding: 10px 12px; min-width: 160px;
+  background: var(--panel); border: 1px solid var(--hairline); border-radius: var(--radius); box-shadow: 0 12px 36px rgba(0, 0, 0, .10);
+}
 .lp-rail-choose[data-open="false"], .lp-rail-choose:empty { display: none; }
+.lp-rail-note { font-size: 11px; color: var(--ink-faint); }
 .lp-rail-show { display: flex; flex-direction: column; gap: 6px; }
 .lp-rail-show-label { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink); cursor: pointer; }
 .lp-rail-show-label input { accent-color: var(--accent); }
@@ -208,42 +220,132 @@
 .vev-help { padding: 7px 12px; border-top: 1px solid var(--hairline); font-size: 10px; color: var(--ink-faint); font-family: var(--mono); display: flex; justify-content: space-between; }
 
 /* the strip's markers are clickable */
-.lp-graph .scatterlayer .points path { cursor: pointer; }
+.ov-figure .scatterlayer .points path { cursor: pointer; }
 
-/* ───────────────────── Left rail: plots, the builder form, layout ───────────────────── */
-.lp-main .lp-body { display: grid; grid-template-columns: auto minmax(0, 1fr); }
-.lp-main .lp-body:has(.lp-rail) { grid-template-columns: auto minmax(0, 1fr) var(--d-rail); }
-#lp-rail:not(.lp-rail) { display: none; }
-
+/* ───────────────────── Sidebar: Runs, Plots, Run info, Events (docs/redesign/orchid-redesign.css) ───────────── */
+/* a column that scrolls on its own and stays in view, so the plots can fill the window; « folds it to a strip */
 .lp-left {
-  width: 250px; min-height: 0; min-width: 0; position: relative;
-  background: var(--panel); border: 1px solid var(--panel-border); border-radius: var(--radius);
-  padding: 12px; display: flex; flex-direction: column; gap: 16px; overflow-x: hidden; overflow-y: auto;
+  flex: 1 1 248px; max-width: 280px; min-width: 240px; position: sticky; top: var(--d-gap);
+  max-height: calc(100vh - 2 * var(--d-gap)); min-height: 0;
+  display: flex; flex-direction: column; gap: 8px; overflow-x: hidden; overflow-y: auto;
 }
-.theme-vitsoe .lp-left { border: none; border-right: 1px solid var(--hairline); padding: 0 20px 0 0; }
-.lp-left-body { display: flex; flex-direction: column; gap: 18px; padding-top: 4px; }
-.lp-left-toggle, .lp-left-mini {
-  appearance: none; cursor: pointer; border: 1px solid var(--hairline); background: transparent; color: var(--ink-mute);
-  border-radius: var(--radius); font-size: 13px; line-height: 1; padding: 4px 8px;
+.lp-left-body { display: flex; flex-direction: column; gap: var(--d-gap); flex: 1 0 auto; }
+.ov-sidebar-bar { display: flex; justify-content: flex-end; margin: -6px -6px -2px 0; }     /* the icon's edge on the cards' edge */
+.lp-left-mini { display: none; }
+.lp-left-collapsed {
+  flex: 0 0 44px; min-width: 0; max-width: 44px; padding: 6px; gap: 8px; align-items: stretch; overflow: hidden;
+  background: var(--panel); border: 1px solid var(--panel-border); border-radius: var(--card-radius);
 }
-.lp-left-toggle:hover, .lp-left-mini:hover { border-color: var(--ink-mute); color: var(--ink); }
-.lp-left-toggle { align-self: flex-end; }
-.lp-left-mini { display: none; font-size: 16px; padding: 4px 0; width: 100%; }
-.lp-left-collapsed { width: 44px; padding: 8px 6px; align-items: stretch; overflow: hidden; gap: 8px; }
+.lp-left-collapsed .ov-sidebar-bar { margin: 0; justify-content: center; }
 .lp-left-collapsed .lp-left-body { display: none; }
-.lp-left-collapsed .lp-left-mini { display: block; }
-.lp-left-collapsed .lp-left-toggle { align-self: stretch; padding: 4px 0; }
+.lp-left-collapsed .lp-left-mini {
+  display: flex; align-items: center; justify-content: center; height: 32px; padding: 0; border: 0; border-radius: 6px;
+  background: transparent; color: var(--ink-mute); cursor: pointer;
+}
+.lp-left-collapsed .lp-left-mini:hover { background: var(--chip); color: var(--ink); }
+.lp-left-mini .lp-icon, .lp-left-toggle .lp-icon { width: 14px; height: 14px; }
 
-.lp-left-section { display: flex; flex-direction: column; gap: 10px; }
-.lp-left-section .lp-group-head { margin-bottom: 0; }
-.lp-left-add, .lp-left-reset { width: 100%; }
-.lp-plot-list { display: flex; flex-direction: column; }
-.lp-plotlist-item { display: flex; align-items: center; gap: 8px; padding: 9px 0; border-bottom: 1px solid var(--hairline); }
-.lp-plotlist-text { flex: 1 1 auto; min-width: 0; }
-.lp-plotlist-title { font-size: 12px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lp-plotlist-sub { font-family: var(--mono); font-size: 10px; color: var(--ink-faint); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* a sidebar card: title 13 px semibold, its note or button on the right; no rule under the title */
+.ov-card.ov-runs-card, .ov-card.ov-plots-card, .ov-card.lp-events-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.ov-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; }
+.ov-card-title { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.3; color: var(--ink); text-transform: none; letter-spacing: 0; }
+.ov-label { font-size: 11px; color: var(--ink-mute); text-transform: none; letter-spacing: 0; font-weight: 400; }
+.ov-num.ov-label { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.ov-note { margin: 0; font-size: 12px; line-height: 1.4; color: var(--ink-mute); text-wrap: pretty; }
+.ov-runs-card:has(.ov-runs:empty):has(.lp-runs-error:empty) { display: none; }   /* no earlier runs kept: no card */
 
-/* the add / edit form is a column in the rail */
+/* Runs: the shown run is a tinted block (dot, name, Keep run; then time · status · size in mono) */
+.ov-runs:empty, .lp-runs-error:empty { display: none; }
+.ov-runs { display: flex; flex-direction: column; gap: 10px; }
+.lp-runs-group { display: flex; flex-direction: column; gap: 4px; }
+.ov-runs-label { margin-top: 2px; }
+.lp-runs-clear { display: flex; justify-content: center; padding-top: 6px; font-size: 12px; }      /* acts on the kept runs above it */
+.ov-runs-count { text-align: center; }
+.ov-run-item {
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto;
+  column-gap: 8px; row-gap: 6px; margin: 0 -12px; padding: 10px 12px; border-radius: 8px; transition: background-color 150ms ease-out;
+}
+.ov-run-item:has(.lp-run-pick:hover) { background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.ov-run-item:has(.lp-run-pick[aria-pressed="true"]) { background: var(--accent-tint); }
+/* the name and the meta line are one button over the whole block; Keep run sits above it */
+.lp-run-pick {
+  grid-column: 1 / -1; grid-row: 1 / span 2; display: grid; grid-template-columns: subgrid; grid-template-rows: subgrid; min-width: 0;
+  padding: 0; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.lp-run-pick::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.lp-run-pick[aria-pressed="true"] { cursor: default; }
+#lp-root .ov-runs .lp-run-pick.lp-run-pick:focus-visible { outline: none; }      /* beats the global ring: the block draws it */
+#lp-root .lp-run-pick:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ov-run-item-top { grid-column: 1; grid-row: 1; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ov-run-item-name { font-size: 13px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lp-run-pick[aria-pressed="true"] .ov-run-item-name { font-weight: 600; }
+.ov-dot { width: 8px; height: 8px; flex: none; background: var(--live); }
+.ov-run-item-meta {
+  grid-column: 1 / -1; grid-row: 2; font: 400 11px/1.3 var(--mono); font-variant-numeric: tabular-nums; color: var(--ink-2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ov-run-item-action { grid-column: 2; grid-row: 1; align-self: center; position: relative; z-index: 1; }
+.ov-run-item:has(.lp-run-pick[aria-pressed="true"]) .lp-run-keep:not(.lp-run-kept) { background: var(--panel); }  /* a box on the tint */
+#lp-root .lp-run-keep { height: 30px; min-width: 56px; padding: 0 12px; font-size: 12px; text-transform: none; letter-spacing: 0; }
+#lp-root .lp-run-remove { min-width: 30px; padding: 0 8px; }
+.lp-run-keep::after { inset: -6px -3px; }                 /* rows are close: targets must not overlap the next row's */
+/* kept is a state, so it is quiet (accent text, no box); the box comes back under the pointer or the keyboard */
+.lp-run-kept { color: var(--accent-ink); border-color: transparent; }
+.lp-run-kept:hover, #lp-root .lp-run-kept:focus-visible { border-color: color-mix(in srgb, var(--accent) 45%, var(--hairline)); }
+.lp-run-kept .lp-icon { width: 10px; height: 10px; }
+.lp-runs-error { color: var(--err); }
+
+/* Plots: Add plot on the title row, then the list (a row scrolls to its card: glyph, name, what it is) */
+.lp-btn-add {
+  height: 30px; padding: 0 10px; font-size: 12px; font-weight: 600; text-transform: none; letter-spacing: 0;
+  color: var(--accent-ink); border-color: color-mix(in srgb, var(--ink) 18%, var(--panel)); background: var(--panel);
+}
+.lp-btn-add:hover { background: var(--chip); border-color: color-mix(in srgb, var(--ink) 18%, var(--panel)); }
+.ov-plotlist { display: flex; flex-direction: column; margin-top: 4px; }
+.ov-plotlist-item {
+  appearance: none; display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 0; margin: 0;
+  background: none; border: 0; border-top: 1px solid var(--hairline); border-radius: 0;
+  font: inherit; color: inherit; text-align: left; cursor: pointer;
+}
+.ov-plotlist-item:hover .ov-plotlist-name { color: var(--accent-ink); }
+.ov-plotlist-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ov-plotlist-name { font-size: 13px; font-weight: 500; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color 150ms ease-out; }
+.ov-plotlist-sub { font-size: 11px; color: var(--ink-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* type glyphs: a colour-map square for a heatmap, a trace, three waves in the sweep ramp's colours */
+.ov-plotlist-glyph { width: 28px; height: 28px; flex: none; border-radius: 6px; background: var(--chip); color: var(--ink); display: grid; place-items: center; }
+.ov-plotlist-glyph[data-kind="heatmap"] { background: linear-gradient(135deg, var(--sweep-0), var(--accent) 50%, var(--sweep-2) 80%, var(--sweep-3)); }
+.ov-plotlist-glyph .lp-icon { width: 16px; height: 16px; }
+.ov-plotlist-glyph[data-kind="sweeps"] { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
+.ov-glyph-wave {
+  display: block; width: 18px; height: 4px;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 4' fill='none' stroke='black' stroke-width='1.4' stroke-linejoin='round'%3E%3Cpath d='M0 3l4.5-2 4.5 2 4.5-2 4.5 2'/%3E%3C/svg%3E") center / 18px 4px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 4' fill='none' stroke='black' stroke-width='1.4' stroke-linejoin='round'%3E%3Cpath d='M0 3l4.5-2 4.5 2 4.5-2 4.5 2'/%3E%3C/svg%3E") center / 18px 4px no-repeat;
+}
+.ov-glyph-wave:nth-child(1) { background: var(--sweep-3); }
+.ov-glyph-wave:nth-child(2) { background: var(--sweep-1); }
+.ov-glyph-wave:nth-child(3) { background: var(--sweep-0); }
+
+/* Run info: a summary (title, mono one-liner, a chevron that turns up when open), then the schema */
+.ov-runinfo { padding: 0 16px; }
+.ov-runinfo > summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 12px 0; cursor: pointer; }
+.ov-runinfo > summary::-webkit-details-marker { display: none; }
+.ov-runinfo > summary::marker { content: ""; }
+.ov-runinfo-sum { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.ov-runinfo-sum > .ov-num { font-size: 11px; line-height: 1.2; color: var(--ink-mute); }
+.ov-runinfo > summary > .lp-icon-chevron { width: 12px; height: 12px; color: var(--ink-mute); transition: transform 150ms ease-out; }
+.ov-runinfo[open] > summary > .lp-icon-chevron { transform: rotate(180deg); }
+.ov-runinfo-body { display: flex; flex-direction: column; gap: 12px; padding-bottom: 12px; }
+.ov-kv-group > .ov-label { padding-bottom: 4px; }
+.ov-kv { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--hairline); font-size: 12px; }
+.ov-kv > :first-child { color: var(--ink-mute); flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-kv > :last-child { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 11px; text-align: right; word-break: break-word; }
+
+/* Vitsoe: no card boxes in the sidebar, hairlines between the sections instead */
+.theme-vitsoe .lp-left .ov-card { background: none; border: none; border-radius: 0; padding-inline: 0; }
+.theme-vitsoe .lp-left-body > .ov-card + .ov-card { border-top: 1px solid var(--hairline); }
+.theme-vitsoe .ov-run-item { margin-inline: 0; }
+
+/* the add / edit form is a column in the sidebar */
 .lp-left .lp-builder, .lp-left .lp-builder:empty { margin: 0; }
 /* in the rail the form is a section, not a card in a card: no nested corners, no doubled border */
 .lp-left .lp-builder-card { padding: 12px 0; border: none; border-radius: 0; border-block: 1px solid var(--hairline); background: none; }
@@ -258,9 +360,6 @@
 /* numbers in plots (ticks, slider titles, hover) keep their width as they change */
 .js-plotly-plot .main-svg text { font-variant-numeric: tabular-nums !important; }   /* Plotly writes an inline font-variant: normal */
 
-/* the leftward rail toggle: a 40 px target around the small button */
-.lp-left-toggle { position: relative; }
-.lp-left-toggle::after { content: ""; position: absolute; inset: -9px -8px; }
 
 /* icons: one SVG each, drawn as a mask and coloured by currentColor (stroke matches the 600 weight of the labels) */
 .lp-icon {
@@ -277,9 +376,6 @@
 .lp-icon-chevron { --lp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E"); }
 .lp-icon-check { --lp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E"); }
 .lp-btn:has(.lp-icon) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
-.lp-left-toggle { display: inline-flex; align-items: center; justify-content: center; }
-.lp-left-collapsed .lp-left-mini { display: flex; align-items: center; justify-content: center; }   /* hidden while the rail is open */
-.lp-left-mini .lp-icon { width: 14px; height: 14px; }
 
 /* focus: one themed ring on everything the keyboard reaches, shown at once (no transition) */
 #lp-root :is(button, summary, a[href], input:not(.lp-sr-radio):not(.vev-seg-radio), select, textarea, [tabindex]):focus-visible {
@@ -290,7 +386,6 @@
 /* touch screens: 44 px targets for the small buttons (the plot-list rows are 47 px apart) */
 @media (pointer: coarse) {
   .lp-btn-sm::after { inset: -13px -3px; }
-  .lp-left-toggle::after { inset: -11px -7px; }
 }
 
 /* undo after removing a plot */
@@ -313,140 +408,24 @@
 .lp-reading-unit { display: inline-block; min-width: 3ch; margin-left: 0.5ch; text-align: left; color: var(--ink-mute); }
 .lp-reading-count { margin-left: 1ch; color: var(--ink-faint); text-align: right; }
 .lp-reading-count:empty { margin-left: 0; }
-/* a group of readings is one grid, its rows sharing the columns, so the numbers of all rows end at the same x
-   (counts like 7/41 and 12/101, or units like mV and MHz, would otherwise push them apart) */
-.lp-readings { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto auto; }
-.lp-readings > .lp-group-head { grid-column: 1 / -1; }
-.lp-readings > .lp-kv { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; column-gap: 0; }
-.lp-readings > .lp-kv > .lp-kv-k { margin-right: 12px; }
-.lp-readings .lp-reading { display: contents; }
-.lp-readings .lp-reading-sign:empty { width: auto; }
-.lp-readings .lp-kv-v:not(.lp-reading) { grid-column: 2 / -1; }                 /* a dash before the first point */
-
-/* ───────────────────── Right rail: folds to a strip on the right, like the left rail ───────── */
-.lp-rail { position: relative; }
-.lp-body:not(.lp-right-collapsed) .lp-right-toggle {
-  position: absolute; top: 7px; right: 6px; z-index: 1; padding: 4px 6px;     /* icon edge on the Now card's 12 px content edge */
-  border-color: transparent; transition: background-color 150ms ease-out, color 150ms ease-out;
-}
-.lp-body:not(.lp-right-collapsed) .lp-right-toggle:hover { border-color: transparent; background: color-mix(in srgb, var(--ink) 6%, transparent); }
-.theme-vitsoe .lp-body:not(.lp-right-collapsed) .lp-right-toggle { top: -4px; right: 0; padding-right: 0; }
-/* open, the rail is the column its cards stack in (like the left rail); folded, it is one 44 px strip */
-.lp-body:not(.lp-right-collapsed) .lp-rail { background: none; border: none; padding: 0; gap: var(--d-gap); overflow-y: auto; }
-.theme-vitsoe .lp-body:not(.lp-right-collapsed) .lp-rail { border-left: 1px solid var(--hairline); padding: 0 0 0 20px; }
-.lp-rail-card {
-  display: flex; flex-direction: column; gap: 12px; flex: none;
-  background: var(--panel); border: 1px solid var(--panel-border); border-radius: var(--radius); padding: 12px;
-}
-.lp-events-card { flex: 1 1 auto; min-height: 260px; }              /* the log takes the room left; its list scrolls */
-.lp-events-card[data-folded] { flex: none; min-height: 0; }
-.lp-rail-card > .lp-group-head { margin-bottom: 0; }
-.theme-vitsoe .lp-rail-card { background: none; border: none; border-radius: 0; padding: 0; }
-.theme-vitsoe .lp-rail-card + .lp-rail-card { border-top: 1px solid var(--hairline); padding-top: 18px; }
-.theme-vitsoe .vev-panel { margin: -4px 0 0; }
 /* a card that folds: its whole title row is the button; folded, only the title row is left */
 .lp-card-fold {
-  appearance: none; width: 100%; background: none; border: 0; border-bottom: 1px solid var(--ink); border-radius: 0;
-  padding: 0 0 6px; font: inherit; color: inherit; text-align: left; cursor: pointer;
+  appearance: none; width: 100%; background: none; border: 0; border-radius: 0; padding: 0;
+  font: inherit; color: inherit; text-align: left; cursor: pointer;
 }
 .lp-card-fold-right { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-faint); }
 .lp-card-fold .lp-icon-chevron { width: 10px; height: 10px; transition: transform 150ms ease-out; }
 .lp-card-fold[aria-expanded="false"] .lp-icon-chevron { transform: rotate(-90deg); }
 .lp-card-fold:hover .lp-card-fold-right { color: var(--ink); }
 [data-card][data-folded] > .lp-card-body { display: none; }
-[data-card][data-folded] > .lp-card-fold { border-bottom-color: transparent; padding-bottom: 0; }
-.lp-plots-body { display: flex; flex-direction: column; gap: 16px; }
-.lp-plots-card[data-folded] { flex: none; }
-.lp-left-card > .lp-group-head { margin-bottom: 0; }
-/* room for it in the Now card's title row */
-.lp-now-card > .lp-group-head { padding-right: 32px; }
-.lp-main .lp-body.lp-right-collapsed:has(.lp-rail) { grid-template-columns: auto minmax(0, 1fr) auto; }
-.lp-right-collapsed .lp-rail { width: 44px; padding: 8px 6px; gap: 8px; }
-.lp-right-collapsed .lp-rail > :not(.lp-right-toggle) { display: none !important; }
-.lp-right-collapsed .lp-right-toggle { align-self: stretch; padding: 4px 0; display: flex; align-items: center; justify-content: center; }
-.theme-vitsoe .lp-right-collapsed .lp-rail { padding: 0 0 0 8px; }
+.lp-events-card { min-height: 0; }
+.theme-vitsoe .vev-panel { margin: -4px 0 0; }
 
 /* small buttons (Edit, ×, Keep, Undo, Back to live) take half the theme's radius: they are small, so the full radius
    reads as a pill, and rows built around them stay modest */
 #lp-root { --lp-btn-sm-radius: calc(var(--radius) / 2); }
 #lp-root .lp-btn-sm { border-radius: var(--lp-btn-sm-radius); }
 
-/* ───────────────────── Earlier runs: the Runs card and the "viewing an earlier run" line ───────── */
-/* the left rail holds two cards (Runs, Plots); the rail itself is only the column they stack in */
-.lp-left:not(.lp-left-collapsed) { background: none; border: none; padding: 0; overflow-y: auto; }
-.lp-left:not(.lp-left-collapsed) .lp-left-body { gap: var(--d-gap); padding-top: 0; flex: 1 0 auto; }
-.lp-left-card {
-  display: flex; flex-direction: column; gap: 16px; flex: none;
-  background: var(--panel); border: 1px solid var(--panel-border); border-radius: var(--radius); padding: 12px;
-}
-.lp-plots-card { flex: 1 0 auto; }                       /* reaches the bottom of the column, like the plots */
-/* the rail toggle sits in the first card's title row */
-.lp-left:not(.lp-left-collapsed) .lp-left-toggle {
-  position: absolute; top: 7px; right: 6px; z-index: 1; padding: 4px 6px;      /* icon edge on the card's 12 px content edge */
-  border-color: transparent; transition: background-color 150ms ease-out, color 150ms ease-out;
-}
-.lp-left:not(.lp-left-collapsed) .lp-left-toggle:hover { border-color: transparent; background: color-mix(in srgb, var(--ink) 6%, transparent); }
-.lp-left-card:first-child > .lp-group-head, .lp-runs-card:has(.lp-runs:empty):has(.lp-runs-error:empty) + .lp-plots-card .lp-group-head:first-child { padding-right: 36px; }
-.lp-runs-card:has(.lp-runs:empty):has(.lp-runs-error:empty) { display: none; }
-.lp-runs-card:has(.lp-runs:empty):has(.lp-runs-error:empty) + .lp-plots-card .lp-plots-for { display: none; }   /* only the live run: nothing to tell apart */
-.theme-vitsoe .lp-left:not(.lp-left-collapsed) { border-right: 1px solid var(--hairline); padding: 0 20px 0 8px; }   /* 8 px: room for the rows' tint */
-.theme-vitsoe .lp-left-card { background: none; border: none; border-radius: 0; padding: 0; }
-.theme-vitsoe .lp-left-card + .lp-left-card { border-top: 1px solid var(--hairline); padding-top: 18px; }
-.theme-vitsoe .lp-left:not(.lp-left-collapsed) .lp-left-toggle { top: -4px; right: 14px; }
-.lp-plots-for { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-.lp-runs:empty, .lp-runs-error:empty { display: none; }
-.lp-runs { display: flex; flex-direction: column; gap: 12px; margin-top: -6px; }
-.lp-runs-group { display: flex; flex-direction: column; gap: 2px; }
-.lp-runs-label { margin-bottom: 0; padding-bottom: 2px; }
-.lp-runs-clear { display: flex; justify-content: center; padding-top: 6px; font-size: 11px; }      /* acts on the kept runs above it */
-.lp-runs-total {
-  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 8px; margin-top: -4px;
-  font-family: var(--mono); font-size: 10px; color: var(--ink-faint);
-}
-.lp-runs-total > span { white-space: nowrap; }             /* a narrow rail moves the memory to its own line, never splits a phrase */
-.lp-runs-total > span:last-child { margin-left: auto; }
-.lp-runs-total, .lp-run-sub, .lp-run-size { font-variant-numeric: tabular-nums; }
-/* a row is a 2 x 2 grid: name | Keep over time · status | size, so the second lines share a baseline. The name and
-   the time are one button; its ::after stretches over the whole row (Keep sits above it). The shown run is tinted and
-   bold. Keep sits 6 px from the row's top and right edges, so the row's corners are concentric with Keep's: a small
-   button's radius (half the theme's) plus 6 px (square themes stay square). */
-.lp-run {
-  --lp-run-pad: 6px;
-  --lp-run-radius: calc(var(--lp-btn-sm-radius) + min(var(--radius), 1px) * 6);      /* + the 6 px pad; 0 stays 0 */
-  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto;
-  column-gap: 8px; row-gap: 3px; margin: 0 calc(-1 * var(--lp-run-pad)); padding: var(--lp-run-pad);
-  border-radius: var(--lp-run-radius); transition: background-color 150ms ease-out;
-}
-.lp-run:has(.lp-run-pick:hover) { background: color-mix(in srgb, var(--ink) 4%, transparent); }
-.lp-run:has(.lp-run-pick[aria-pressed="true"]) { background: color-mix(in srgb, var(--accent) 9%, transparent); }
-.lp-run-pick {
-  grid-column: 1; grid-row: 1 / span 2; display: grid; grid-template-rows: subgrid; justify-items: start; min-width: 0;
-  padding: 0; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer;
-}
-.lp-run-pick::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
-.lp-run-pick[aria-pressed="true"] { cursor: default; }
-#lp-root .lp-runs .lp-run-pick.lp-run-pick:focus-visible { outline: none; }      /* beats the global ring: the row draws it */
-#lp-root .lp-run-pick:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--lp-run-radius); }
-.lp-run-line { display: flex; align-items: center; gap: 6px; max-width: 100%; align-self: center; }
-.lp-run-title { font-size: 12px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lp-run-pick[aria-pressed="true"] .lp-run-title { font-weight: 600; }
-.lp-run-dot { width: 6px; height: 6px; flex: none; }
-.lp-run-sub, .lp-run-size { font-family: var(--mono); font-size: 10px; line-height: 1.3; color: var(--ink-faint); white-space: nowrap; }
-.lp-run-sub { overflow: hidden; text-overflow: ellipsis; max-width: 100%; word-spacing: -0.15em; }   /* mono spaces around "·" are a full character wide */
-.lp-run-side {
-  grid-column: 2; grid-row: 1 / span 2; display: grid; grid-template-rows: subgrid; justify-items: end;
-  position: relative; z-index: 1; pointer-events: none;              /* above the row's click area; only Keep takes clicks */
-}
-.lp-run-side .lp-run-keep { pointer-events: auto; align-self: center; }
-.lp-run:has(.lp-run-pick[aria-pressed="true"]) .lp-run-keep:not(.lp-run-kept) { background: var(--panel); }   /* the hairline alone vanishes on the tint */
-.lp-run-size:empty { display: none; }
-.lp-run-keep::after { inset: -6px -3px; }                 /* rows are close: targets must not overlap the next row's */
-/* kept is a state, so it is quiet (accent text, no box); the box comes back under the pointer or the keyboard */
-.lp-run-kept { color: var(--accent); border-color: transparent; }
-.lp-run-kept:hover, #lp-root .lp-run-kept:focus-visible { border-color: color-mix(in srgb, var(--accent) 45%, var(--hairline)); }
-.lp-run-kept .lp-icon { width: 10px; height: 10px; }
-.lp-runs-error { color: var(--err); }
 /* Clear: a quiet text button beside the kept count */
 .lp-link-btn {
   position: relative; appearance: none; background: none; border: 0; padding: 0; cursor: pointer;
@@ -465,7 +444,7 @@
 /* which run this tab shows: a tag after the run's name, and Back to live in Stop's place (the header's height is fixed) */
 .lp-exp-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .lp-run-tag {
-  flex: none; font-family: var(--mono); font-size: 10px; font-variant-numeric: tabular-nums; color: var(--accent);
+  flex: none; font-family: var(--mono); font-size: 10px; font-variant-numeric: tabular-nums; color: var(--accent-ink);
   padding: 1px 6px; border-radius: var(--lp-btn-sm-radius); background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 .lp-btn-back { flex: none; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }   /* the run's name gives way first */
@@ -493,5 +472,158 @@
 .lp-flash { bottom: 72px; font-size: 12px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .lp-run, .lp-link-btn, .lp-left-toggle, .lp-right-toggle, .lp-progress-fill, .lp-card-fold .lp-icon-chevron { transition: none; }
+  .ov-run-item, .lp-link-btn, .ov-iconbtn, .lp-progress-fill, .lp-card-fold .lp-icon-chevron, .ov-plotlist-name,
+  .ov-runinfo > summary > .lp-icon-chevron { transition: none; }
 }
+
+/* ───────────────────── Plot toolbar and the layout picker ───────────── */
+.lp-plot-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 30px; }
+.lp-plot-count { font-size: 12px; color: var(--ink-mute); }
+.lp-layout-menu { position: relative; }
+.lp-layout-button { display: inline-flex; align-items: center; gap: 8px; list-style: none; background: var(--panel); text-transform: none; letter-spacing: 0; font-weight: 400; }
+.lp-layout-button::-webkit-details-marker { display: none; }
+.lp-layout-button::marker { content: ""; }
+.lp-layout-label b { font-weight: 600; }
+.lp-layout-panel {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 50; width: 252px; padding: 10px;
+  background: var(--panel); border: 1px solid var(--hairline); border-radius: var(--radius); box-shadow: 0 12px 36px rgba(0, 0, 0, .10);
+}
+.theme-console .lp-layout-panel, .theme-console .lp-rail-choose, .theme-console .lp-menu-panel { box-shadow: 0 12px 36px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .04); }
+.lp-layout-panel-head, .lp-layout-panel-foot { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--ink-mute); }
+.lp-layout-panel-head { margin-bottom: 8px; color: var(--ink); font-weight: 600; }
+.lp-layout-panel-head .lp-num { font-weight: 400; color: var(--ink-mute); }
+.lp-layout-panel-foot { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--hairline); }
+.lp-layout-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.lp-layout-item {
+  appearance: none; display: flex; align-items: center; justify-content: center; height: 46px; cursor: pointer;
+  background: var(--panel); border: 1px solid var(--hairline); border-radius: var(--radius); transition: border-color 150ms ease-out, background-color 150ms ease-out;
+}
+.lp-layout-item:hover { border-color: var(--ink-mute); }
+.lp-layout-item.lp-layout-on { border-color: var(--accent); background: var(--accent-soft); }
+/* a layout's icon: a rounded frame with its slots, the main one darker */
+.lp-layout-icon { display: inline-grid; gap: 2px; width: 36px; height: 24px; padding: 2px; border: 1.5px solid var(--ink-mute); border-radius: 4px; }
+.lp-layout-icon-sm { width: 22px; height: 15px; gap: 1.5px; padding: 1.5px; border-width: 1.2px; border-radius: 3px; }
+.lp-layout-slot { background: color-mix(in srgb, var(--ink-mute) 35%, transparent); border-radius: 1px; }
+.lp-layout-main { background: var(--ink-mute); }
+.lp-layout-on .lp-layout-icon { border-color: var(--accent); }
+.lp-layout-on .lp-layout-main { background: var(--accent); }
+.lp-layout-on .lp-layout-slot:not(.lp-layout-main) { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+
+/* ───────────────────── Plot cards (docs/redesign/orchid-redesign.css, "plot card") ───────────── */
+/* The mockup's roles on our themes: --border is --panel-border, --muted --ink-mute, --text-2 --ink-2, --hair
+   --hairline; --chip-soft, --dash and --axis are mixed from the theme's own colours (Theme roles, below). */
+.ov-card { background: var(--panel); border: 1px solid var(--panel-border); border-radius: var(--card-radius); min-width: 0; }
+.ov-plot { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px 12px; min-height: 0; }
+.ov-plot-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; }
+.ov-plot-titles { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.ov-plot-title { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.3; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ov-plot-sub { font-size: 12px; line-height: 1.35; color: var(--ink-mute); text-wrap: pretty; }
+/* the chip slot (a callback fills it): its chip sits in the head's row; a sweep legend wraps onto its own row under it */
+.ov-plot-chip { display: contents; }
+.ov-plot-head > .lp-menu { order: 2; }
+.ov-plot-head .ov-sweep-legend { order: 3; flex-basis: 100%; }
+.ov-chip { height: 24px; display: inline-flex; align-items: center; padding: 0 8px; border-radius: 6px; background: var(--chip); font: 400 11px/1 var(--mono); color: var(--ink-2); white-space: nowrap; }
+.ov-iconbtn { width: 32px; height: 32px; display: inline-grid; place-items: center; border: 0; border-radius: 6px; background: transparent; color: var(--ink-mute); cursor: pointer; transition: background-color 150ms ease-out, color 150ms ease-out; }
+.ov-iconbtn:hover, .lp-menu[open] > .ov-iconbtn { background: var(--chip); color: var(--ink); }
+.lp-menu { position: relative; flex: none; }
+.lp-menu > summary { list-style: none; }
+.lp-menu > summary::-webkit-details-marker { display: none; }
+.lp-menu > summary::marker { content: ""; }
+/* the line-cut selector: one row per slider (most plots have one) */
+.ov-controlbar { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; background: var(--chip-soft); border-radius: 8px; font-size: 12px; color: var(--ink-2); }
+.ov-control { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-height: 24px; }
+.ov-control-slider { flex: 1 1 140px; min-width: 100px; }
+.ov-num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.ov-control-value { min-width: 72px; font-weight: 500; color: var(--ink); }
+.ov-check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; color: var(--ink-2); }
+.ov-check input { width: 16px; height: 16px; margin: 0; }
+/* the dcc.Graph fills this, with style={"height": "100%"} */
+.ov-figure { flex: 1; min-height: 140px; position: relative; }
+.ov-figure .js-plotly-plot, .ov-figure .plot-container, .ov-figure .svg-container { width: 100% !important; height: 100% !important; }
+/* legend for multi-line plots coloured by the outer axis (§6b) */
+.ov-sweep-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; font: 400 11px/1 var(--mono); color: var(--ink-2); }
+.ov-sweep-legend > span { display: inline-flex; align-items: center; gap: 8px; }
+.ov-sweep-ramp { width: 110px; height: 8px; border-radius: 2px; }
+.ov-sweep-live { width: 18px; border-top: 2px solid var(--accent); }
+/* an empty slot, and the line over plots that do not fit the layout */
+.ov-slot-empty { display: grid; place-items: center; min-height: 0; border: 1.5px dashed var(--dash); border-radius: var(--card-radius); }
+.ov-overflow-divider { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--ink-2); }
+.ov-overflow-divider::before, .ov-overflow-divider::after { content: ""; flex: 1; border-top: 1px dashed var(--dash); }
+/* a card brought into view from the plot list */
+.ov-plot { transition: box-shadow 300ms ease-out; }
+.ov-plot-flash { box-shadow: 0 0 0 2px var(--accent); }
+@media (prefers-reduced-motion: reduce) { .ov-plot { transition: none; } }
+/* the ⋯ menu's panel */
+.lp-chip {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: var(--lp-btn-sm-radius);
+  background: var(--chip); color: var(--ink-mute); font-size: 11px; white-space: nowrap;
+}
+.lp-dir-chip { font-family: var(--font); font-size: 11px; }
+.lp-menu-panel {
+  position: absolute; top: calc(100% + 4px); right: 0; z-index: 45; min-width: 140px; padding: 4px; display: flex; flex-direction: column;
+  background: var(--panel); border: 1px solid var(--hairline); border-radius: var(--radius); box-shadow: 0 12px 36px rgba(0, 0, 0, .10);
+}
+.lp-menu-item {
+  appearance: none; text-align: left; padding: 7px 10px; border: 0; background: none; border-radius: var(--lp-btn-sm-radius);
+  font: inherit; font-size: 12px; color: var(--ink); cursor: pointer;
+}
+.lp-menu-item:hover { background: var(--chip); }
+.lp-menu-danger { color: var(--danger-ink); }
+.lp-icon-dots { --lp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='black'%3E%3Ccircle cx='3' cy='8' r='1.5'/%3E%3Ccircle cx='8' cy='8' r='1.5'/%3E%3Ccircle cx='13' cy='8' r='1.5'/%3E%3C/svg%3E"); width: 14px; height: 14px; }
+.lp-icon-trace { --lp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 10l3-5 3 7 3-6 2 3h2'/%3E%3C/svg%3E"); }
+.lp-num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+/* ───────────────────── Header: Stop run… and the status pill ───────────── */
+/* Stop is never the accent colour: a neutral outlined button with a danger-coloured square and text */
+.lp-btn.lp-btn-stop { border-color: var(--danger-border); color: var(--danger-ink); background: var(--panel); text-transform: none; letter-spacing: 0; }
+.lp-btn.lp-btn-stop .lp-icon-stop { color: var(--danger); }
+.lp-btn.lp-btn-stop:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 8%, var(--panel)); color: var(--danger-ink); border-color: var(--danger); }
+.lp-btn.lp-btn-stop-done { border-color: var(--hairline); color: var(--ink-mute); }
+.lp-status-summary { padding: 4px 10px; border-radius: 999px; background: var(--chip); }
+.lp-pill-running .lp-status-summary { background: var(--accent-soft); }
+.lp-pill-running .lp-status-text { color: var(--accent-ink); }
+.lp-pill-running .lp-dot-pulse { background: var(--live); }
+.lp-pill-error .lp-status-summary { background: color-mix(in srgb, var(--danger) 12%, var(--panel)); }
+.lp-pill-error .lp-status-text { color: var(--danger-ink); }
+.lp-pill-neutral .lp-status-text { color: var(--ink-mute); }
+
+/* ───────────────────── Theme roles the redesign adds ───────────── */
+#lp-root {
+  --chip: color-mix(in srgb, var(--ink) 5%, var(--panel));             /* chips, the control bar, hover */
+  --danger: var(--err);
+  --danger-ink: color-mix(in srgb, var(--err) 80%, var(--ink));
+  --danger-border: color-mix(in srgb, var(--err) 30%, var(--hairline));
+  --live: var(--ok);
+  /* the plot cards' roles (docs/redesign/orchid-redesign.css), mixed from each theme's own colours */
+  --ink-2: color-mix(in srgb, var(--ink) 55%, var(--ink-mute));          /* text-2: chips, the slider bar, legends */
+  --chip-soft: color-mix(in srgb, var(--ink) 3%, var(--panel));          /* the slider bar */
+  --dash: color-mix(in srgb, var(--ink) 22%, var(--panel));              /* an empty slot, the "more below" line */
+  --axis: color-mix(in srgb, var(--ink) 38%, var(--panel));              /* = _themes.axis_color, the plots' axis lines */
+  --card-radius: var(--radius);
+  --accent-tint: color-mix(in srgb, var(--accent) 9%, var(--panel));    /* the shown run in the Runs card */
+}
+#lp-root.theme-orchid, #lp-root.theme-modern { --card-radius: 10px; }        /* the square themes (t1000, vitsoe, console) keep theirs */
+/* on the dark theme a 3-5 % tint vanishes: chips and the slider bar need more to stand off the card */
+#lp-root.theme-console { --chip: color-mix(in srgb, var(--ink) 10%, var(--panel)); --chip-soft: color-mix(in srgb, var(--ink) 6%, var(--panel)); }
+/* --sweep-0…3: the stops of each theme's sweep_colorscale (plotting/_themes.py) */
+.theme-orchid { --accent-ink: var(--accent); --warn: #a45a00; --sweep-0: #14324f; --sweep-1: #2f6f8f; --sweep-2: #5fa8a0; --sweep-3: #a8d5b8; }
+.theme-t1000 { --accent-ink: #a44805; --warn: #8a4b00; --sweep-0: #1f2a33; --sweep-1: #46606f; --sweep-2: #7f9aa6; --sweep-3: #b2c4ca; }
+.theme-vitsoe { --accent-ink: var(--accent); --warn: #8a5300; --sweep-0: #1f2b26; --sweep-1: #3f5a4c; --sweep-2: #7d9688; --sweep-3: #b3c4b8; }
+.theme-modern { --accent-ink: var(--accent); --warn: #9a5a00; --sweep-0: #1d2b4f; --sweep-1: #3b5b92; --sweep-2: #7a96c8; --sweep-3: #bccbe6; }
+.theme-console { --accent-ink: var(--accent); --warn: #f0b44c; --sweep-0: #2e5a5a; --sweep-1: #3f8a85; --sweep-2: #6fbfae; --sweep-3: #b8ecd8;
+  --danger-ink: color-mix(in srgb, var(--err) 80%, var(--ink)); }
+
+/* ───────────────────── Narrow windows: one scrolling column in list order ───────────── */
+@media (max-width: 900px) {
+  .lp-left { position: static; max-width: none; max-height: none; flex-basis: 100%; }
+  .lp-left.lp-left-collapsed { flex-basis: 44px; }
+  .lp-plots-grid { display: flex; flex-direction: column; }
+  .lp-plots-grid .ov-plot { height: 360px; flex: none; }
+  .lp-slots, .ov-slot-empty, .ov-overflow-divider { display: none; }
+  .lp-now-status { margin-left: 0; flex-basis: 100%; }
+}
+
+/* the header is a panel; on a narrow window it wraps and the folder gives way */
+.lp-header { background: var(--panel); min-height: var(--d-header); height: auto; flex-wrap: wrap; row-gap: 6px; padding-block: 8px; }
+.lp-exp-block { flex: 1 1 160px; }
+

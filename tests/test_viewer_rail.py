@@ -8,7 +8,7 @@ import pytest
 
 from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
 from orchid.viewer.rail import (
-    LEFT_RAIL_MIN_WIDTH, RIGHT_RAIL_MIN_WIDTH, left_rail_open, right_rail_open,
+    LEFT_RAIL_MIN_WIDTH, left_rail_open,
     Progress, Reading, format_duration, format_reading, format_value, next_range, position_rows, progress, readout_rows, schema_sections,
     stop_button,
 )
@@ -44,7 +44,7 @@ class TestFormatting:
 
     @pytest.mark.parametrize("value,unit,text", [
         (4e9, "Hz", "4 GHz"), (5e-4, "V", "500 µV"), (0.8, "nA", "0.8 nA"), (1234.5678, "", "1235"), (1234.5678, None, "1235"),
-        (0, "V", "0 V"), (float("nan"), "V", "—"), (-2.5e-3, "A", "-2.5 mA"), (1.5, "V", "1.5 V"), (3e-9, "s", "3 ns"),
+        (0, "V", "0 V"), (float("nan"), "V", "—"), (-2.5e-3, "A", "\u22122.5 mA"), (1.5, "V", "1.5 V"), (3e-9, "s", "3 ns"),
         (float("inf"), "V", "inf V"), (7.0, ["a", "b"], "7"),
     ])
     def test_values_get_si_prefixes_only_on_base_units(self, value, unit, text):
@@ -56,7 +56,7 @@ class TestProgress:
         run = fill(sweep(), 6)
         p = progress(run, now=1060.0)
         assert (p.done, p.total, p.fraction, p.elapsed, p.remaining) == (6, 12, 0.5, 60.0, 60.0)
-        assert p.text == "6 / 12 points · 50% · ~01:00 left"
+        assert p.text == "6 / 12 pts · ~01:00 left"                              # the bar shows the fraction
 
     def test_with_fewer_than_two_points_the_estimate_comes_from_the_procedure(self):
         run = fill(sweep(estimated_duration=100.0), 1)
@@ -77,7 +77,7 @@ class TestProgress:
 
     def test_no_estimate_at_all_leaves_the_time_left_out(self):
         p = progress(fill(sweep(), 1), now=1030.0)
-        assert p.remaining is None and "left" not in p.text and p.text.startswith("1 / 12 points")
+        assert p.remaining is None and "left" not in p.text and p.text.startswith("1 / 12 pts")
 
     def test_a_finished_run_says_how_it_ended(self):
         for status, word in [("completed", "done"), ("stopped", "stopped"), ("error", "failed"), ("interrupted", "interrupted")]:
@@ -85,12 +85,12 @@ class TestProgress:
             run.finish(status, finished=1100.0)
             p = progress(run, now=5000.0)
             assert p.text.endswith(word) and p.remaining is None and p.elapsed == 100.0, status
-        assert progress(run, now=5000.0).text.startswith("5 / 12 points · 42%")
+        assert progress(run, now=5000.0).text.startswith("5 / 12 pts")
 
     def test_an_unstarted_run_has_no_time(self):
         run = LiveRun(run_id="r", kind="sweep", name="n", axes=[X], readouts=[S])
         p = progress(run, now=5.0)
-        assert p.elapsed is None and p.remaining is None and p.text == "0 / 4 points · 0%"
+        assert p.elapsed is None and p.remaining is None and p.text == "0 / 4 pts"
 
     def test_a_monitor_with_a_duration_counts_up_to_it(self):
         run = monitor(estimated_duration=60.0)
@@ -136,9 +136,9 @@ class TestReadings:
     changes range with hysteresis."""
 
     @pytest.mark.parametrize("value,unit,number,shown_unit", [
-        (0.0025, "V", " 2.500", "mV"), (-0.002512, "V", "-2.512", "mV"), (12.5, "V", " 12.50", "V"), (125.0, "V", " 125.0", "V"),
+        (0.0025, "V", " 2.500", "mV"), (-0.002512, "V", "\u22122.512", "mV"), (12.5, "V", " 12.50", "V"), (125.0, "V", " 125.0", "V"),
         (0.8, "nA", " 800.0", "pA"), (54.72, "deg", " 54.72", "deg"), (12345.0, None, " 12345", ""), (4e9, "Hz", " 4.000", "GHz"),
-        (0.0, "V", " 0.000", "V"), (-1e-9, "A", "-1.000", "nA"), (9.8, "V", " 9.800", "V"),
+        (0.0, "V", " 0.000", "V"), (-1e-9, "A", "\u22121.000", "nA"), (9.8, "V", " 9.800", "V"),
     ])
     def test_fixed_columns(self, value, unit, number, shown_unit):
         assert format_reading(value, unit) == Reading(number, shown_unit)
@@ -162,14 +162,14 @@ class TestReadings:
     def test_within_a_range_the_decimal_point_stays_put(self):
         ranges = {}
         numbers = [format_reading(v, "V", ranges, "k").number for v in (12.0, 9.8, 15.5)]
-        assert numbers == [" 12.00", " \u20079.80", " 15.50"] and len({n.index(".") for n in numbers}) == 1
+        assert numbers == [" 12.00", "\u2007 9.80", " 15.50"] and len({n.index(".") for n in numbers}) == 1
 
     def test_a_readout_wandering_across_a_boundary_keeps_its_unit_and_its_decimal_point(self):
         ranges, readings = {}, []
         for v in (-7.08e-10, -9.03e-10, -1.063e-9, -8.295e-10, -4.236e-10, -1.02e-9):     # measured in a scan
             readings.append(format_reading(v, "A", ranges, "current"))
         assert [r.unit for r in readings] == ["pA", "pA", "nA", "nA", "nA", "nA"]           # up once, then it stays
-        assert [r.number for r in readings[2:]] == ["-1.063", "-0.829", "-0.424", "-1.020"]
+        assert [r.number for r in readings[2:]] == ["\u22121.063", "\u22120.829", "\u22120.424", "\u22121.020"]
 
     def test_next_range_keeps_zero_and_infinity_where_they_were(self):
         assert next_range(-3, 0.0) == -3 and next_range(None, 0.0) == 0 and next_range(2, float("inf")) == 2
@@ -225,7 +225,7 @@ class TestPosition:
         for i in (0, 20, 21, 40):
             run.set_point((i,), {"s": 1.0})
             readings.append(position_rows(run)[0][1])
-        assert [r.number for r in readings] == ["-1.00", " 0.00", " 0.05", " 1.00"]
+        assert [r.number for r in readings] == ["\u22121.00", " 0.00", " 0.05", " 1.00"]
         assert {r.unit for r in readings} == {"V"} and [r.count for r in readings] == ["\u20071/41", "21/41", "22/41", "41/41"]
 
     def test_an_axis_in_millivolts_keeps_its_prefix_and_a_positive_axis_has_no_sign_slot(self):
@@ -297,7 +297,7 @@ class TestStopButton:
 
     def test_enabled_only_while_a_run_is_going_and_connected(self):
         running = sweep()
-        assert stop_button(self.Client(running), None) == ("Stop", False, False)
+        assert stop_button(self.Client(running), None) == ("Stop run…", False, False)
         assert stop_button(self.Client(running, "disconnected"), None)[1] is True
         assert stop_button(self.Client(None), None)[1] is True
 
@@ -308,13 +308,13 @@ class TestStopButton:
         assert stop_button(self.Client(run), "r") == ("Stopped", True, True)
 
     def test_a_click_for_an_older_run_does_not_count(self):
-        assert stop_button(self.Client(sweep()), "some-other-run") == ("Stop", False, False)
+        assert stop_button(self.Client(sweep()), "some-other-run") == ("Stop run…", False, False)
 
     @pytest.mark.parametrize("status", ["completed", "error", "interrupted"])
     def test_other_endings_leave_a_disabled_stop(self, status):
         run = sweep()
         run.finish(status)
-        assert stop_button(self.Client(run), None) == ("Stop", True, False)
+        assert stop_button(self.Client(run), None) == ("Stop run…", True, False)
 
 
 class TestLeftRail:
@@ -338,10 +338,3 @@ class TestLeftRail:
 
     def test_the_wide_threshold_is_sensible(self):
         assert 1100 <= LEFT_RAIL_MIN_WIDTH <= 1500
-
-
-class TestRightRail:
-    def test_the_user_choice_wins_and_otherwise_it_follows_the_width(self):
-        assert right_rail_open("open", 600) is True and right_rail_open("collapsed", 2000) is False
-        assert right_rail_open(None, RIGHT_RAIL_MIN_WIDTH) is True and right_rail_open(None, RIGHT_RAIL_MIN_WIDTH - 1) is False
-        assert right_rail_open(None, None) is True
