@@ -247,17 +247,57 @@ def texts(children):
     return json.dumps(children, default=lambda o: o.to_plotly_json(), ensure_ascii=False)
 
 
-class TestRunsList:
-    def sections(self, client, state, view=None):
-        body = texts(_runs_list(client, _viewed(client, state, view)))
-        labels = [label for label in ("Live", "Latest", "Kept") if f'"children": "{label}", "className": "ov-label ov-runs-label"' in body]
-        return body, labels
+def walk(component):
+    """Every Dash component under (and with) ``component``."""
+    yield component
+    kids = getattr(component, "children", None)
+    for kid in kids if isinstance(kids, list) else [kids] if kids is not None and not isinstance(kids, str) else []:
+        yield from walk(kid)
 
+
+def by_class(component, name):
+    return [c for c in walk(component) if name in (getattr(c, "className", None) or "").split()]
+
+
+def text(component):
+    return getattr(component, "children", None)
+
+
+def card(client, state, view=None):
+    """The Runs card in plain terms: its label texts, each section's rows, the note."""
+    from dash import html
+
+    root = html.Div(_runs_list(client, _viewed(client, state, view)))
+    labels = [text(c) for c in by_class(root, "ov-runs-label")]
+    lists = by_class(root, "ov-runs-list")
+    sections = []
+    for ul in lists:
+        rows = []
+        for li in text(ul):
+            if "ov-run-empty" in li.className:
+                rows.append("empty")
+                continue
+            ind, main = li.children
+            rows.append({
+                "id": text(by_class(main, "ov-run-id")[0]), "name": text(by_class(main, "ov-run-name")[0]),
+                "size": text(by_class(main, "ov-run-size")[0]), "meta": text(by_class(main, "ov-run-meta")[0]),
+                "state": getattr(ind, "data-state"), "label": getattr(ind, "aria-label"),
+                "pressed": getattr(ind, "aria-pressed"), "disabled": bool(ind.disabled), "title": ind.title,
+                "pick": main.id["run"], "shown": getattr(main, "aria-pressed") == "true",
+                "live_tint": "is-live" in li.className, "selected": "is-selected" in li.className,
+                "glyphs": [c.className for c in walk(ind) if getattr(c, "className", "").startswith("ov-ind-") and c is not ind],
+            })
+        sections.append(rows)
+    note = [text(c) for c in by_class(root, "ov-runs-note")]
+    return labels, sections, note
+
+
+class TestRunsList:
     def names(self, client):
         from orchid.viewer.app import _run_sections
         return {section: [r.run_id for r in runs] for section, runs in _run_sections(client)}
 
-    def test_the_current_run_and_the_kept_ones_each_once(self, tmp_path):
+    def test_live_then_kept_each_run_once_and_no_keep_button(self, tmp_path):
         client, state, app = page(tmp_path, keep_runs=3)
         start(client, make_run("k1", name="vna"))
         finish(client)
@@ -266,48 +306,68 @@ class TestRunsList:
         finish(client)                                          # not kept: gone when the next run starts
         start(client, make_run("l1", name="scan"))
         assert self.names(client) == {"live": ["l1"], "kept": ["k1"]}
-        body, labels = self.sections(client, state)
-        assert labels == ["Live", "Kept"] and "record" not in body
-        assert "· running" in body and "· done" in body and "ov-dot" in body and "/3" not in body    # no point counts
-        metas = re.findall(r'"children": "([^"]*)", "className": "ov-run-item-meta"', body)
-        assert len(metas) == 2 and all(m.count(" · ") == 2 for m in metas)              # time · status · size, one line
-        assert body.count('"Keep"') == 1 and "Keep run" not in body                    # the live run; kept has ×
-        assert body.count('"title": "Follow the live run", "aria-pressed": "true"') == 1       # the tab follows live
-        assert body.count('"lp-btn lp-btn-sm lp-btn-ghost lp-run-keep lp-run-remove"') == 1     # × on the kept run only
+        labels, (live, kept), note = card(client, state)
+        assert labels == ["Live", "Kept · 1"] and note == ["Unkept runs are cleared when the next run starts."]
+        assert [r["name"] for r in live + kept] == ["scan", "vna"]
+        assert live[0]["meta"].endswith(" · running") and kept[0]["meta"].endswith(" · done") and live[0]["size"]
+        assert live[0]["live_tint"] and not kept[0]["live_tint"]
+        body = texts(_runs_list(client, _viewed(client, state, None)))
+        assert '"Keep"' not in body and "Clear all" not in body and "lp-btn" not in body     # no Keep button, no Clear all
 
-    def test_the_count_is_all_that_is_said_and_sits_last(self, tmp_path):
-        client, state, app = page(tmp_path, keep_runs=5)
+    def test_the_four_indicator_states_and_their_hover_icons(self, tmp_path):
+        client, state, app = page(tmp_path, keep_runs=3)
         start(client, make_run("r1"))
-        body, _ = self.sections(client, state)
-        assert '"children": "0 of 5 runs kept.", "className": "ov-note ov-runs-count"' in body and "cleared" not in body
-        client.keep("r1")
-        start(client, make_run("r2"))
-        body, _ = self.sections(client, state)
-        assert body.index("Clear all") < body.index("1 of 5 runs kept.")
+        (live,), _ = card(client, state)[1]
+        assert live["state"] == "live-running" and live["glyphs"] == ["ov-ind-idle", "ov-ind-dot", "ov-ind-hover", "ov-ind-bm-outline"]
+        client.keep("r1")                                       # kept while it goes: at the top of Kept
+        _, (live, (kept,)), _ = card(client, state)
+        assert live == ["empty"] and kept["state"] == "kept-running"
+        assert kept["glyphs"] == ["ov-ind-idle", "ov-ind-bm", "ov-ind-hover", "ov-ind-bm-off"]
+        finish(client)
+        assert card(client, state)[1][1][0]["state"] == "kept-done"
+        client.release("r1")
+        (live,), _ = card(client, state)[1]                    # unkept: back to Live, as it is the current run
+        assert live["state"] == "live-done" and live["glyphs"][1] == "ov-ind-ring" and live["meta"].endswith(" · done")
 
-    def test_a_finished_run_stays_as_latest_until_the_next_one_starts(self, tmp_path):
+    def test_the_indicator_says_what_a_click_does(self, tmp_path):
+        client, state, app = page(tmp_path, keep_runs=3)
+        run = make_run("r1", name="parametric")
+        run.data_dir = "/data/2026/0128"
+        start(client, run)
+        (live,), _ = card(client, state)[1]
+        assert (live["label"], live["pressed"]) == ("Keep run 0128", "false")
+        client.keep("r1")
+        kept = card(client, state)[1][1][0]
+        assert (kept["label"], kept["pressed"]) == ("Unkeep run 0128", "true")
+
+    def test_the_kept_runs_newest_first(self, tmp_path):
+        client, state, app = page(tmp_path, keep_runs=3)
+        for k, rid in enumerate(("a", "b", "c")):
+            run = make_run(rid)
+            run.started = 100.0 + k
+            start(client, run)
+            client.keep(rid)                                    # kept oldest first
+        _, (live, kept), _ = card(client, state)
+        assert live == ["empty"] and [r["pick"] for r in kept] == ["live", "b", "a"]   # c, the current run, follows live
+
+    def test_a_finished_run_stays_live_until_the_next_one_starts(self, tmp_path):
         client, state, app = page(tmp_path, keep_runs=3)
         start(client, make_run("p1"))
         finish(client)
-        assert self.names(client) == {"live": ["p1"], "kept": []}
-        body, labels = self.sections(client, state)
-        assert labels == ["Latest"] and body.count('"title": "Follow the live run", "aria-pressed": "true"') == 1
+        labels, ((live,), kept), _ = card(client, state)
+        assert labels == ["Live", "Kept · 0"] and kept == [] and live["pick"] == "live" and live["shown"]
         start(client, make_run("l1"))
         assert self.names(client) == {"live": ["l1"], "kept": []}                      # p1 was not kept: gone
 
-    def test_keep_moves_a_finished_run_to_kept_and_a_kept_live_run_stays_live_until_it_ends(self, tmp_path):
+    def test_an_earlier_run_shown_is_outlined(self, tmp_path):
         client, state, app = page(tmp_path, keep_runs=3)
         start(client, make_run("p1"))
-        finish(client)
         client.keep("p1")
-        assert self.names(client) == {"live": [], "kept": ["p1"]}                      # ended and kept: in Kept
         start(client, make_run("l1"))
-        client.keep("l1")
-        assert self.names(client) == {"live": ["l1"], "kept": ["p1"]}
-        body, _ = self.sections(client, state)
-        assert '"className": "lp-btn lp-btn-sm lp-btn-ghost lp-run-keep lp-run-kept"' in body and "✓" not in body
-        finish(client)
-        assert self.names(client) == {"live": [], "kept": ["p1", "l1"]}                 # straight to Kept
+        _, ((live,), (kept,)), _ = card(client, state, {"run_id": "p1"})
+        assert kept["selected"] and kept["shown"] and not live["shown"] and not live["selected"]
+        _, ((live,), (kept,)), _ = card(client, state)
+        assert live["shown"] and not live["selected"] and not kept["selected"]          # following live: no outline
 
     def test_nothing_is_listed_when_earlier_runs_are_off(self, tmp_path):
         client, state, app = page(tmp_path, keep_runs=0)
@@ -319,19 +379,9 @@ class TestRunsList:
         start(client, make_run("r1"))
         client.keep("r1")
         start(client, make_run("r2"))
-        body, labels = self.sections(client, state)
-        assert "All kept places are used. Remove a kept run to keep another." in body and '"disabled": true' in body
-        assert "1 of 1 runs kept" in body and labels == ["Live", "Kept"]
-
-    def test_clear_all_sits_under_the_kept_runs_and_only_with_them(self, tmp_path):
-        client, state, app = page(tmp_path, keep_runs=3)
-        start(client, make_run("r1"))
-        client.keep("r1")                                       # kept while live: listed under Live, no Kept section
-        body, labels = self.sections(client, state)
-        assert labels == ["Live"] and "Clear all" not in body
-        start(client, make_run("r2"))
-        body, labels = self.sections(client, state)
-        assert labels == ["Live", "Kept"] and body.index('"children": "Kept"') < body.index("Clear all") < body.index("1 of 3 runs kept")
+        labels, ((live,), (kept,)), note = card(client, state)
+        assert live["disabled"] and live["title"] == "1 runs kept · unkeep one to keep this run" and not kept["disabled"]
+        assert labels == ["Live", "Kept · 1"] and note == ["1 runs kept, the most there is room for. Unkeep one to keep another."]
 
     def test_the_list_is_rebuilt_only_when_what_it_shows_changes(self, tmp_path):
         client, state, app = page(tmp_path)
@@ -467,24 +517,22 @@ class TestChoosingARun:
 def keep_post(app, trigger, kept_ids=("r1", "r2"), tick=0):
     key = next(k for k in app.callback_map if "lp-runs-error" in k and "lp-runs.children" not in k)
     keeps = [{"id": {"type": "lp-run-keep", "run": r}, "property": "n_clicks", "value": 1 if r == trigger else 0} for r in kept_ids]
-    clear = {"index": 0, "type": "lp-runs-clear"}
-    changed = json.dumps(clear if trigger == "clear" else {"run": trigger, "type": "lp-run-keep"}, separators=(",", ":")) + ".n_clicks"
+    changed = json.dumps({"run": trigger, "type": "lp-run-keep"}, separators=(",", ":")) + ".n_clicks"
     reply = send(app, {
         "output": key, "outputs": [{"id": "lp-tick", "property": "data"}, {"id": "lp-runs-error", "property": "children"}],
-        "inputs": [keeps, [{"id": clear, "property": "n_clicks", "value": 1}] if trigger == "clear" else []],   # no button without kept runs
-        "state": [{"id": "lp-tick", "property": "data", "value": tick}], "changedPropIds": [changed],
+        "inputs": [keeps], "state": [{"id": "lp-tick", "property": "data", "value": tick}], "changedPropIds": [changed],
     })
     assert reply.status_code == 200, reply.get_data(as_text=True)
     return reply.get_json()["response"]
 
 
 class TestKeepingFromThePage:
-    def test_keep_toggles_and_clear_offers_undo(self, tmp_path):
+    def test_the_indicator_keeps_and_unkeeps_and_unkeep_offers_undo(self, tmp_path):
         client, state, app = page(tmp_path, keep_runs=1)
         start(client, make_run("r1"))
         assert keep_post(app, "r1")["lp-runs-error"]["children"] == "" and client.is_kept("r1")
         start(client, make_run("r2"))
-        reply = keep_post(app, "r2")
+        reply = keep_post(app, "r2")                            # the button is disabled; the refusal is still said
         assert reply["lp-runs-error"]["children"] == "1 runs are kept already; remove a kept run first."
         keep_post(app, "r1")
         assert not client.is_kept("r1")
@@ -496,18 +544,16 @@ class TestKeepingFromThePage:
              [("lp-undo-btn", "n_clicks", 1)], [("lp-tick", "data", 2)])
         assert client.is_kept("r1")
 
-    def test_clear_lets_every_kept_run_go(self, tmp_path):
+    def test_a_keep_click_does_not_pick_the_run(self, tmp_path):
+        from dash import html
+
         client, state, app = page(tmp_path, keep_runs=2)
         start(client, make_run("r1"))
-        client.keep("r1")
-        start(client, make_run("r2"))
-        client.keep("r2")
-        start(client, make_run("r3"))
-        keep_post(app, "clear")
-        assert client.kept == [] and [r.run_id for r in state.recently_released()] == ["r1", "r2"]
-        toast = call(app, "lp-toast", [("lp-poll", "n_intervals", 1), ("lp-tick", "data", 1)],
-                     [("lp-toast", "className", "lp-toast vev-hidden")])
-        assert toast["lp-toast-text"]["children"] == "Cleared 2 kept runs"
+        (row,) = by_class(html.Div(_runs_list(client, _viewed(client, state, None))), "ov-run-row")
+        ind, main = row.children                                # siblings: a click on one is not a click on the other
+        assert ind.id["type"] == "lp-run-keep" and main.id["type"] == "lp-run-pick"
+        assert not [c for c in walk(ind) if c is not ind and getattr(c, "id", None)]
+        assert not [c for c in walk(main) if c is not main and getattr(c, "id", None)]
 
 
 def test_the_viewer_command_keeps_five_runs_by_default():
@@ -515,3 +561,17 @@ def test_the_viewer_command_keeps_five_runs_by_default():
 
     assert build_parser().parse_args([]).keep_runs == 5
     assert build_parser().parse_args(["--keep-runs", "0"]).keep_runs == 0
+
+
+def test_a_run_is_named_by_its_experiment_id_with_the_procedure_beside_it(tmp_path):
+    client, state, app = page(tmp_path, keep_runs=3)
+    run = make_run("r1", name="parametric")
+    run.data_dir = "/data/2026/0023"
+    start(client, run)
+    (row,), _ = card(client, state)[1]
+    assert (row["id"], row["name"]) == ("0023", "parametric")
+    unsaved = make_run("r2", name="record")                            # saves nothing: no id, its name
+    unsaved.data_dir = ""
+    start(client, unsaved)
+    (row,), _ = card(client, state)[1]
+    assert (row["id"], row["name"], row["label"]) == ("—", "record", "Keep run record")

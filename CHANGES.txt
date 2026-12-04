@@ -596,3 +596,144 @@ Layouts saved before are translated when loaded.
     only "N of M runs kept.", centred under Clear all; the button reads Keep (30 px tall). Trade-off: a run that ends
     and is followed by the next one between two polls of the page (a quick runner.record) can no longer be looked
     at. tests/test_viewer_runs.py; docs (Earlier runs, What the viewer remembers, LiveClient).
+30. viewer: plots stay inside their cards (viewer/app.py, assets/viewer.css, viewer.js)
+    With several sliders in a small slot (a 3-D run in Main + 2 right, Main + 3 right, 3 × 2, 3 columns) a card
+    needed ~450 px for 331 px: the head (a subtitle on two lines), the slider bar (each row wrapped "Follow latest
+    row" onto its own line: 66 px a slider) and the figure's 140 px minimum; the card did not clip, so the plot hung
+    into the slot below. Now a slider is one line that never wraps (name, slider, value, a "Latest" checkbox whose
+    tooltip says what it does; 28 px), the subtitle is one line with "…" (the whole text as a tooltip, viewer.js), and
+    the card clips: the slider bar scrolls first when there is no room, then the figure shrinks to 96 px. The slider
+    rows share their columns (a subgrid), so the sliders line up; the head never wraps (the titles give way, a long
+    chip is cut with "…"), so the ⋯ button stays on the title's row in a narrow card.
+    tests/test_viewer_app.py; docs (Sliders and "Latest").
+31. viewer: a plot's ⋯ menu moved to its row in the Plots list; no colour-map chip on heatmap cards (viewer/app.py,
+    assets/viewer.css, viewer.js)
+    A card is now its title, subtitle, a sweep plot's legend, the slider bar and the plot. The ⋯ menu (Edit…,
+    Duplicate, Remove; same ids, so the callbacks are unchanged) sits at the end of the plot's row in the Plots list,
+    next to the form it opens; the row is a .ov-plotlist-row holding the row's button and the menu. It opens upward
+    when there is no room below in the sidebar (viewer.js placeMenu, .lp-menu-up). The card's title is a button
+    that finds its row: the sidebar opens if it was folded, the row scrolls into view and is tinted for a moment
+    (viewer.js showInList). The heatmap's colour-map chip is gone (_panel_chip only returns a sweep legend): the
+    colour bar shows the scale, and the list's row names the map. tests/test_viewer_app.py; docs.
+32. viewer: Remove no longer asks while a run is going (viewer/app.py)
+    The browser's confirm dialog froze the page, so the live plots stopped updating until it was answered; the Undo
+    toast already covers a mistake. Remove is immediate; lp-confirm-remove, lp-remove-pending and remove_confirmed
+    are gone, and edit_layout has its two outputs again. Stop run… still asks. tests/test_viewer_app.py; docs.
+33. viewer: the sidebar is always open (viewer/app.py, rail.py, assets/viewer.css, viewer.js)
+    The « / » button, the 44 px strip it folded the sidebar to (with its small + to add a plot) and the rule that
+    folded it below 1300 px are gone: lp-left-toggle, lp-add-mini, lp-left-pref, lp-win-width, show_left_rail,
+    toggle_left_rail, rail.left_rail_open and LEFT_RAIL_MIN_WIDTH, viewer.js windowWidth, the collapse/expand icons.
+    On a window under 900 px the sidebar still sits above the plots. A card's title no longer has to open the
+    sidebar before it finds the plot's row. tests/test_viewer_app.py, test_viewer_rail.py; docs.
+34. viewer: the layout picker on the Now strip's row; a quieter Now strip (viewer/app.py, assets/viewer.css)
+    The "N plots · for '<name>'" line and its toolbar are gone (_plot_count, lp-plot-count): the Now strip and the
+    layout picker share the top row (.lp-top), the strip taking the room the picker leaves. The sparkline has no
+    "last 40 points" label; its tooltip says whose readings it shows. The Now strip's items stretch to the row's
+    height with their text at the bottom, so the line before the readouts is as tall when every readout is hidden
+    as when they are shown. tests/test_viewer_app.py; docs.
+35. viewer: readouts are hidden in place (viewer/app.py, assets/viewer.css, viewer.js)
+    Choose and its popover of checkboxes (at the strip's left edge, away from the link) are gone (_readout_chooser,
+    lp-rail-choose, lp-rail-show, lp-rail-sink, readouts_chosen). A readout's name in the Now strip has a × that shows
+    on hover (faintly always on touch screens) and hides it; hidden readouts fold into a "+N hidden" chip at the end
+    of the readouts, a menu with each one (click to show it again) and Show all. One callback,
+    readout_hidden_or_shown, saves the choice per procedure name as before and redraws the strip at once. The
+    "All scalar readouts are hidden." note is gone too: the chip says it. tests/test_viewer_app.py; docs.
+36. viewer: the Now strip keeps its height when readouts are hidden (assets/viewer.css)
+    A readout's label is as tall as its × (16 px), a controller's was 13.5 px, so hiding every readout made the strip
+    2.5 px shorter (on a monitor, with no controllers, it shrank to the chip). Every label is now 16 px and the values
+    row is at least one label + one value tall: 65.6 px in every state, checked for a sweep and a monitor.
+37. viewer: the sparkline sits after the readout it shows, and a click chooses it (viewer/app.py, state.py,
+    layout.py, assets/viewer.css)
+    With several readouts it was not clear whose readings the sparkline drew. It now sits right after its readout,
+    whose name gets a dot in the accent colour (the line's colour); a readout's value is a button, and clicking
+    another one moves the sparkline there. The choice is kept per procedure name (ViewerState.spark_for / set_spark,
+    the layout file's "spark"); a hidden or missing readout falls back to the first one shown.
+    tests/test_viewer_app.py; docs.
+38. viewer: readout values match the controllers' in the Now strip, and both are bold (assets/viewer.css)
+    Making a readout's value a button (item 37) brought in "font: inherit", which came later in the file than the
+    value's own font and won: readouts were 11 px in the sans font, so their values (and with them their names, the
+    items being bottom-aligned) sat lower than the controllers'. The button rule no longer touches the font. Every
+    value is semibold (600); units and i/n counts stay regular.
+39. viewer: the Now card and the layout picker look like one row of cards (viewer/app.py, assets/viewer.css)
+    One flex row (.ov-topbar, stretch, 16 px gap): the Now card takes the room, the layout picker its content's width,
+    both the same height. The picker's trigger is now a card (.ov-layout-tile: the Now card's border, radius and
+    background; a muted 11 px "Layout" over the layout's icon, its name in 13 px semibold and the outline chevron the
+    Run info card uses, which turns up while the menu is open); hover tints it. The menu still opens from the tile's
+    bottom right. Below 900 px (one column of plots) the tile is hidden. The Now card's corners follow the plot
+    cards' (--card-radius). tests/test_viewer_app.py.
+40. viewer: no description under a plot's title; a chip when a heatmap is binned (viewer/app.py, figures.py,
+    assets/viewer.css, viewer.js)
+    The line under each title ("current vs Vgt, one trace per Vsd, colored by Vsd", "… at B = 1 T (latest)") repeated
+    what the axis titles, the colour bar, the sweep legend and the sliders show; it is gone (lp-sub, .ov-plot-sub), and
+    the card's plot gets its height. The whole description, with where the sliders are, is the title's tooltip
+    (lp-title's title, kept current by refresh_figures; _title_tooltip). The one thing nothing else said, that a
+    heatmap was binned to stay under MAX_CELLS, is a chip next to the title ("freq binned ×3", .ov-chip) shown only
+    then: figures.figure_parts returns the slices' note and the binning apart (figure_and_note still joins them).
+    tests/test_viewer_app.py, test_viewer_care.py, test_viewer_stacked.py; docs.
+41. Orchid's default theme is the warm palette (docs/orchid_theme/orchid-theme-warm.md) (plotting/_themes.py,
+    assets/liveplot.css, viewer.css, viewer/app.py, figures.py)
+    Six brand colours: near-black #0B0B0B (text, single traces), warm grey #52514E (muted), white (cards), deep green
+    #1F4D3A (accent: active, selected), gold #F3D27F (attention only), cream #EEECE6 (page). They went into the
+    existing mechanism, no parallel set: liveplot.css .theme-orchid (base tokens), viewer.css #lp-root.theme-orchid
+    (the derived roles) and THEMES["orchid"] (Plotly), the same hex values in all three. Roles the other themes lacked
+    are derived for every theme in #lp-root from its own colours: --border-strong, --menu-border, --track,
+    --accent-tint-2, --on-warn, --warn (now a fill; the old --warn text colour is --warn-ink), --warn-tint, --warn-dot,
+    --danger-tint, --shadow-pop; THEMES gains "live" (and Orchid "axis", "swatches", "signed_colorscale").
+    States: the pill is running (green tint, live dot), done (neutral, grey dot), stopped (neutral, square dot), not
+    connected (solid gold, a ring, near-black text) or failed (danger tint); the progress bar is gold while not
+    connected; "no new data" is a gold-family badge (--warn-ink on --warn-tint), and is not shown while not connected
+    (the gold pill says it); a disabled Stop is neutral grey. Plots: single traces near-black; the live row of a sweep
+    plot, a line's newest point and a monitor's "now" marker in the live colour (every theme's "live"), never the
+    accent; a heatmap with no chosen map gets Orchid's green–cream–gold centred on 0 when its data has both signs
+    (decided from the data: a readout does not say whether it can be negative), Viridis otherwise. Brand mark: green
+    tile, gold dot. Contrast (§6) for Orchid: muted 7.94 on panel / 6.72 on bg, accent 9.63, on-warn on warn 13.44,
+    warn-ink 5.75 on warn-tint / 6.37 on panel, danger-ink on danger-tint 6.85, live 5.2.
+    tests: test_viewer_colours.py (signed map), test_viewer_figures.py, test_viewer_stacked.py.
+42. A Dark Orchid theme ("orchid-dark"): the warm palette on black (plotting/_themes.py, assets/liveplot.css,
+    viewer.css, plotting/_dash.py docstring)
+    Page near-black #0B0B0B, cards #171715, text cream #EEECE6, muted #A8A49B. Gold #F3D27F is the accent here (active,
+    selected: 12.3:1 on the card), since the brand's deep green is 2:1 on black; the live colour (running dot, live
+    trace, newest point, the running pill's tint via the new --run-tint / --run-ink) is a lighter green #6FB08F (7.1:1);
+    attention is amber #E8913A (not connected, the progress bar while lost; the stale badge #F2B171 on #382B1B), so it
+    never looks like a selected state; danger #E07A65. Data: single traces cream, sweeps dim-to-bright blue (clear of
+    the green and the gold), signed heatmaps green–dark–gold centred on 0, others Viridis. Contrast: text 15.2, muted
+    7.22 / 7.92 (card / page), accent 12.25, on-accent 13.44, on-warn 8.01, warn badge 7.39, danger badge 7.34, running
+    pill 8.02, live 7.08. tests: test_viewer_redesign.py (every theme's CSS block matches its Python colours); docs.
+43. viewer: the theme menu is just its swatches (viewer/app.py, assets/viewer.css)
+    The word "Appearance" is gone from the header's theme menu (its name, "Theme", is the tooltip and the accessible
+    name); hover or open tints it (--chip-soft) and firms its border, like the layout tile. DashPlotter and BrowseApp
+    keep theirs.
+44. viewer: the theme menu's swatches follow the chosen theme (viewer/app.py)
+    They were drawn once, for the theme the viewer started with; set_theme_class now also sends the chosen theme's
+    swatches (lp-theme-swatches). tests/test_viewer_app.py.
+45. viewer: a tighter Runs card (viewer/app.py, assets/viewer.css)
+    A run's row is 46 px instead of ~73: the button (Keep, or a kept run's ×) spans both lines instead of making the
+    name's line as tall as itself, and the gaps are smaller (padding 7 px, 2 px between the lines). A kept run's × is
+    small (20 px, a 32 px target) and shows only while the pointer is on its row or the keyboard on it (faintly always
+    on touch screens), like a Now readout's (.ov-run-remove, no longer an lp-btn). Keep's hover tints it and firms its
+    border, like the layout tile. tests/test_viewer_runs.py.
+46. viewer: a kept live run shows a small check instead of "✓ Kept" (viewer/app.py, assets/viewer.css)
+    The check (.ov-run-kept, 20 px, a 32 px target) is in the accent ink and always shown, being a state; its tooltip
+    and accessible name say that a click stops keeping the run. The lp-run-kept styles are gone. tests/test_viewer_runs.py.
+47. viewer: a run in the Runs card is named by its experiment id, the name of its data folder ("0023"), with the
+    procedure's name beside it, smaller and muted (viewer/app.py run_id_text/_run_names, assets/viewer.css
+    .ov-run-item-proc). Tooltips, accessible names and the undo toast say "0023 (parametric)". A run that saves
+    nothing keeps its procedure name. tests/test_viewer_runs.py.
+48. viewer: Orchid's and Dark Orchid's heatmap map (green–cream–gold, green–dark–gold) is the default for all data, not
+    only data of both signs (plotting/_themes.py, viewer/figures.py). It is centred on 0 when the data has both signs,
+    otherwise spread over the data's range; a map chosen in Colours still wins. Viridis is no longer an automatic
+    choice; the themes' "signed_colorscale" is replaced by "centre_signed". tests/test_viewer_colours.py, docs/orchid.md.
+49. viewer: the Runs card redesigned (docs/runs_card): each row is the run's id, large (28 px, mono, tabular, so the
+    names line up), its name with its size on the right, then time · status; the Keep button, the ✓, the × and Clear
+    all are gone. The mark at the start of a row is the keep toggle (.ov-run-ind, a 28 px button beside the row's
+    pick button, not inside it, so a keep click never picks the run): a pulsing dot (live, running), a ring (live,
+    done), a filled bookmark (kept; green while it runs), and on hover or focus what a click does (an outline
+    bookmark to keep, a crossed one to unkeep). Its aria-label is "Keep run 0128" / "Unkeep run 0128", with
+    aria-pressed. A kept live run moves to the top of Kept and Live shows a dashed row of the same height; the
+    section is always "Live" (no "Latest"); Kept is newest first and says "Kept · N"; the note says how unkept runs
+    are cleared, or that all kept places are used (the mark is then disabled). An earlier run the tab shows is
+    outlined. After a keep click the new indicator gets the keyboard focus back (viewer.js keepRunFocus).
+    viewer/app.py _run_row/_runs_list, assets/viewer.css, tests/test_viewer_runs.py, docs/orchid.md.
+50. viewer: Plotly's toolbar no longer covers the top of a heatmap or line plot: their top margin is 32 px (was 18), so
+    the plot starts below the toolbar (24 px high, 4 px from the top) (viewer/figures.py MARGIN). Lines against time
+    have no toolbar and keep their own top. tests/test_viewer_model.py.

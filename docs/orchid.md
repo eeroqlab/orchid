@@ -1309,11 +1309,12 @@ The elapsed timer always starts from the true experiment start, not from when `p
 
 #### Themes
 
-Five built-in colour schemes, switchable live from the **Appearance** menu in the browser:
+Six built-in colour schemes, switchable live from the **Appearance** menu in the browser:
 
 | Key        | Name       | Style                    |
 |------------|------------|--------------------------|
-| `orchid`   | Orchid     | Default · light · violet |
+| `orchid`   | Orchid     | Default · light · warm (cream, deep green; gold only for attention) |
+| `orchid-dark` | Dark Orchid | The same palette on black · gold accent, green for live, amber for attention |
 | `t1000`    | T1000      | Braun homage · warm cream |
 | `vitsoe`   | Vitsœ      | Office calm · oxblood    |
 | `modern`   | Functional | Modern neutral · green   |
@@ -1409,7 +1410,7 @@ Or set `ORCHID_PORT=8766` for both. The notebook and the terminal must use the s
 |-----------|--------------|
 | Viewer started before the experiment | "Waiting for a run", then the run appears by itself |
 | Viewer started in the middle of a run | The whole run so far, then it keeps following |
-| Run finished | It stays on screen, as **Latest** in the Runs list, until the *next* run starts; then it is gone unless you clicked **Keep** (see [Earlier runs](#earlier-runs)) |
+| Run finished | It stays on screen, under **Live** in the Runs list, until the *next* run starts; then it is gone unless you kept it (see [Earlier runs](#earlier-runs)) |
 | Notebook restarted or `stop_serving()` | "Not connected", the last run stays on screen; the viewer reconnects when the endpoint is back |
 | Viewer restarted | The endpoint's last run comes back (the endpoint keeps it until the next run starts); if the notebook was restarted too, it is gone. Layouts are kept either way (see below) |
 
@@ -1422,53 +1423,64 @@ The sidebar starts with the **Runs** card (which run this tab shows), above **Pl
 ```
 ┌ Runs ─────────────────────── 0.3 GB ┐
 │ Live                                 │
-│ ● vna_scan                    [Keep] │
-│   14:02 · running · 0.3 GB           │
-│ Kept                                 │
-│   gate_sweep                     [×] │
-│   13:40 · stopped · 3.2 kB           │
-│              Clear all               │
-│          1 of 5 runs kept.           │
+│ ●  0128  vna_scan            0.3 GB  │
+│          14:02 · running             │
+│ Kept · 1                             │
+│ ▮  0127  gate_sweep          3.2 kB  │
+│          13:40 · stopped             │
+│ Unkept runs are cleared when the     │
+│ next run starts.                     │
 └──────────────────────────────────────┘
 ┌ Plots ───────────── for 'gate_sweep' ┐
 │ ...                                  │
 ```
 
-- **Live** is the run going now (its dot pulses). When it ends it stays where it is, labelled **Latest**, until the next run starts; **a run you did not keep is then let go**.
-- **Kept** runs are the ones you chose: **Keep** on a finished run moves it here. **Keep** on the live run marks it **✓ Kept** and it stays in Live until it ends, then goes straight to Kept. Up to 5 runs (`orchid-viewer --keep-runs N`; the count is at the bottom of the card); when all are used, Keep is disabled until you remove one. **A kept run is never dropped behind your back**: it leaves memory only when you click its **×** or **Clear all** (both offer **Undo** for a few seconds), or when you quit the viewer.
+Each row shows the run's experiment id (its data folder, large, e.g. **0128**; "—" for a run that saves nothing), its procedure's name and the memory it takes, then when it started and its status. The mark at the start of a row is its **keep toggle**:
 
-Click a row to show that run in this tab: the header, plots, rail and events switch to it (its row is tinted and its name bold). **The Live row follows the live run**: the tab stays on it when it ends and jumps to the next run when it starts. **A kept row stays put**: once a newer run exists, the header shows a tag after the run's name, *earlier run · 13:40*, and **Back to live** in Stop's place (Stop is for the live run only); when a new run starts meanwhile, the button reads *New run: vna_scan*. If a run you are looking at is let go, the tab goes back to the live run and says so for a few seconds at the bottom of the page. Each tab chooses on its own; the kept runs are shared by every tab of the viewer.
+| Mark | Means | A click |
+|------|-------|---------|
+| green dot, pulsing | Live, measuring, not kept | keeps it |
+| grey ring | Live, finished, not kept: let go when the next run starts | keeps it |
+| bookmark, green | kept, still measuring | unkeeps it |
+| bookmark, grey | kept, finished | unkeeps it |
+
+Pointing at the mark (or tabbing to it) shows what a click does: an outline bookmark to keep, a crossed one to unkeep. Enter or Space works too.
+
+- **Live** is the current run, tinted: the one going now, or the last one once it ended, until the next run starts; **a run you did not keep is then let go**.
+- **Kept · N** are the runs you chose, newest first. Keeping the live run moves its row to the top of Kept as it is, and Live shows a dashed *No live run · the next run appears here* until the next run starts. Unkeeping the current run moves it back to Live; unkeeping an earlier run lets it go (**Undo** brings it back for a few seconds). Up to 5 runs (`orchid-viewer --keep-runs N`); when all are used, the live run's mark cannot be clicked and the note under the list says why. **A kept run is never dropped behind your back**: it leaves memory only when you unkeep it, or when you quit the viewer.
+
+Click a row (anywhere but its mark) to show that run in this tab: the header, plots, rail and events switch to it, and an earlier run's row is outlined. **The current run's row follows the live run**, wherever it is listed: the tab stays on it when it ends and jumps to the next run when it starts. **A kept row stays put**: once a newer run exists, the header shows a tag after the run's name, *earlier run · 13:40*, and **Back to live** in Stop's place (Stop is for the live run only); when a new run starts meanwhile, the button reads *New run: vna_scan*. If a run you are looking at is let go, the tab goes back to the live run and says so for a few seconds at the bottom of the page. Each tab chooses on its own; the kept runs are shared by every tab of the viewer.
 
 Plots belong to the procedure name, as saved layouts do: an earlier run of the same name shows the live run's plots, and editing them on either changes both (and the saved layout). An earlier run of another name shows its own saved layout. A plot that does not fit the earlier run says so on the plot instead of being removed.
 
-**Memory.** Each row shows how much memory the run takes (at the end of its second line), and the card's title the total of every run in memory. A 201 × 201 sweep of a VNA trace with two components and 801 points takes about 0.26 GB (`201·201·2·801` values at 4 bytes), so keep only what you are looking at. With `--keep-runs 0` the viewer holds only the live run, as before.
+**Memory.** Each row shows how much memory the run takes (at the end of its first line), and the card's title the total of every run in memory. A 201 × 201 sweep of a VNA trace with two components and 801 points takes about 0.26 GB (`201·201·2·801` values at 4 bytes), so keep only what you are looking at. With `--keep-runs 0` the viewer holds only the live run, as before.
 
 #### A tour of the page
 
 ```
 ┌ header: run · data folder · progress / time left · elapsed · status · Stop run… · Appearance ┐
 ├────────────┬─────────────────────────────────────────────────────────────────────────────────┤
-│ sidebar    │ Now   Vgt −0.250 V → forward   Vsd 1.20 mV   s 1.870 nA ╱╲╱   updated 0.4 s ago │
-│  Runs      │ 3 plots                                               [▦ Main + 2 right ▾]     │
-│  Plots     │ ┌ S map ⋯ ────────────────┐ ┌ Line cut ⋯ ──────────┐                           │
+│ sidebar    │ Vgt −0.250 V → forward  Vsd 1.20 mV │ s 1.870 nA ╱╲╱  updated 0.4 s ago  [▦ ▾] │
+│  Runs      │                                                                                  │
+│  Plots ⋯   │ ┌ S map ──────────────────┐ ┌ Line cut ─────────────┐                           │
 │  Run info ▸│ │                          │ │                       │                           │
 │  Events    │ │                          │ └───────────────────────┘                           │
-│ (monitors) │ │                          │ ┌ Vsd sweeps ⋯ ─────────┐                           │
+│ (monitors) │ │                          │ ┌ Vsd sweeps ───────────┐                           │
 │            │ └──────────────────────────┘ └───────────────────────┘                           │
 └────────────┴─────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-**Header.** The run's name and data folder, progress (`123 / 400 pts · ~00:42 left` for a sweep, `96 samples · 00:12 of 00:40` for a monitor; the bar under the header shows the fraction), elapsed time, a status pill (*Running, Done, Stopped, Failed, Interrupted, Not connected*, tinted by state; click it for the details: where the viewer connects, or why it cannot and what to do, marked with ⓘ when there is something to read), **Stop run…** and the theme picker (the same five themes as `DashPlotter`; the menu closes when you click, tab or press Esc anywhere outside it). The elapsed clock is counted in your browser, so it moves on exactly once a second; when the connection is lost it freezes at the last update. The thin progress bar under the header glides from one update to the next (and jumps straight back to the start when a new run begins; with *reduce motion* set in your system it simply steps). The time left comes from the run's own pace once it has 3 points and 3 seconds behind it (before that, from the procedure's estimate, if any), and is shown to 5 s once it is over a minute, so it does not flicker.
+**Header.** The run's name and data folder, progress (`123 / 400 pts · ~00:42 left` for a sweep, `96 samples · 00:12 of 00:40` for a monitor; the bar under the header shows the fraction), elapsed time, a status pill (*Running, Done, Stopped, Failed, Interrupted, Not connected*, tinted by state; click it for the details: where the viewer connects, or why it cannot and what to do, marked with ⓘ when there is something to read), **Stop run…** and the theme picker (the same six themes as `DashPlotter`; the menu closes when you click, tab or press Esc anywhere outside it). The elapsed clock is counted in your browser, so it moves on exactly once a second; when the connection is lost it freezes at the last update. The thin progress bar under the header glides from one update to the next (and jumps straight back to the start when a new run begins; with *reduce motion* set in your system it simply steps). The time left comes from the run's own pace once it has 3 points and 3 seconds behind it (before that, from the procedure's estimate, if any), and is shown to 5 s once it is over a minute, so it does not flicker.
 
 **Stop run….** Asks first (*Stop this run? Points measured so far are kept.*), so a stray click never ends a measurement; it is outlined in the theme's danger colour, never the accent. Once confirmed it reads *Stopping…* until the current point (or monitor sample) is done, then *Stopped*. The data measured so far is saved in every write mode and the run is recorded with `status: "stopped"`. Stop is disabled when nothing is running or the connection is lost.
 
-**Now strip.** One line above the plots with what is happening now: where a sweep's controllers are (each axis's value and `i/n`; in a snake scan the fastest axis has a *→ forward* / *← reverse* chip, since its position is a grid index, not progress along the row), the latest value of each scalar readout (**Choose** picks which, saved per procedure name; see *Readings that stay still* below), a sparkline of the first readout's last 40 readings in the order they were measured, and on the right *updated 0.4 s ago · 8.0 pts/s*. When a running measurement sends nothing for five times its usual interval (at least 3 s), that turns into *no new data for 12 s* in the warning colour: the measurement has stalled, the viewer has not frozen. Negative numbers everywhere use a real minus sign (−), as wide as a digit.
+**Now strip.** One line above the plots with what is happening now: where a sweep's controllers are (each axis's value and `i/n`; in a snake scan the fastest axis has a *→ forward* / *← reverse* chip, since its position is a grid index, not progress along the row), the latest value of each scalar readout (hover one and click its **×** to hide it; hidden readouts fold into a **+N hidden** chip at the end, whose menu shows them again, one by one or **Show all**; saved per procedure name; see *Readings that stay still* below), a sparkline of one readout's last 40 readings in the order they were measured, right after that readout, whose name has a dot in the accent colour (click another readout's value to move it there; saved per procedure name), and on the right *updated 0.4 s ago · 8.0 pts/s*. When a running measurement sends nothing for five times its usual interval (at least 3 s), that turns into *no new data for 12 s* in the warning colour: the measurement has stalled, the viewer has not frozen. Negative numbers everywhere use a real minus sign (−), as wide as a digit.
 
 **Plots.** A new run starts with default plots, at most six, readout by readout: a number is a line against the innermost sweep axis (a heatmap of the two innermost axes when there are two or more; a line against time in a monitor); a readout with its own dimension (a trace's `freq`) is a line against it, its first component if it has components (a VNA's `mag`); a 2-D readout without components (a camera frame) is a heatmap of its two dimensions; a readout that is only components (a lock-in's `X`, `Y`) gets one plot per component. You can change them freely, see the next section.
 
-**Titles.** Every plot is named by what it is: a heatmap is *Current map*, a line with sliders (a cut through more dimensions) *Line cut*, a line against time *Current vs time*, any other line *Current vs Vgt*, a line along a stacked axis *Vgt sweeps*. The subtitle under it names the readout and the axes, and where the sliders are (`s vs Vsd at Vgt = 0.25 V (latest)`, `freq binned ×3`). Two plots that would share a title get their readout added (*Line cut · s*, *Line cut · t*), then a number. A heatmap's header shows its colour map; a line along a stacked axis a gradient legend instead (below).
+**Titles.** Every plot is named by what it is: a heatmap is *Current map*, a line with sliders (a cut through more dimensions) *Line cut*, a line against time *Current vs time*, any other line *Current vs Vgt*, a line along a stacked axis *Vgt sweeps*. There is no line under the title: the axis titles and the colour bar name the readout and the axes, and the sliders say where the slices are; hover the title for the whole description (`s vs Vsd at Vgt = 0.25 V (latest)`). A heatmap that was binned to keep it small has a chip next to its title (`freq binned ×3`). Two plots that would share a title get their readout added (*Line cut · s*, *Line cut · t*), then a number. A line along a stacked axis has a gradient legend under its title (below). Click a plot's title to find it in the Plots list, where its **⋯** menu is.
 
-**Layout.** The toolbar above the plots says how many plots there are and holds the **layout picker**: nine layouts in a 3 × 3 grid (*Single, Main + 2 right, 2 × 2, 2 columns, Main + 2 below, Main + 3 right, 2 rows, 3 columns, 3 × 2*), also on **Alt+1** … **Alt+9**. The layout fills the window below the toolbar, so the plots are as large as the screen allows; in a layout with a main slot, the first heatmap goes there. Plots beyond the layout's slots go two to a row below a divider (*Main + 2 right shows 3 · 2 more below*) and the page scrolls to them; an empty slot offers **+ Add plot**. Switching layouts only moves the cards: nothing is redrawn and zoom is kept. The layout is saved with the plots, per procedure name; on a window under 900 px the plots are one column. *Reset layout* (at the bottom of the picker) brings the default plots and layout back.
+**Layout.** The **layout picker** sits at the right of the Now strip: nine layouts in a 3 × 3 grid (*Single, Main + 2 right, 2 × 2, 2 columns, Main + 2 below, Main + 3 right, 2 rows, 3 columns, 3 × 2*), also on **Alt+1** … **Alt+9**. The layout fills the window below the toolbar, so the plots are as large as the screen allows; in a layout with a main slot, the first heatmap goes there. Plots beyond the layout's slots go two to a row below a divider (*Main + 2 right shows 3 · 2 more below*) and the page scrolls to them; an empty slot offers **+ Add plot**. Switching layouts only moves the cards: nothing is redrawn and zoom is kept. The layout is saved with the plots, per procedure name; on a window under 900 px the plots are one column. *Reset layout* (at the bottom of the picker) brings the default plots and layout back.
 
 **Zoom.** Drag on a plot to zoom; the zoom survives every update while the run goes, a change of layout and of theme. Double-click to zoom back out.
 
@@ -1478,11 +1490,11 @@ Plots belong to the procedure name, as saved layouts do: an earlier run of the s
 
 #### Building your own plots
 
-The plots are made in the **sidebar**. It is open on windows 1300 px wide or more and collapses to a thin strip on narrower ones; the « / » button changes that and the choice is remembered. It opens by itself while you add or edit a plot. The « button above the cards folds the sidebar. The **Plots** card lists the plots (a glyph for the type, the title and what it shows; click a row to scroll to its plot).
+The plots are made in the **sidebar**, which is always open (on a window under 900 px it sits above the plots). The **Plots** card lists the plots (a glyph for the type, the title and what it shows; click a row to scroll to its plot).
 
 * **+ Add plot** (next to the card's title, or in an empty slot of the layout) opens a small form, filled in from the top: **Plot type** (*Line* or *Heatmap*), **Readout**, **Component** (only for a readout with a `"component"` dimension), **X axis** and, for a heatmap, **Y axis**, each with an *index* toggle, **Show** (the time window) when time is on an axis, and, for a heatmap, **Colours**. *Add* closes the form once the plot is added.
-* The **⋯** menu on a plot's header has **Edit…** (the same form for that plot), **Duplicate** (a copy right after it, to try other settings) and **Remove**. When editing, **Apply** changes the plot and keeps the form open (the button reads *✓ Applied* until you change a field), so you can try several settings in a row; **Close** puts the form away.
-* **Removing a plot** while the run is going asks first; after the run it is immediate. Either way a note at the bottom offers **Undo** for 8 seconds and puts the plot back where it was.
+* The **⋯** menu at the end of a plot's row in the Plots list has **Edit…** (the same form for that plot), **Duplicate** (a copy right after it, to try other settings) and **Remove**. When editing, **Apply** changes the plot and keeps the form open (the button reads *✓ Applied* until you change a field), so you can try several settings in a row; **Close** puts the form away.
+* **Removing a plot** is immediate, while a run goes too (nothing stops the live plots to ask): a note at the bottom offers **Undo** for 8 seconds and puts the plot back where it was.
 
 There are two plot types: a **line** draws the readout's value against x, a **heatmap** against x and y. What can go on x and y depends on the run and the readout:
 
@@ -1506,7 +1518,7 @@ and in a monitor: the latest trace (Line, x = `freq`, a time slider), the trace 
 
 **Stacked axes.** `Vsd ▸ Vgt` joins two sweep axes into one axis of `len(Vsd) × len(Vgt)` points: the first (outer) axis in blocks, the second (inner) running within each block, so a 3-D data set fits in one heatmap (all of a VNA scan's traces, or every Coulomb-diamond plane of a `B`, `Vsd`, `Vgt` scan). The axis is the combined index: ticks at the start of the blocks name the outer value (`Vsd = -4.5 mV`), faint lines separate the blocks, and hovering a point names both values (`#42 · Vsd = -4.5 mV · Vgt = 0.1 V`). Both orders are offered (`Vsd ▸ Vgt`, `Vgt ▸ Vsd`); axes that move together (a parametric sweep) are not stacked, and neither are time or a readout's own dimension. Both stacked axes leave the sliders; the index toggle does not apply. A **line** along a stacked axis (*Vgt sweeps*) draws one trace per outer value, coloured along the theme's sweep ramp by that value (light to dark, so a row keeps its colour as the run goes on), with the row being measured on top in the accent colour; the plot's header has a gradient legend from the first to the latest finished row and names the live one, instead of a legend per trace.
 
-A heatmap sends at most 250 000 cells to the browser: above that, the axis that is not stacked (nor time) is binned, neighbouring points averaged, and the subtitle says so (`freq binned ×3`). Points along a stacked axis are never binned.
+A heatmap sends at most 250 000 cells to the browser: above that, the axis that is not stacked (nor time) is binned, neighbouring points averaged, and a chip next to the plot's title says so (`freq binned ×3`). Points along a stacked axis are never binned.
 
 **Empty plots say why:** *Waiting for the first point* (or *sample*) before any data arrives, *Not measured yet at this slice* when a slider points at a part of the scan not reached yet, the reason and *Edit the plot, or remove it* when a saved plot does not fit this run, and *Could not draw this plot: …* if drawing it failed; the other plots keep updating.
 
@@ -1514,9 +1526,9 @@ A heatmap sends at most 250 000 cells to the browser: above that, the axis that 
 
 **Refreshing.** While a run goes, a plot is redrawn only when the part of the run it shows has changed (a plot pinned on a slider to points already measured stays still), and a figure larger than about 2 MB (in practice a line against time with more than about 125 000 samples; a heatmap stays under it, since it sends at most 250 000 cells) is redrawn at most every 2 s. When the run ends, or when you change the theme, a slider, the selection or the layout, every plot is redrawn at once.
 
-**Colours.** A heatmap uses its theme's colour scale until you pick another in **Colours**: Viridis, Cividis, Inferno, Magma, Plasma or Greys (sequential, for a magnitude), RdBu or Balance (diverging, for signed data), Twilight (cyclic, for a phase). *reverse* flips the scale; *centre on 0* makes the colour range symmetric around zero, so zero always gets the middle colour (white on RdBu) — use it with the diverging maps; on data that is all positive it only uses the upper half of the scale. The choice is per plot and saved with the layout. On the dark *console* theme, maps whose low end is near black (Inferno, Magma) blend into the background where the data is low.
+**Colours.** A heatmap uses its theme's colour scale until you pick another in **Colours**. On *Orchid* and *Dark Orchid* that is a diverging green–cream–gold (green–dark–gold on Dark Orchid) for all data: centred on 0 when the data has both signs, so zero gets the middle colour, otherwise spread over the data's range. The maps: Viridis, Cividis, Inferno, Magma, Plasma or Greys (sequential, for a magnitude), RdBu or Balance (diverging, for signed data), Twilight (cyclic, for a phase). *reverse* flips the scale; *centre on 0* makes the colour range symmetric around zero, so zero always gets the middle colour (white on RdBu) — use it with the diverging maps; on data that is all positive it only uses the upper half of the scale. The choice is per plot and saved with the layout. On the dark *console* theme, maps whose low end is near black (Inferno, Magma) blend into the background where the data is low.
 
-**Components.** A readout with a trailing dimension named `"component"` (at any position: `S21` with `mag` and `phase`, a lock-in with `X` and `Y`) shows one component at a time; pick it in the **Component** field. Axis titles and colour bars use the component's own unit from `data_units`, e.g. `S21 · mag (dB)`. A dimension of labels with another name is an ordinary dimension: labelled ticks on an axis, or a slider, with the chosen label named in the plot's subtitle.
+**Components.** A readout with a trailing dimension named `"component"` (at any position: `S21` with `mag` and `phase`, a lock-in with `X` and `Y`) shows one component at a time; pick it in the **Component** field. Axis titles and colour bars use the component's own unit from `data_units`, e.g. `S21 · mag (dB)`. A dimension of labels with another name is an ordinary dimension: labelled ticks on an axis, or a slider, with the chosen label shown next to its slider.
 
 **Index.** Tick *index* next to X or Y to draw that axis against the point number instead of its coordinate values (titles say `freq index`, `Vgt index`). Use it when the values are missing, change from run to run, or are stored as a component of the data rather than as an axis (an old `["f", "mag", "phase"]` image, where the frequency is itself a component: plot `mag` against the index, or `f` as its own component). Time has no index option.
 
@@ -1528,7 +1540,7 @@ bench.add_virtual_readout("S21_min", sources=["S21"], transform=lambda d: float(
 
 List the image too (`readouts=["S21", "S21_min"]`): a virtual readout's sources must be recorded. The `images`, `vna_scan`, `camera` and `layers` scenarios of the examples show all of this.
 
-**Sliders and "Follow latest row".** Every dimension a plot does not show gets a slider under the plot, with the value it selects next to it. A sweep axis also gets a **Follow latest row** checkbox (a monitor's time *Follow latest sample*): ticked, the slider moves with the newest row and the plot follows it; dragging the slider unticks it and pins the plot to that row; ticking it again jumps back to the newest row. A sweep axis's slider reaches only as far as the rows measured so far. A readout's own dimension (`freq`) cannot follow: its slider starts at the first point. While the run goes, a line marks its newest point with a dot in the accent colour. The subtitle always says where the slices are, for example `B = 0.5 T · Vsd = 2 mV (latest) · freq = 6e+09 Hz`.
+**Sliders and "Latest".** Every dimension a plot does not show gets a slider under the plot's title, one line each, with the value it selects next to it. A sweep axis (and a monitor's time) also gets a **Latest** checkbox (its tooltip says *Follow the latest row*, or *sample*): ticked, the slider moves with the newest row and the plot follows it; dragging the slider unticks it and pins the plot to that row; ticking it again jumps back to the newest row. A sweep axis's slider reaches only as far as the rows measured so far. A readout's own dimension (`freq`) cannot follow: its slider starts at the first point. While the run goes, a line marks its newest point with a dot in the accent colour. The title's tooltip says where all the slices are at once, for example `B = 0.5 T · Vsd = 2 mV (latest) · freq = 6e+09 Hz`. A plot never spills out of its card: in a small layout slot the slider bar scrolls first, then the plot gets smaller.
 
 **Layouts are remembered per procedure name.** Every change is saved in `~/.orchid/viewer/` (or `$ORCHID_HOME/viewer/`), so the next run with the same name opens your plots. Plots that do not fit the new run (a readout or axis that is gone, a sweep plot for a monitor) are left out with a note at the top of the Plots card (a layout that could not be saved is reported there too); if none fit, the defaults are used. No message is ever inserted above the plots, so the page never shifts under you: run state is in the header, connection details behind the status, notes about plots in the Plots card, and one-off messages at the bottom. Hidden readouts in the rail are saved the same way.
 
@@ -1560,7 +1572,7 @@ orchid-viewer --endpoint ws://127.0.0.1:9000 --token <token>
 | `--port` | `8054` | port of the viewer's own web page |
 | `--endpoint` | `ws://127.0.0.1:$ORCHID_PORT` (8765) | where the bench is serving |
 | `--token` | read from `~/.orchid/token` | the endpoint's token |
-| `--theme` | `orchid` | `orchid`, `t1000`, `vitsoe`, `modern` or `console` |
+| `--theme` | `orchid` | `orchid`, `orchid-dark`, `t1000`, `vitsoe`, `modern` or `console` |
 | `--keep-runs` | `5` | how many earlier runs you can keep in memory ([Earlier runs](#earlier-runs)); `0` turns earlier runs off |
 | `--no-browser` | off | do not open the page |
 
@@ -3661,7 +3673,7 @@ A web page (default `http://127.0.0.1:8054`) that follows the runs of a bench th
 | `--port` | `8054` | Port of the viewer's web page |
 | `--endpoint` | `ws://127.0.0.1:$ORCHID_PORT` (8765) | The bench's endpoint |
 | `--token` | contents of `~/.orchid/token` | The endpoint's token |
-| `--theme` | `orchid` | `orchid`, `t1000`, `vitsoe`, `modern`, `console` |
+| `--theme` | `orchid` | `orchid`, `orchid-dark`, `t1000`, `vitsoe`, `modern`, `console` |
 | `--keep-runs` | `5` | Earlier runs you can keep in memory; `0` turns earlier runs off |
 | `--no-browser` | off | Do not open the page |
 

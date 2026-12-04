@@ -136,14 +136,14 @@ class TestPlotStates:
         app.orchid_state.sync()
         app.orchid_state.add("line", "s", "axis:y")
         panels = app.orchid_state.panels
-        real = viewer_app.figure_and_note
+        real = viewer_app.figure_parts
 
         def flaky(run, panel, theme, view=None):
             if panel.id == panels[0].id:
                 raise RuntimeError("boom")
             return real(run, panel, theme, view)
 
-        monkeypatch.setattr(viewer_app, "figure_and_note", flaky)
+        monkeypatch.setattr(viewer_app, "figure_parts", flaky)
         response = figures_request(app, [p.id for p in panels])
         figures = [response[pattern_key("lp-graph", p.id)]["figure"] for p in panels]
         assert notes(figures[0])[0] == "Could not draw this plot: RuntimeError: boom"

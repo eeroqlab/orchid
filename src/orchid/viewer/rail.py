@@ -14,7 +14,7 @@ import numpy as np
 from ..endpoint.state import LiveRun
 
 __all__ = [
-    "LEFT_RAIL_MIN_WIDTH", "Progress", "Reading", "activity_text", "run_summary", "scan_direction", "format_duration", "format_reading", "format_value", "left_rail_open", "position_rows", "progress", "readout_rows",
+    "Progress", "Reading", "activity_text", "run_summary", "scan_direction", "format_duration", "format_reading", "format_value", "position_rows", "progress", "readout_rows",
     "schema_sections", "stop_button",
 ]
 
@@ -346,21 +346,6 @@ def schema_sections(run: LiveRun | None) -> list[tuple[str, list[tuple[str, str]
     if run.controllers_in_use:
         sections.append(("Controllers", [("In use", ", ".join(run.controllers_in_use))]))
     return sections
-
-
-# ── the left rail ─────────────────────────────────────────────────────
-
-LEFT_RAIL_MIN_WIDTH = 1300       # window width (px) from which the left rail is open unless the user chose otherwise
-
-
-def left_rail_open(preference, width, editing: bool) -> bool:
-    """Whether the left rail is shown open: always while a plot is being added or edited; otherwise the user's
-    choice (``"open"`` / ``"collapsed"``) if there is one, else open on a wide window (and before the width is known)."""
-    if editing or preference == "open":
-        return True
-    if preference == "collapsed":
-        return False
-    return width is None or width >= LEFT_RAIL_MIN_WIDTH
 
 
 # ── activity: is the data still coming? ───────────────────────────

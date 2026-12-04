@@ -444,8 +444,8 @@ class DashPlotter(PlotterBase):
         Maximum points shown on line plots (rolling window for monitors).
         Default 5000.
     theme : str
-        Initial UI theme. One of ``"orchid"`` (default), ``"t1000"``,
-        ``"vitsoe"``, ``"modern"``, ``"console"``.  Switchable live via
+        Initial UI theme. One of ``"orchid"`` (default), ``"orchid-dark"``,
+        ``"t1000"``, ``"vitsoe"``, ``"modern"``, ``"console"``.  Switchable live via
         the Appearance dropdown in the browser.
     rail_readouts : list of str, optional
         Readout names whose scalar values appear in the control rail.

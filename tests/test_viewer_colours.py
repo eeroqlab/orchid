@@ -18,12 +18,13 @@ THEME = THEMES["orchid"]
 S = ReadoutInfo("s", "scalar", unit="A")
 
 
-def scan():
+def scan(offset=-2.0):
+    """A 3 × 4 scan of 0…11 + offset: of both signs by default, one-sided with offset=0."""
     run = LiveRun(run_id="r", kind="sweep", name="scan", readouts=[S], started=1.0,
                   axes=[AxisInfo("x", 0, "V", np.arange(3.0)), AxisInfo("y", 1, "V", np.arange(4.0))])
     for i in range(3):
         for j in range(4):
-            run.set_point((i, j), {"s": float(i * 4 + j) - 2.0})
+            run.set_point((i, j), {"s": float(i * 4 + j) + offset})
     return run
 
 
@@ -42,9 +43,22 @@ def scale(fig):
 class TestFigure:
     def test_the_theme_scale_by_default(self):
         for name, theme in THEMES.items():
-            fig = figure_for(scan(), heat(), theme)
+            fig = figure_for(scan(offset=0.0), heat(), theme)                    # one-sided data
             assert scale(fig) == [[float(p), c] for p, c in theme["colorscale"]], name
             assert "zmid" not in trace(fig)
+
+    def test_orchids_diverging_map_is_for_all_data_and_centred_on_zero_for_both_signs(self):
+        orchid = THEMES["orchid"]
+        fig = figure_for(scan(), heat(), orchid)                                 # −2 … 9: both signs
+        assert scale(fig) == [[float(p), c] for p, c in orchid["colorscale"]] and trace(fig)["zmid"] == 0
+        assert scale(fig)[3][1] == "#F2F0EA"                                     # cream at 0
+        one_sided = figure_for(scan(offset=0.0), heat(), orchid)                 # the same map, over the data's range
+        assert scale(one_sided) == scale(fig) and "zmid" not in trace(one_sided)
+        for name, theme in THEMES.items():                                        # themes with a sequential map
+            if not theme.get("centre_signed"):
+                assert "zmid" not in trace(figure_for(scan(), heat(), theme)), name
+        chosen = figure_for(scan(), heat(colormap="Viridis"), orchid)            # a chosen map wins
+        assert "zmid" not in trace(chosen) and scale(chosen)[0][1] == plotly.colors.get_colorscale("Viridis")[0][1]
 
     @pytest.mark.parametrize("name", list(COLORMAPS))
     def test_a_chosen_map(self, name):
@@ -56,7 +70,7 @@ class TestFigure:
         fig = figure_for(scan(), heat(colormap="Viridis", reverse=True), THEME)
         viridis = plotly.colors.get_colorscale("Viridis")
         assert scale(fig)[0] == [0.0, viridis[-1][1]] and scale(fig)[-1] == [1.0, viridis[0][1]]
-        themed = figure_for(scan(), heat(reverse=True), THEME)
+        themed = figure_for(scan(offset=0.0), heat(reverse=True), THEME)
         assert scale(themed)[0][1] == THEME["colorscale"][-1][1]
 
     def test_centred_on_zero(self):

@@ -291,7 +291,7 @@ class TestEventStrip:
         fig = self.figure([])
         now = [t for t in fig["data"] if t.get("name") == "now"][0]
         assert arr(now["x"])[0] == 100.0 and arr(now["y"])[0] == 100.0
-        assert any(s.get("x0") == 100.0 and s["line"]["color"] == THEME["accent"] for s in fig["layout"]["shapes"])
+        assert any(s.get("x0") == 100.0 and s["line"]["color"] == THEME["live"] for s in fig["layout"]["shapes"])   # live, not accent
 
     def test_the_time_axis_follows_the_window_and_cannot_be_zoomed(self):
         fig = self.figure([], window=30.0)

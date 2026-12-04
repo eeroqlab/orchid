@@ -57,7 +57,7 @@ def post(app, key, outputs, inputs, state=(), view=None):
 
 
 def figure_outputs(app, panel_ids, run=None):
-    """Every output of refresh_figures for these panels: figures, lp-seen, subtitles, chips and the line-cut controls."""
+    """Every output of refresh_figures for these panels: figures, lp-seen, title tooltips, chips and the line-cut controls."""
     from orchid.viewer.model import slice_notes
 
     state = app.orchid_state
@@ -72,7 +72,7 @@ def figure_outputs(app, panel_ids, run=None):
     def cut(kind, prop):
         return [{"id": {**s, "type": kind}, "property": prop} for s in sliders]
 
-    return [ids("lp-graph", "figure"), {"id": "lp-seen", "property": "data"}, ids("lp-sub", "children"), ids("lp-chip", "children"),
+    return [ids("lp-graph", "figure"), {"id": "lp-seen", "property": "data"}, ids("lp-title", "title"), ids("lp-chip", "children"),
             cut("lp-slider", "value"), cut("lp-slider", "max"), cut("lp-pushed", "data"), cut("lp-cut-value", "children")]
 
 
@@ -138,7 +138,7 @@ def test_panels_are_rebuilt_only_when_the_run_or_its_panel_set_changed():
     first = call(app, "lp-plots", [("lp-poll", "n_intervals", 1), ("lp-tick", "data", 0)], [("lp-structure", "data", "idle")])
     assert first["lp-structure"]["data"] == "r1|1"
     assert "lp-graph" in json.dumps(first["lp-plots"]["children"]) and first["lp-now"]["className"] == "lp-now"
-    assert first["lp-plot-count"]["children"] == "1 plot"
+    assert "lp-plot-count" not in first                                             # no "N plots" line any more
     again = call(app, "lp-plots", [("lp-poll", "n_intervals", 2), ("lp-tick", "data", 0)], [("lp-structure", "data", "r1|1")])
     assert again == {}                                      # nothing to send
 
@@ -202,7 +202,7 @@ def act(app, trigger, draft=None, tick=0, values=None, panels=(), full=False):
     inputs = [
         {"id": "lp-add", "property": "n_clicks", "value": 0}, pattern("lp-edit", "n_clicks"), pattern("lp-remove", "n_clicks"),
         pattern("lp-dup", "n_clicks"), fields, buttons, {"id": "lp-reset", "property": "n_clicks", "value": 0},
-        {"id": "lp-add-mini", "property": "n_clicks", "value": 0}, slots,
+        slots,
     ]
     component = json.dumps(trigger[0], sort_keys=True, separators=(",", ":")) if isinstance(trigger[0], dict) else trigger[0]
     changed = f"{component}.{trigger[1]}"
@@ -216,9 +216,7 @@ def act(app, trigger, draft=None, tick=0, values=None, panels=(), full=False):
     put(inputs)
     body = {
         "output": edit_key(app),
-        "outputs": [{"id": "lp-draft", "property": "data"}, {"id": "lp-tick", "property": "data"},
-                    {"id": "lp-confirm-remove", "property": "displayed"}, {"id": "lp-confirm-remove", "property": "message"},
-                    {"id": "lp-remove-pending", "property": "data"}],
+        "outputs": [{"id": "lp-draft", "property": "data"}, {"id": "lp-tick", "property": "data"}],
         "inputs": inputs,
         "state": [{"id": "lp-draft", "property": "data", "value": draft}, {"id": "lp-tick", "property": "data", "value": tick}],
         "changedPropIds": [changed],
@@ -309,13 +307,13 @@ def test_notes_about_the_plots_are_in_the_plots_card_not_above_the_plots():
     assert '"lp-notice"' not in layout and layout.index('"id": "lp-add"') < layout.index('"id": "lp-plot-notes"') < layout.index('"id": "lp-plot-list"')
 
 
-def test_the_sidebar_cards_have_plain_title_rows_and_the_fold_button_has_its_own_row():
+def test_the_sidebar_cards_have_plain_title_rows():
     app, _ = app_with_run()
     layout = layout_of(app)
     text = json.dumps(layout, ensure_ascii=False)
     assert '"data-card": "plots"' not in text and "lp-plots-body" not in text           # Plots does not fold
     assert text.count('"className": "ov-card-title"') >= 3                               # Runs, Plots, Run info (+ Events)
-    assert text.index('"id": "lp-left-toggle"') < text.index('"className": "lp-left-body"')   # « above the cards
+
 
 
 def test_changing_a_field_updates_the_draft():
@@ -325,15 +323,15 @@ def test_changing_a_field_updates_the_draft():
     assert changed["kind"] == "heatmap" and changed["y"] is not None
 
 
-def test_remove_while_the_run_goes_asks_first():
+def test_remove_while_the_run_goes_is_immediate_with_undo_and_asks_nothing():
     app, _ = app_with_run()
     state = app.orchid_state
     victim = state.panels[0].id
-    response = act(app, ({"type": "lp-remove", "index": victim}, "n_clicks"), values=1, full=True)
-    assert response["lp-confirm-remove"]["displayed"] is True and response["lp-remove-pending"]["data"] == victim
-    assert "‘S map’ while the run is going" in response["lp-confirm-remove"]["message"] and len(state.panels) == 1
-    tick = call(app, "lp-tick", [("lp-confirm-remove", "submit_n_clicks", 1)], [("lp-remove-pending", "data", victim), ("lp-tick", "data", 4)])
-    assert state.panels == [] and tick == {"lp-tick": {"data": 5}}
+    draft, tick = act(app, ({"type": "lp-remove", "index": victim}, "n_clicks"), values=1)
+    assert state.panels == [] and tick == 1 and draft == "unchanged"                 # no dialog: the live plots go on
+    assert state.recently_removed().id == victim                                      # the toast offers Undo
+    layout = json.dumps(app.server.test_client().get("/_dash-layout").get_json())
+    assert "lp-confirm-remove" not in layout and "lp-confirm-stop" in layout          # only Stop run… still asks
 
 
 def test_remove_after_the_run_is_immediate():
@@ -417,7 +415,7 @@ def test_a_following_cut_moves_its_slider_and_says_where_it_is():
     value = json.dumps({"axis": "axis:y", "panel": panel.id, "type": "lp-cut-value"}, sort_keys=True, separators=(",", ":"))
     assert response[key] == {"value": 2, "max": 2} and response[pushed] == {"data": 2}
     assert response[value] == {"children": "2 V"}
-    assert response[pattern_key("lp-sub", panel.id)]["children"] == "s vs x at y = 2 V (latest)"
+    assert response[pattern_key("lp-title", panel.id)]["title"] == "Line cut — s vs x at y = 2 V (latest)\nClick to show it in the Plots list"
 
 
 # ── progress, Stop and the rail ───────────────────────────────────────
@@ -492,25 +490,77 @@ def test_the_rail_shows_the_position_and_the_latest_values():
     assert call(app, "lp-rail-live", [("lp-poll", "n_intervals", 3)], [("lp-rail-seen", "data", stamp)]) != {}
 
 
-def test_the_structure_update_brings_the_schema_and_the_readout_choice():
+def test_the_structure_update_brings_the_schema():
     app, _ = app_with_run()
     response = call(app, "lp-plots", [("lp-poll", "n_intervals", 1), ("lp-tick", "data", 0)], [("lp-structure", "data", "idle")])
     assert response["lp-now"]["className"] == "lp-now" and response["lp-runinfo-sum"]["children"] == "sweep · 4 × 3"
     text = json.dumps(response["lp-rail-static"]["children"], ensure_ascii=False)
     for expected in ("my scan", "4 × 3 = 12 points", "1. x"):
         assert expected in text, expected
-    assert "lp-rail-show" in json.dumps(response["lp-rail-choose"]["children"])
+    assert "lp-rail-choose" not in response and "lp-readouts-choose" not in json.dumps(layout_of(app))   # no Choose
 
 
-def test_choosing_readouts_hides_the_others_from_the_rail_and_remembers_it():
-    app, _ = app_with_run()
-    call(app, "lp-rail-sink", [("lp-rail-show", "value", [])])
-    assert app.orchid_state.hidden_readouts == ["s"]
-    response = call(app, "lp-rail-live", [("lp-poll", "n_intervals", 1)], [("lp-rail-seen", "data", None)])
-    text = json.dumps(response["lp-rail-live"]["children"])
-    assert "All scalar readouts are hidden." in text and "lp-readouts-choose" in text          # Choose stays to bring them back
-    call(app, "lp-rail-sink", [("lp-rail-show", "value", ["s"])])
-    assert app.orchid_state.hidden_readouts == []
+def readout_click(app, kind, name, names):
+    """A click on a readout's × (kind "lp-hide-readout"), on an item of the "+N hidden" menu ("lp-show-readout") or on a
+    readout's value ("lp-spark-readout")."""
+    key = next(k for k in app.callback_map if "lp-rail-live.children@" in k)
+    inputs = [[{"id": {"type": t, "name": n}, "property": "n_clicks", "value": 1 if (t, n) == (kind, name) else 0}
+               for n in names.get(t, [])] for t in ("lp-hide-readout", "lp-show-readout", "lp-spark-readout")]
+    changed = json.dumps({"name": name, "type": kind}, separators=(",", ":")) + ".n_clicks"
+    reply = send(app, {"output": key, "outputs": {"id": "lp-rail-live", "property": "children"}, "inputs": inputs,
+                       "state": [], "changedPropIds": [changed]})
+    assert reply.status_code == 200, reply.get_data(as_text=True)
+    return json.dumps(reply.get_json()["response"]["lp-rail-live"]["children"], ensure_ascii=False)
+
+
+def test_a_readouts_cross_hides_it_and_the_hidden_chip_brings_it_back():
+    run = LiveRun(run_id="r1", kind="sweep", name="my scan", started=1000.0,
+                  axes=[AxisInfo("x", 0, "V", np.arange(4.0))], readouts=[ReadoutInfo("s", "scalar", unit="A"), ReadoutInfo("t", "scalar")])
+    run.set_point((1,), {"s": 7.0, "t": 2.0})
+    app = create_app(FakeClient("connected", run))
+    app.orchid_state.sync()
+    strip = json.dumps(call(app, "lp-rail-live", [("lp-poll", "n_intervals", 1)], [("lp-rail-seen", "data", None)]), ensure_ascii=False)
+    assert '"title": "Hide s"' in strip and "hidden" not in strip                        # a × per readout, no chip yet
+    text = readout_click(app, "lp-hide-readout", "s", {"lp-hide-readout": ["s", "t"], "lp-show-readout": []})
+    assert app.orchid_state.hidden_readouts == ["s"] and '"+1 hidden"' in text and '"Hide t"' in text
+    text = readout_click(app, "lp-hide-readout", "t", {"lp-hide-readout": ["t"], "lp-show-readout": ["s"]})
+    assert app.orchid_state.hidden_readouts == ["s", "t"] and '"+2 hidden"' in text and '"Show all"' in text
+    assert "lp-now-group" in text                                                         # the line before it stays
+    text = readout_click(app, "lp-show-readout", "t", {"lp-hide-readout": [], "lp-show-readout": ["s", "t", "*all*"]})
+    assert app.orchid_state.hidden_readouts == ["s"] and '"Show all"' not in text           # one hidden: its own item only
+    readout_click(app, "lp-hide-readout", "t", {"lp-hide-readout": ["t"], "lp-show-readout": ["s"]})
+    text = readout_click(app, "lp-show-readout", "*all*", {"lp-hide-readout": [], "lp-show-readout": ["s", "t", "*all*"]})
+    assert app.orchid_state.hidden_readouts == [] and "hidden" not in text
+
+
+def two_readout_app():
+    run = LiveRun(run_id="r1", kind="sweep", name="my scan", started=1000.0,
+                  axes=[AxisInfo("x", 0, "V", np.arange(4.0))], readouts=[ReadoutInfo("s", "scalar", unit="A"), ReadoutInfo("t", "scalar")])
+    for i in range(3):
+        run.set_point((i,), {"s": float(i), "t": 2.0 * i})
+    app = create_app(FakeClient("connected", run))
+    app.orchid_state.sync()
+    return app
+
+
+def test_the_sparkline_sits_after_its_readout_and_a_click_on_another_value_moves_it():
+    from orchid.viewer.app import _rail_live
+    from orchid.viewer.layout import LayoutStore
+
+    app = two_readout_app()
+    state = app.orchid_state
+
+    def strip():
+        return json.dumps(_rail_live(state.client.run, state), default=lambda o: o.to_plotly_json(), ensure_ascii=False)
+
+    text = strip()
+    assert text.index('"Hide s"') < text.index('"lp-spark"') < text.index('"Hide t"') and '"title": "s: the last 40 readings"' in text and "ov-now-followed" in text       # the first one
+    text = readout_click(app, "lp-spark-readout", "t", {"lp-hide-readout": ["s", "t"], "lp-spark-readout": ["s", "t"]})
+    assert state.spark_for() == "t" and text.index('"Hide t"') < text.index('"lp-spark"')                # now after t
+    assert '"title": "t: the last 40 readings"' in text
+    assert LayoutStore(state.store.directory).load("my scan").spark == "t"                                # remembered
+    readout_click(app, "lp-hide-readout", "t", {"lp-hide-readout": ["s", "t"], "lp-spark-readout": ["s", "t"]})
+    assert '"title": "s: the last 40 readings"' in strip()                       # t hidden: back to the first one shown
 
 
 def test_without_a_run_the_now_strip_is_not_shown():
@@ -637,11 +687,12 @@ def test_a_stopped_run_shows_a_check_and_the_glyph_buttons_are_icons_with_names(
     assert icon_and_label(response["lp-stop-btn"]["children"]) == ("lp-icon lp-icon-check", "Stopped")
     app, _ = app_with_run()
     layout = json.dumps(app.server.test_client().get("/_dash-layout").get_json(), ensure_ascii=False)
-    assert "lp-icon lp-icon-plus" in layout and '"aria-label": "Add a plot"' in layout
-    from orchid.viewer.app import _panel_divs
-    parts = json.dumps(_panel_divs(app.orchid_state.client.run, app.orchid_state),
+    assert "lp-icon lp-icon-plus" in layout                                             # + Add plot
+    from orchid.viewer.app import _panel_divs, _plot_list
+    parts = json.dumps([_plot_list(app.orchid_state.client.run, app.orchid_state),
+                        _panel_divs(app.orchid_state.client.run, app.orchid_state)],
                        default=lambda o: o.to_plotly_json(), ensure_ascii=False)
-    assert parts.count("lp-icon lp-icon-dots") == len(app.orchid_state.panels)         # the ⋯ menu, drawn
+    assert parts.count("lp-icon lp-icon-dots") == len(app.orchid_state.panels)         # the ⋯ menu, drawn, once a plot
     rendered = layout + parts
     assert '"aria-label": "S map options"' in rendered
     assert not any(glyph in rendered for glyph in ("✕", "⏹", "＋", "«", "»"))
@@ -759,49 +810,16 @@ def test_monitor_plots_hide_the_modebar_because_they_cannot_be_zoomed():
 
 # ── the left rail ─────────────────────────────────────────────────────
 
-def left_post(app, preference=None, width=1600, draft=None):
-    return call(app, "lp-left", [("lp-left-pref", "data", preference), ("lp-win-width", "data", width), ("lp-draft", "data", draft)])
-
-
 def test_the_page_is_the_sidebar_then_the_now_strip_the_toolbar_and_the_plots_with_no_right_column():
     app, _ = app_with_run()
     layout = json.dumps(app.server.test_client().get("/_dash-layout").get_json())
-    for expected in ("lp-left", "lp-add", "lp-reset", "lp-builder", "lp-plot-list", "lp-left-toggle", "lp-plot-count"):
+    for expected in ("lp-left", "lp-add", "lp-reset", "lp-builder", "lp-plot-list", "lp-layout-current"):
         assert f'"id": "{expected}"' in layout, expected
     assert '"id": "lp-rail"' not in layout and "lp-right-toggle" not in layout and "lp-columns" not in layout
-    assert (layout.index('"id": "lp-left"') < layout.index('"id": "lp-now"') < layout.index('"id": "lp-plot-count"')
-            < layout.index('"id": "lp-plots"'))
+    assert (layout.index('"id": "lp-left"') < layout.index('"id": "lp-now"') < layout.index('"id": "lp-layout-current"')
+            < layout.index('"id": "lp-plots"'))                                        # the picker on the Now strip's row
+    assert "lp-plot-count" not in layout and "lp-plot-toolbar" not in layout
     assert layout.index('"id": "lp-plot-list"') < layout.index('"id": "lp-rail-static"') < layout.index('"id": "lp-rail-events"')
-
-
-def test_the_left_rail_is_open_on_a_wide_window_and_collapsed_on_a_narrow_one():
-    app, _ = app_with_run()
-    wide, narrow = left_post(app, width=1600), left_post(app, width=900)
-    assert wide["lp-left"] == {"className": "lp-left"} and narrow["lp-left"] == {"className": "lp-left lp-left-collapsed"}
-    assert wide["lp-left-toggle"]["children"]["props"]["className"] == "lp-icon lp-icon-collapse"
-    assert narrow["lp-left-toggle"]["children"]["props"]["className"] == "lp-icon lp-icon-expand"
-
-
-def test_the_users_choice_beats_the_width_and_editing_opens_it():
-    app, _ = app_with_run()
-    assert left_post(app, "open", 900)["lp-left"]["className"] == "lp-left"
-    assert left_post(app, "collapsed", 1600)["lp-left"]["className"] == "lp-left lp-left-collapsed"
-    form = {"target": "new", "kind": "line", "readout": "s", "x": "x", "y": None, "window": 0}
-    assert left_post(app, "collapsed", 900, form)["lp-left"]["className"] == "lp-left"
-
-
-def toggle_post(app, clicks, preference=None, width=1600, draft=None):
-    return call(app, "lp-left-pref", [("lp-left-toggle", "n_clicks", clicks)],
-                [("lp-left-pref", "data", preference), ("lp-win-width", "data", width), ("lp-draft", "data", draft)])
-
-
-def test_the_toggle_flips_what_is_shown_and_remembers_it():
-    app, _ = app_with_run()
-    assert toggle_post(app, 1, None, 1600) == {"lp-left-pref": {"data": "collapsed"}}      # open because wide: collapse
-    assert toggle_post(app, 1, None, 900) == {"lp-left-pref": {"data": "open"}}            # collapsed because narrow: open
-    assert toggle_post(app, 1, "collapsed", 1600) == {"lp-left-pref": {"data": "open"}}
-    assert toggle_post(app, 1, "open", 900) == {"lp-left-pref": {"data": "collapsed"}}
-    assert toggle_post(app, 0) == {}
 
 
 # ── readings ──────────────────────────────────────────────────────────
@@ -833,8 +851,25 @@ def test_the_plot_list_names_each_plot_and_says_what_it_is():
     response = call(app, "lp-plots", [("lp-poll", "n_intervals", 1), ("lp-tick", "data", 0)], [("lp-structure", "data", "idle")])
     text = text_of(response["lp-plot-list"]["children"])
     assert "S map" in text and "Line cut" in text and "Heatmap · y × x" in text and "Line · x" in text
-    assert "lp-edit" not in text and "lp-remove" not in text                       # editing is on the card
     assert text.count('"data-target"') == 2 and pattern_key("lp-card", "heatmap:s").replace('"', '\\"') in text
+    for kind in ("lp-edit", "lp-dup", "lp-remove"):                                    # each row has the plot's ⋯ menu
+        assert text.count(f'"type": "{kind}"') == 2, kind
+    assert '"aria-label": "S map options"' in text
+
+
+def test_a_card_is_its_title_subtitle_and_plot_with_no_menu_and_no_colour_map_chip():
+    from orchid.viewer.app import _panel_chip, _panel_divs
+    from orchid.plotting._themes import THEMES
+
+    app, client = app_with_run()
+    state = app.orchid_state
+    heatmap = state.panels[0]
+    state.update(heatmap.id, "heatmap", "s", heatmap.x, heatmap.y, colormap="RdBu", centre=True)
+    cards = json.dumps(_panel_divs(client.run, state), default=lambda o: o.to_plotly_json(), ensure_ascii=False)
+    assert "lp-menu" not in cards and "lp-edit" not in cards and "ov-plot-title-btn" in cards
+    assert "ov-plot-sub" not in cards and "lp-sub" not in cards                         # no description under the title
+    assert '"title": "S map — s · y × x\\nClick to show it in the Plots list"' in cards   # it is the title's tooltip
+    assert _panel_chip(client.run, state.panels[0], THEMES["orchid"]) is None           # the colour bar says it
 
 
 def test_an_empty_plot_list_says_so():
@@ -846,11 +881,13 @@ def test_an_empty_plot_list_says_so():
     assert "No plots yet." in text_of(response["lp-plot-list"]["children"])
 
 
-def test_the_small_plus_of_the_collapsed_rail_adds_a_plot():
+def test_the_sidebar_is_always_open_with_nothing_to_fold_it():
     app, _ = app_with_run()
-    draft, _ = act(app, ("lp-add-mini", "n_clicks"), values=1)
-    assert draft["target"] == "new" and draft["kind"] == "line"
-    assert act(app, ("lp-add-mini", "n_clicks"), values=0)[0] == "unchanged"
+    layout = layout_of(app)
+    assert find_component(layout, "lp-left")["className"] == "lp-left"
+    text = json.dumps(layout)
+    for gone in ("lp-left-toggle", "lp-add-mini", "lp-left-pref", "lp-win-width", "lp-left-collapsed"):
+        assert gone not in text, gone
 
 
 def find_component(node, component_id):
@@ -903,3 +940,56 @@ def test_the_first_page_has_the_cards_in_their_places_already():
     assert find_component(layout, {"type": "lp-card", "index": "heatmap:s"})["style"] == {"gridRow": "1 / 3", "gridColumn": "1 / 5"}
     slots = find_component(layout, "lp-slots")["children"]
     assert len(slots) == 1 and slots[0]["props"]["className"] == "ov-slot-empty"          # Main + 2 right has 3 slots
+
+
+def test_a_slider_row_is_one_short_line_with_latest_explained_on_hover():
+    from orchid.viewer.app import _control_bar
+
+    app, client = app_with_run()
+    panel = app.orchid_state.add("line", "s", "axis:x")
+    (bar,) = _control_bar(client.run, panel)
+    (row,) = bar.children
+    name, slider, value, follow, *_ = row.children
+    assert (name.children, value.className) == ("y", "ov-num ov-control-value")
+    assert follow.title == "Follow the latest row" and follow.children[0].options == [{"label": "Latest", "value": "latest"}]
+
+
+def test_the_sparkline_has_no_label_and_says_what_it_is_on_hover():
+    from orchid.viewer.app import _rail_live
+
+    app, client = app_with_run()
+    for i in range(3):
+        client.run.set_point((i, 0), {"s": float(i)})
+    text = json.dumps(_rail_live(client.run, app.orchid_state), default=lambda o: o.to_plotly_json(), ensure_ascii=False)
+    assert "lp-spark" in text and "last 40 points" not in text
+    assert '"title": "s: the last 40 readings"' in text
+
+
+def test_the_now_card_and_the_layout_tile_share_one_row():
+    app, _ = app_with_run()
+
+    def by_class(node, name):
+        if isinstance(node, dict):
+            if node.get("props", {}).get("className") == name:
+                return node["props"]
+            node = list(node.values())
+        for value in node if isinstance(node, list) else []:
+            found = by_class(value, name)
+            if found is not None:
+                return found
+        return None
+
+    top = by_class(layout_of(app), "ov-topbar")
+    assert [c["props"].get("id") for c in top["children"]] == ["lp-now", "lp-layout-menu"]      # one row: Now, then the tile
+    tile = json.dumps(top["children"][1], ensure_ascii=False)
+    assert '"children": "Layout", "className": "ov-layout-tile-label"' in tile and "lp-icon lp-icon-chevron" in tile
+
+
+def test_the_closed_theme_menu_shows_the_chosen_themes_swatches():
+    from orchid.plotting._themes import THEMES
+
+    app = create_app(FakeClient("disconnected"))
+    reply = call(app, "lp-root", [("lp-theme-radio", "value", "orchid-dark")])
+    assert reply["lp-root"]["className"] == "theme-orchid-dark"
+    colours = [s["props"]["style"]["backgroundColor"] for s in reply["lp-theme-swatches"]["children"]]
+    assert colours == THEMES["orchid-dark"]["swatches"]

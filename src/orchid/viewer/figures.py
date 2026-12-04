@@ -28,7 +28,7 @@ from .model import (
 from .rail import format_value
 
 __all__ = [
-    "CANNOT_SHOW_HINT", "MAX_CELLS", "cut_max", "cut_value", "empty_figure", "failed_figure", "figure_and_note", "figure_for",
+    "CANNOT_SHOW_HINT", "MAX_CELLS", "cut_max", "cut_value", "empty_figure", "failed_figure", "figure_and_note", "figure_for", "figure_parts",
     "num", "payload_estimate", "sweep_legend",
 ]
 
@@ -49,7 +49,8 @@ class _Figure:
     def __init__(self, layout: dict | None = None):
         self.data: list[dict] = []
         self.layout: dict = layout if layout is not None else {}
-        self.notes: str | None = None          # for the card's subtitle (see figure_and_note), not part of the figure
+        self.notes: str | None = None          # where the sliders are (figure_parts); not part of the figure
+        self.binned: str | None = None         # what was binned to keep it small ("freq binned ×3"), for the card's chip
 
     @staticmethod
     def _props(kwargs: dict) -> dict:
@@ -162,7 +163,10 @@ _MONITOR_SKELETON = {
 }
 
 
-MARGIN = dict(l=48, r=10, t=18, b=40)      # the same on every card, so axes line up (a heatmap's colorbar takes its room)
+# the same on every card, so axes line up (a heatmap's colorbar takes its room); the top clears Plotly's toolbar
+# (24 px high, 4 px down: liveplot.css .modebar), so it never covers the plot. Lines against time have no toolbar
+# and set their own top (room for the event chips).
+MARGIN = dict(l=48, r=10, t=32, b=40)
 
 
 def _base(theme: dict, panel_id: str, run_id: str | None) -> _Figure:
@@ -323,8 +327,18 @@ def _budget(z: np.ndarray, x, y, data: PlotData):
     return _bin(z, axis, factor), x, y, f"{dim.name} binned ×{factor}"
 
 
+def _signed(panel: PanelSpec, theme: dict, z) -> bool:
+    """Whether a heatmap's theme map is centred on 0: no map was chosen, the theme's map is a diverging one, and the
+    data has both signs. Decided from the data, since a readout does not say whether it can be negative; a plot whose
+    first values are all one sign centres when the other sign comes."""
+    if panel.colormap or not theme.get("centre_signed") or z is None or not np.size(z):
+        return False
+    finite = np.asarray(z)[np.isfinite(z)]
+    return bool(finite.size and finite.min() < 0 < finite.max())
+
+
 def _colorscale(panel: PanelSpec, theme: dict) -> list:
-    """The heatmap's colour scale: the chosen map or the theme's own, reversed if asked."""
+    """The heatmap's colour scale: the chosen map, else the theme's, reversed if asked."""
     scale = plotly.colors.get_colorscale(panel.colormap) if panel.colormap else theme["colorscale"]
     if panel.reverse:
         scale = [[round(1 - float(p), 6), c] for p, c in reversed(scale)]
@@ -351,7 +365,7 @@ def _line(run: LiveRun, panel: PanelSpec, theme: dict, data: PlotData) -> _Figur
 
 
 def _newest_point(fig: _Figure, run: LiveRun, data: PlotData, x, y, theme: dict) -> None:
-    """While a sweep runs and the line follows the latest row, a dot in the accent colour on the point measured last."""
+    """While a sweep runs and the line follows the latest row, a dot in the live colour on the point measured last."""
     if run.status is not None or run.last_index is None or data.x.source != "axis" or data.values is None:
         return
     if not all(follows for dim, _, follows in data.notes if dim.source == "axis"):
@@ -359,7 +373,13 @@ def _newest_point(fig: _Figure, run: LiveRun, data: PlotData, x, y, theme: dict)
     k = int(run.last_index[data.x.position])
     if 0 <= k < len(y) and np.isfinite(y[k]):
         fig.add_scatter(x=[x[k]], y=[float(y[k])], mode="markers", name="newest", hoverinfo="skip",
-                        marker=dict(color=theme["accent"], size=9, line=dict(width=2, color=theme["panel"])))
+                        marker=dict(color=_live(theme), size=9, line=dict(width=2, color=theme["panel"])))
+
+
+def _live(theme: dict) -> str:
+    """What is happening now in a plot (a sweep's live row, a line's newest point): the theme's live colour, which is
+    not the accent (the accent marks what is active or selected in the page, never data)."""
+    return theme.get("live") or theme["ok"]
 
 
 def _sweep_ramp(theme: dict) -> list:
@@ -398,7 +418,7 @@ def _sweep_traces(fig: _Figure, run: LiveRun, data: PlotData, x, y, theme: dict)
         order.append(live)
     for k in order:
         here = k == live
-        colour = theme["accent"] if here else plotly.colors.sample_colorscale(ramp, [_ramp_t(values, k)])[0]
+        colour = _live(theme) if here else plotly.colors.sample_colorscale(ramp, [_ramp_t(values, k)])[0]
         fig.add_scatter(x=x[k * n:(k + 1) * n], y=rows[k], mode="lines", connectgaps=False, showlegend=False,
                         name=_point_text(outer, values, k), line=dict(color=colour, width=2.2 if here else 1.3))
 
@@ -466,11 +486,13 @@ def _heatmap(run: LiveRun, panel: PanelSpec, theme: dict, data: PlotData) -> _Fi
     if z is None:
         z = np.full((len(y), len(x)), np.nan, np.float32)
     z, x, y, binned = _budget(z, x, y, data)
+    signed = _signed(panel, theme, z)
     fig.add_heatmap(x=x, y=y, z=z, colorscale=_colorscale(panel, theme), colorbar=_colorbar(value_label(info, panel.component), theme),
-                    hoverongaps=False, **({"zmid": 0} if panel.centre else {}))
+                    hoverongaps=False, **({"zmid": 0} if panel.centre or signed else {}))
     fig.update_xaxes(title_text=axis_title(data.x, "x" in panel.index_axes), range=_range(x) if data.x.source == "axis" else None)
     fig.update_yaxes(title_text=axis_title(data.y, "y" in panel.index_axes), range=_range(y) if data.y.source == "axis" else None)
-    return _titled(fig, " · ".join(t for t in (_slice_title(run, data), binned) if t) or None, theme)
+    fig.binned = binned
+    return _titled(fig, _slice_title(run, data), theme)
 
 
 CHIP_WIDTH, CHIP_ROW, MAX_CHIP_ROWS = 96, 26, 3        # pixels: a label chip, the height of one row of them, rows kept
@@ -526,9 +548,9 @@ def _monitor(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsView | Non
     )
     if t.size:
         fig.add_scatter(x=[float(t[-1])], y=[float(y[-1])], mode="markers", name="now",
-                        marker=dict(color=theme["accent"], size=8), hoverinfo="skip", row=2, col=1)
+                        marker=dict(color=_live(theme), size=8), hoverinfo="skip", row=2, col=1)
         fig.add_shape(type="line", xref="x", yref="paper", x0=float(t[-1]), x1=float(t[-1]), y0=0, y1=1,
-                      line=dict(color=theme["accent"], width=1))
+                      line=dict(color=_live(theme), width=1))
     fig.add_shape(type="line", xref="x domain", yref="y", x0=0, x1=1, y0=0, y1=0, line=dict(color=theme["hairline"], width=1))
     for e in chosen:
         fig.add_shape(type="line", xref="x", yref="y2 domain", x0=e.t, x1=e.t, y0=0, y1=1, layer="below", name="event-guide",
@@ -554,7 +576,7 @@ def _monitor(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsView | Non
 
 
 def _titled(fig: _Figure, notes: str | None, theme: dict) -> _Figure:
-    """Keep the figure's notes (where its sliders are, what was binned) for the card's subtitle, not in the plot."""
+    """Keep where the figure's sliders are for the card (its title's tooltip), not in the plot."""
     fig.notes = notes
     return fig
 
@@ -585,20 +607,27 @@ def figure_for(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsView | N
 
 
 def figure_and_note(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsView | None = None) -> tuple[dict, str | None]:
-    """:func:`figure_for` and the figure's note for the card's subtitle: where its sliders are (``B = 0.5 T
-    (latest)``) and what was binned to keep it small; None when there is nothing to say."""
+    """:func:`figure_for` and the figure's note: where its sliders are (``B = 0.5 T (latest)``) and what was binned to
+    keep it small; None when there is nothing to say."""
+    figure, slices, binned = figure_parts(run, panel, theme, view)
+    return figure, " · ".join(t for t in (slices, binned) if t) or None
+
+
+def figure_parts(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsView | None = None) -> tuple[dict, str | None, str | None]:
+    """:func:`figure_for`, where its sliders are (``B = 0.5 T (latest)``, for the card title's tooltip) and what was
+    binned to keep it small (``freq binned ×3``, the card's chip); each None when there is nothing to say."""
     problem = validate(run, panel)
     if problem:
-        return empty_figure(problem, theme, CANNOT_SHOW_HINT), None
+        return empty_figure(problem, theme, CANNOT_SHOW_HINT), None, None
     data = plot_data(run, panel, np.float32 if panel.kind == "heatmap" else np.float64)
     if is_time_series(panel):
         fig = _monitor(run, panel, theme, view, data)
         missing = _missing_note(run, data)
         if missing:
             _note(fig, missing, theme, y=0.45)              # the middle of the reading, below the event strip
-        return fig.to_dict(), fig.notes
+        return fig.to_dict(), fig.notes, fig.binned
     fig = (_heatmap if panel.kind == "heatmap" else _line)(run, panel, theme, data)
     missing = _missing_note(run, data)
     if missing:
         _note(fig, missing, theme)
-    return fig.to_dict(), fig.notes
+    return fig.to_dict(), fig.notes, fig.binned

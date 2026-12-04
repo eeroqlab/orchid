@@ -27,6 +27,7 @@ class Layout:
     panels: list[PanelSpec] = field(default_factory=list)
     hidden: list[str] = field(default_factory=list)       # readouts left out of the Now strip
     arrangement: str = DEFAULT                            # the plot layout (arrangements.LAYOUTS)
+    spark: str | None = None                              # the readout the Now strip's sparkline follows (None: the first)
 
 
 def _panel_to_dict(panel: PanelSpec) -> dict:
@@ -102,13 +103,15 @@ class LayoutStore:
         if not isinstance(hidden, list) or not all(isinstance(n, str) for n in hidden):
             hidden = []
         arrangement = data.get("layout")                      # files from before the layout picker have "columns"
-        return Layout(panels, hidden, arrangement if arrangement in LAYOUTS else DEFAULT)
+        spark = data.get("spark")
+        return Layout(panels, hidden, arrangement if arrangement in LAYOUTS else DEFAULT, spark if isinstance(spark, str) else None)
 
     def save(self, name: str, layout: Layout) -> str | None:
         """Write the layout; None on success, else a message saying why it was not saved."""
         path = self.path_for(name)
         body = json.dumps({"version": FORMAT_VERSION, "procedure": name, "layout": layout.arrangement,
-                           "rail_hidden": list(layout.hidden), "panels": [_panel_to_dict(p) for p in layout.panels]}, indent=1)
+                           "rail_hidden": list(layout.hidden), "spark": layout.spark,
+                           "panels": [_panel_to_dict(p) for p in layout.panels]}, indent=1)
         temp = None
         try:
             path.parent.mkdir(parents=True, exist_ok=True)

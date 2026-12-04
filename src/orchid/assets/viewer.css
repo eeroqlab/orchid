@@ -28,11 +28,11 @@
   font-family: var(--font); border-radius: var(--radius);
 }
 #lp-root .dash-dropdown-content { background: var(--panel); border-color: var(--hairline); }
-#lp-root .dash-slider-track { background: var(--hairline); }
+#lp-root .dash-slider-track { background: var(--track); }
 #lp-root .dash-slider-range { background: var(--accent); }
 #lp-root .dash-slider-thumb { background: var(--accent); border-color: var(--panel); }
 #lp-root input[type="checkbox"], #lp-root input[type="radio"] { accent-color: var(--accent); }
-#lp-root.theme-console { color-scheme: dark; }            /* native boxes and scrollbars dark on the dark theme */
+#lp-root.theme-console, #lp-root.theme-orchid-dark { color-scheme: dark; }            /* native boxes and scrollbars dark on the dark theme */
 
 /* ───────────────────── Page: header, then a sidebar and the main column (they wrap on a narrow window) ───────── */
 .lp-main { min-width: 0; }
@@ -102,51 +102,80 @@
 .lp-builder-note { color: var(--ink-mute); font-size: 12px; }
 
 /* ───────────────────── Progress bar and Stop ───────────────────── */
-.lp-progress { height: 3px; background: var(--hairline); flex: 0 0 3px; }
+.lp-progress { height: 3px; background: var(--track); flex: 0 0 3px; }
 .lp-progress-fill {
   height: 100%; width: 100%; background: var(--accent);
   transform: scaleX(0); transform-origin: left center;
   transition: transform .5s linear;      /* no layout on each poll; linear over one poll, so it glides from update to update */
 }
-.lp-progress-fill.lp-progress-err { background: var(--err); }
+.lp-progress-fill.lp-progress-err { background: var(--danger); }
+.lp-progress-fill.lp-progress-warn { background: var(--warn); }          /* not connected: gold, attention */
 #lp-progress-text { white-space: nowrap; }
 .lp-btn:disabled { opacity: .45; cursor: default; }
-.lp-btn:disabled:hover { border-color: var(--hairline); }
-.lp-btn-stop:disabled:not(.lp-btn-stop-done) { border-color: var(--hairline); color: var(--ink-mute); }
+.lp-btn { border-color: var(--border-strong); }
+.lp-btn:disabled:hover { border-color: var(--border-strong); }
 
-/* ───────────────────── Now strip: live values above the plots ────────── */
+/* ───────────────────── Top row: the Now strip, then the layout picker on its right ────────── */
+/* the Now card and the layout tile are one row of cards, the same height */
+.ov-topbar { display: flex; align-items: stretch; gap: 16px; }
+.ov-topbar > .lp-now { flex: 1; min-width: 0; }
+.ov-topbar > .ov-layout-tile { flex: none; }
 .lp-now {
   position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: 10px 24px; padding: 12px 16px;
-  background: var(--panel); border: 1px solid var(--panel-border); border-radius: var(--radius);
+  background: var(--panel); border: 1px solid var(--panel-border); border-radius: var(--card-radius);
 }
-.lp-now-values { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px 28px; min-width: 0; }
+/* items stretch to the row's height (so the line before the readouts is as tall with or without readouts shown);
+   their text sits at the bottom, on one baseline */
+.lp-now-values {
+  display: flex; align-items: stretch; flex-wrap: wrap; gap: 10px 24px; min-width: 0;
+  min-height: calc(16px + 2px + 18px * 1.2);          /* a label, the gap, a value: as tall with every readout hidden */
+}
 .lp-now-values:empty { display: none; }
-.lp-now-group { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px 28px; padding-left: 24px; border-left: 1px solid var(--hairline); }
+.lp-now-group { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px 24px; padding-left: 24px; border-left: 1px solid var(--hairline); }
 .lp-now-values > .lp-now-group:first-child { padding-left: 0; border-left: 0; }
-.lp-now-item { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.lp-now-item { display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; min-width: 0; }
 .lp-now-label { font-size: 11px; color: var(--ink-mute); white-space: nowrap; }
-.lp-now-value { font-size: 18px; line-height: 1.2; color: var(--ink); font-family: var(--mono); }
-.lp-now-value .lp-reading-unit { font-size: 13px; min-width: 0; margin-left: 0.3ch; }
-.lp-now-value .lp-reading-count { font-size: 12px; color: var(--ink-faint); margin-left: 0.8ch; }
+.lp-now-value { font-size: 18px; line-height: 1.2; color: var(--ink); font-family: var(--mono); font-weight: 600; }   /* controllers and readouts alike */
+.lp-now-value .lp-reading-unit { font-size: 13px; min-width: 0; margin-left: 0.3ch; font-weight: 400; }
+.lp-now-value .lp-reading-count { font-size: 12px; color: var(--ink-faint); margin-left: 0.8ch; font-weight: 400; }
 .lp-now-value .lp-dir-chip { margin-left: 10px; align-self: center; }
-.lp-now-choose { align-self: flex-end; margin-bottom: 4px; font-size: 11px; }
-.lp-spark { display: block; width: 160px; height: 28px; background: var(--accent);
+.lp-spark { display: block; width: 120px; height: 28px; background: var(--accent);
   -webkit-mask: var(--lp-spark) center / 100% 100% no-repeat; mask: var(--lp-spark) center / 100% 100% no-repeat; }
 .lp-now-status { margin-left: auto; font-size: 11px; color: var(--ink-mute); white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
 .lp-now-status:empty { display: none; }
 .lp-now-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--live); }
-.lp-now-status.lp-now-stalled { color: var(--warn); }
-.lp-now-status.lp-now-stalled::before { background: var(--warn); }
-/* the readout choice: a small popover opened by Choose */
-.lp-rail-choose {
-  position: absolute; z-index: 40; top: calc(100% + 6px); left: 16px; padding: 10px 12px; min-width: 160px;
-  background: var(--panel); border: 1px solid var(--hairline); border-radius: var(--radius); box-shadow: 0 12px 36px rgba(0, 0, 0, .10);
+/* stale data: a gold-family badge (--warn-ink text on --warn-tint: gold itself is never text) */
+.lp-now-status.lp-now-stalled { color: var(--warn-ink); background: var(--warn-tint); padding: 5px 10px; border-radius: 6px; font-weight: 500; }
+.lp-now-status.lp-now-stalled::before { background: var(--warn-dot); }
+/* hide in place: a readout's × shows on hover (always, faintly, on touch screens); hidden ones fold into "+N hidden" */
+.lp-now-label { display: flex; align-items: center; gap: 4px; height: 16px; }   /* every label as tall as one with its × */
+.ov-now-hide {
+  appearance: none; display: inline-grid; place-items: center; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 4px;
+  background: none; color: var(--ink-mute); cursor: pointer; opacity: 0; transition: opacity 120ms ease-out, background-color 120ms ease-out;
+  position: relative;
 }
-.lp-rail-choose[data-open="false"], .lp-rail-choose:empty { display: none; }
+.ov-now-hide::after { content: ""; position: absolute; inset: -6px; }          /* a 28 px target around the 16 px button */
+.ov-now-hide .lp-icon { width: 9px; height: 9px; }
+.lp-now-item:hover .ov-now-hide, .ov-now-hide:focus-visible { opacity: 1; }
+.ov-now-hide:hover { background: var(--chip); color: var(--ink); }
+@media (hover: none) { .ov-now-hide { opacity: .6; } }
+/* the sparkline sits right after the readout it follows; that readout's name has a dot in the line's colour, and a
+   click on another readout's value moves the sparkline there */
+.lp-now-value.ov-now-pick { appearance: none; padding: 0; margin: 0; border: 0; background: none; color: var(--ink); text-align: left; cursor: pointer; border-radius: 4px; }   /* keeps .lp-now-value's font */
+.ov-now-pick[aria-pressed="true"] { cursor: default; }
+.ov-now-pick:not([aria-pressed="true"]):hover { background: var(--chip); box-shadow: 0 0 0 4px var(--chip); }
+.ov-now-followed > .lp-now-label::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
+.lp-now-spark { margin-left: -12px; }                 /* close to its readout: half the gap between readouts */
+.ov-now-more { align-self: flex-end; }
+.ov-now-more-btn {
+  list-style: none; display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: 6px; cursor: pointer;
+  background: var(--chip); color: var(--ink-2); font-size: 12px; white-space: nowrap; margin-bottom: 2px;
+}
+.ov-now-more-btn::-webkit-details-marker { display: none; }
+.ov-now-more-btn::marker { content: ""; }
+.ov-now-more-btn:hover, .ov-now-more[open] > .ov-now-more-btn { color: var(--ink); background: color-mix(in srgb, var(--ink) 9%, var(--panel)); }
+.ov-now-more > .lp-menu-panel { right: auto; left: 0; }
 .lp-rail-note { font-size: 11px; color: var(--ink-faint); }
-.lp-rail-show { display: flex; flex-direction: column; gap: 6px; }
-.lp-rail-show-label { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink); cursor: pointer; }
-.lp-rail-show-label input { accent-color: var(--accent); }
 .lp-btn { white-space: nowrap; }
 
 /* ───────────────────── Rail: the Events card (design handoff, adapted to the themes) ───────── */
@@ -223,27 +252,13 @@
 .ov-figure .scatterlayer .points path { cursor: pointer; }
 
 /* ───────────────────── Sidebar: Runs, Plots, Run info, Events (docs/redesign/orchid-redesign.css) ───────────── */
-/* a column that scrolls on its own and stays in view, so the plots can fill the window; « folds it to a strip */
+/* a column, always open, that scrolls on its own and stays in view, so the plots can fill the window */
 .lp-left {
   flex: 1 1 248px; max-width: 280px; min-width: 240px; position: sticky; top: var(--d-gap);
   max-height: calc(100vh - 2 * var(--d-gap)); min-height: 0;
-  display: flex; flex-direction: column; gap: 8px; overflow-x: hidden; overflow-y: auto;
+  display: flex; flex-direction: column; overflow-x: hidden; overflow-y: auto;
 }
 .lp-left-body { display: flex; flex-direction: column; gap: var(--d-gap); flex: 1 0 auto; }
-.ov-sidebar-bar { display: flex; justify-content: flex-end; margin: -6px -6px -2px 0; }     /* the icon's edge on the cards' edge */
-.lp-left-mini { display: none; }
-.lp-left-collapsed {
-  flex: 0 0 44px; min-width: 0; max-width: 44px; padding: 6px; gap: 8px; align-items: stretch; overflow: hidden;
-  background: var(--panel); border: 1px solid var(--panel-border); border-radius: var(--card-radius);
-}
-.lp-left-collapsed .ov-sidebar-bar { margin: 0; justify-content: center; }
-.lp-left-collapsed .lp-left-body { display: none; }
-.lp-left-collapsed .lp-left-mini {
-  display: flex; align-items: center; justify-content: center; height: 32px; padding: 0; border: 0; border-radius: 6px;
-  background: transparent; color: var(--ink-mute); cursor: pointer;
-}
-.lp-left-collapsed .lp-left-mini:hover { background: var(--chip); color: var(--ink); }
-.lp-left-mini .lp-icon, .lp-left-toggle .lp-icon { width: 14px; height: 14px; }
 
 /* a sidebar card: title 13 px semibold, its note or button on the right; no rule under the title */
 .ov-card.ov-runs-card, .ov-card.ov-plots-card, .ov-card.lp-events-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
@@ -254,45 +269,76 @@
 .ov-note { margin: 0; font-size: 12px; line-height: 1.4; color: var(--ink-mute); text-wrap: pretty; }
 .ov-runs-card:has(.ov-runs:empty):has(.lp-runs-error:empty) { display: none; }   /* no earlier runs kept: no card */
 
-/* Runs: the shown run is a tinted block (dot, name, Keep run; then time · status · size in mono) */
+/* Runs (docs/runs_card): Live, then Kept · N, each a list of the same row; keeping a run moves its row between them
+   and nothing in it moves. A row: the keep indicator (28 px), then the run as one button: its id (large, tabular, so
+   names line up), the name with the size on the right, then time · status. */
 .ov-runs:empty, .lp-runs-error:empty { display: none; }
-.ov-runs { display: flex; flex-direction: column; gap: 10px; }
-.lp-runs-group { display: flex; flex-direction: column; gap: 4px; }
-.ov-runs-label { margin-top: 2px; }
-.lp-runs-clear { display: flex; justify-content: center; padding-top: 6px; font-size: 12px; }      /* acts on the kept runs above it */
-.ov-runs-count { text-align: center; }
-.ov-run-item {
-  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto;
-  column-gap: 8px; row-gap: 6px; margin: 0 -12px; padding: 10px 12px; border-radius: 8px; transition: background-color 150ms ease-out;
+.ov-runs { display: flex; flex-direction: column; gap: 8px; }
+.ov-runs-label { padding: 4px 2px 0; font-size: 12px; }
+.ov-runs-list { display: flex; flex-direction: column; gap: 2px; list-style: none; margin: 0; padding: 0; }
+.ov-runs-note { margin-top: 4px; }
+.ov-run-row {
+  display: flex; align-items: center; gap: 10px; min-height: 54px; padding: 10px 12px 10px 6px; border-radius: 10px;
+  transition: background-color 150ms ease-out;
 }
-.ov-run-item:has(.lp-run-pick:hover) { background: color-mix(in srgb, var(--ink) 4%, transparent); }
-.ov-run-item:has(.lp-run-pick[aria-pressed="true"]) { background: var(--accent-tint); }
-/* the name and the meta line are one button over the whole block; Keep run sits above it */
-.lp-run-pick {
-  grid-column: 1 / -1; grid-row: 1 / span 2; display: grid; grid-template-columns: subgrid; grid-template-rows: subgrid; min-width: 0;
-  padding: 0; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer;
+.ov-run-row:hover { background: var(--chip-soft); }
+.ov-run-row.is-live, .ov-run-row.is-live:hover { background: var(--accent-tint-2); }
+.ov-run-row.is-selected { box-shadow: inset 0 0 0 1px var(--border-strong); }          /* the tab shows this earlier run */
+/* the run: a sibling of the indicator (not its parent), so a click on the indicator never also picks the run */
+.ov-run-main {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0; border: 0; border-radius: 6px;
+  background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
 }
-.lp-run-pick::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
-.lp-run-pick[aria-pressed="true"] { cursor: default; }
-#lp-root .ov-runs .lp-run-pick.lp-run-pick:focus-visible { outline: none; }      /* beats the global ring: the block draws it */
-#lp-root .lp-run-pick:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -2px; }
-.ov-run-item-top { grid-column: 1; grid-row: 1; display: flex; align-items: center; gap: 8px; min-width: 0; }
-.ov-run-item-name { font-size: 13px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lp-run-pick[aria-pressed="true"] .ov-run-item-name { font-weight: 600; }
-.ov-dot { width: 8px; height: 8px; flex: none; background: var(--live); }
-.ov-run-item-meta {
-  grid-column: 1 / -1; grid-row: 2; font: 400 11px/1.3 var(--mono); font-variant-numeric: tabular-nums; color: var(--ink-2);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+.ov-run-main[aria-pressed="true"] { cursor: default; }
+.ov-run-id {
+  font-family: var(--mono); font-size: 28px; font-weight: 600; line-height: 1; letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums; color: var(--ink); flex: none;                 /* every id the same width */
 }
-.ov-run-item-action { grid-column: 2; grid-row: 1; align-self: center; position: relative; z-index: 1; }
-.ov-run-item:has(.lp-run-pick[aria-pressed="true"]) .lp-run-keep:not(.lp-run-kept) { background: var(--panel); }  /* a box on the tint */
-#lp-root .lp-run-keep { height: 30px; min-width: 56px; padding: 0 12px; font-size: 12px; text-transform: none; letter-spacing: 0; }
-#lp-root .lp-run-remove { min-width: 30px; padding: 0 8px; }
-.lp-run-keep::after { inset: -6px -3px; }                 /* rows are close: targets must not overlap the next row's */
-/* kept is a state, so it is quiet (accent text, no box); the box comes back under the pointer or the keyboard */
-.lp-run-kept { color: var(--accent-ink); border-color: transparent; }
-.lp-run-kept:hover, #lp-root .lp-run-kept:focus-visible { border-color: color-mix(in srgb, var(--accent) 45%, var(--hairline)); }
-.lp-run-kept .lp-icon { width: 10px; height: 10px; }
+.ov-run-id.is-none { color: var(--ink-faint); }                                    /* a run that saves nothing has no id */
+.ov-run-text { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+/* short of room, the size gives way first, whole (a cut "1…" says nothing): it wraps onto a second line that the
+   fixed height hides; then the name, alone on the line, ends in an ellipsis */
+.ov-run-line { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; row-gap: 8px; min-width: 0; height: 16px; overflow: hidden; }
+.ov-run-name { flex: 0 1 auto; min-width: 0; font-size: 14px; font-weight: 500; line-height: 1.1; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-run-size { flex: none; margin-left: auto; font-size: 12px; line-height: 1.1; color: var(--ink-mute); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ov-run-meta { font-size: 12px; line-height: 1.1; color: var(--ink-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* the keep indicator: one 28 px button in every state (data-state: live-running, live-done, kept-running,
+   kept-done); hover or keyboard focus shows what a click does instead (a bookmark to keep, a crossed one to unkeep) */
+.ov-run-ind {
+  width: 28px; height: 28px; flex: none; padding: 0; display: grid; place-items: center; position: relative;
+  border: 0; border-radius: 6px; background: transparent; cursor: pointer; transition: background-color 120ms ease-out;
+}
+.ov-run-ind::after { content: ""; position: absolute; inset: -6px -4px; }            /* a 40 px target, inside the row */
+.ov-run-ind > span { display: grid; place-items: center; }
+.ov-run-ind .ov-ind-hover { display: none; }
+.ov-run-ind:not(:disabled):hover, .ov-run-ind:focus-visible { background: var(--chip); }
+.ov-run-ind:not(:disabled):hover .ov-ind-idle, .ov-run-ind:focus-visible .ov-ind-idle { display: none; }
+.ov-run-ind:not(:disabled):hover .ov-ind-hover, .ov-run-ind:focus-visible .ov-ind-hover { display: grid; }
+.ov-run-ind:disabled { cursor: not-allowed; }
+.ov-ind-dot { width: 10px; height: 10px; border-radius: 50%; }
+.ov-ind-ring { width: 10px; height: 10px; border-radius: 50%; border: 1.6px solid var(--axis); box-sizing: border-box; }
+/* the bookmarks are CSS masks on plain spans, painted in currentColor: a state only sets the colour */
+.ov-ind-bm, .ov-ind-bm-outline, .ov-ind-bm-off {
+  display: block; width: 14px; height: 15px; background-color: currentColor;
+  -webkit-mask: var(--ov-mask) center / contain no-repeat; mask: var(--ov-mask) center / contain no-repeat;
+}
+.ov-ind-bm         { --ov-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 15'%3E%3Cpath d='M3 1.5h8v12l-4-3-4 3z' fill='black' stroke='black' stroke-width='1.6' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+.ov-ind-bm-outline { --ov-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 15'%3E%3Cpath d='M3 1.5h8v12l-4-3-4 3z' fill='none' stroke='black' stroke-width='1.6' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+.ov-ind-bm-off     { --ov-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 15'%3E%3Cpath d='M3 1.5h8v12l-4-3-4 3z' fill='none' stroke='black' stroke-width='1.6' stroke-linejoin='round'/%3E%3Cpath d='M1 1l12 13' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E"); }
+.ov-run-ind[data-state="live-running"] .ov-ind-dot { background: var(--live); animation: lp-pulse 1.8s ease-out infinite; }
+.ov-run-ind[data-state^="live"] .ov-ind-hover { color: var(--accent); }               /* an outline bookmark: keep */
+.ov-run-ind[data-state="kept-running"] .ov-ind-idle { color: var(--live); }           /* filled, live */
+.ov-run-ind[data-state="kept-done"] .ov-ind-idle { color: var(--ink-mute); }          /* filled, quiet */
+.ov-run-ind[data-state^="kept"] .ov-ind-hover { color: var(--ink-mute); }             /* a crossed bookmark: unkeep */
+@media (prefers-reduced-motion: reduce) {
+  .ov-run-ind[data-state="live-running"] .ov-ind-dot { animation: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--live) 20%, transparent); }
+}
+/* no live run (it was kept): a dashed row of the same height, so the card does not jump */
+.ov-run-empty {
+  min-height: 54px; display: flex; align-items: center; padding: 0 14px; box-sizing: border-box;
+  border: 1.5px dashed var(--dash); border-radius: 10px; font-size: 12px; line-height: 1.35; color: var(--ink-mute); text-wrap: balance;
+}
 .lp-runs-error { color: var(--err); }
 
 /* Plots: Add plot on the title row, then the list (a row scrolls to its card: glyph, name, what it is) */
@@ -302,11 +348,14 @@
 }
 .lp-btn-add:hover { background: var(--chip); border-color: color-mix(in srgb, var(--ink) 18%, var(--panel)); }
 .ov-plotlist { display: flex; flex-direction: column; margin-top: 4px; }
+.ov-plotlist-row { display: flex; align-items: center; gap: 4px; border-top: 1px solid var(--hairline); transition: background-color 600ms ease-out; }   /* no radius: the hairline stays straight */
 .ov-plotlist-item {
-  appearance: none; display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 0; margin: 0;
-  background: none; border: 0; border-top: 1px solid var(--hairline); border-radius: 0;
-  font: inherit; color: inherit; text-align: left; cursor: pointer;
+  appearance: none; flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 8px 0; margin: 0;
+  background: none; border: 0; border-radius: 0; font: inherit; color: inherit; text-align: left; cursor: pointer;
 }
+.ov-plotlist-row > .lp-menu { margin-right: -6px; }                /* the dots' edge on the card's content edge */
+/* a row found from its card's title */
+.ov-plotlist-row.ov-row-flash { background: var(--accent-tint); transition: none; }
 .ov-plotlist-item:hover .ov-plotlist-name { color: var(--accent-ink); }
 .ov-plotlist-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .ov-plotlist-name { font-size: 13px; font-weight: 500; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color 150ms ease-out; }
@@ -314,6 +363,7 @@
 /* type glyphs: a colour-map square for a heatmap, a trace, three waves in the sweep ramp's colours */
 .ov-plotlist-glyph { width: 28px; height: 28px; flex: none; border-radius: 6px; background: var(--chip); color: var(--ink); display: grid; place-items: center; }
 .ov-plotlist-glyph[data-kind="heatmap"] { background: linear-gradient(135deg, var(--sweep-0), var(--accent) 50%, var(--sweep-2) 80%, var(--sweep-3)); }
+#lp-root.theme-orchid .ov-plotlist-glyph[data-kind="heatmap"] { background: linear-gradient(135deg, #1F4D3A, #F2F0EA 55%, #B8913A); }   /* its default diverging map */
 .ov-plotlist-glyph .lp-icon { width: 16px; height: 16px; }
 .ov-plotlist-glyph[data-kind="sweeps"] { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
 .ov-glyph-wave {
@@ -343,7 +393,6 @@
 /* Vitsoe: no card boxes in the sidebar, hairlines between the sections instead */
 .theme-vitsoe .lp-left .ov-card { background: none; border: none; border-radius: 0; padding-inline: 0; }
 .theme-vitsoe .lp-left-body > .ov-card + .ov-card { border-top: 1px solid var(--hairline); }
-.theme-vitsoe .ov-run-item { margin-inline: 0; }
 
 /* the add / edit form is a column in the sidebar */
 .lp-left .lp-builder, .lp-left .lp-builder:empty { margin: 0; }
@@ -369,8 +418,6 @@
 }
 .lp-icon-x { --lp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M4 4l8 8M12 4l-8 8'/%3E%3C/svg%3E"); }
 .lp-icon-plus { --lp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M8 3v10M3 8h10'/%3E%3C/svg%3E"); }
-.lp-icon-collapse { --lp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 4L4 8l4 4M12.5 4L8.5 8l4 4'/%3E%3C/svg%3E"); }
-.lp-icon-expand { --lp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 4l4 4-4 4M3.5 4l4 4-4 4'/%3E%3C/svg%3E"); }
 .lp-icon-stop { --lp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='3.5' y='3.5' width='9' height='9' rx='1.5' fill='black'/%3E%3C/svg%3E"); }
 .lp-icon-info { --lp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='8' cy='8' r='6.2'/%3E%3Cpath d='M8 7.4v3.8M8 4.9v.1'/%3E%3C/svg%3E"); }
 .lp-icon-chevron { --lp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E"); }
@@ -436,7 +483,6 @@
 .lp-link-btn:hover { color: var(--ink); }
 .lp-link-btn::after { content: ""; position: absolute; inset: -10px -8px; }
 @media (pointer: coarse) {
-  .lp-run-keep::after { inset: -12px -3px; }                 /* 44 px; rows are 48 px apart, so neighbours do not overlap */
   .lp-link-btn::after { inset: -14px -10px; }
 }
 
@@ -460,10 +506,10 @@
 .lp-status-panel {
   position: absolute; top: calc(100% + 10px); right: 0; z-index: 50; width: max-content; max-width: 320px;
   padding: 10px 12px; font-size: 12px; line-height: 1.45; color: var(--ink); text-wrap: pretty;
-  background: var(--panel); border: 1px solid var(--hairline); border-radius: var(--radius);
-  box-shadow: 0 12px 36px rgba(0, 0, 0, .10);
+  background: var(--panel); border: 1px solid var(--menu-border); border-radius: var(--radius);
+  box-shadow: var(--shadow-pop);
 }
-.theme-console .lp-status-panel { box-shadow: 0 12px 36px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .04); }
+.theme-console .lp-status-panel, .theme-orchid-dark .lp-status-panel { box-shadow: 0 12px 36px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .04); }
 /* notes about this run's plots, in the Plots card */
 .lp-plot-notes { display: flex; flex-direction: column; gap: 6px; }
 .lp-plot-notes:empty { display: none; }
@@ -472,23 +518,36 @@
 .lp-flash { bottom: 72px; font-size: 12px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .ov-run-item, .lp-link-btn, .ov-iconbtn, .lp-progress-fill, .lp-card-fold .lp-icon-chevron, .ov-plotlist-name,
+  .ov-run-row, .ov-run-ind, .lp-link-btn, .ov-iconbtn, .lp-progress-fill, .lp-card-fold .lp-icon-chevron, .ov-plotlist-name,
   .ov-runinfo > summary > .lp-icon-chevron { transition: none; }
 }
 
 /* ───────────────────── Plot toolbar and the layout picker ───────────── */
-.lp-plot-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 30px; }
-.lp-plot-count { font-size: 12px; color: var(--ink-mute); }
 .lp-layout-menu { position: relative; }
-.lp-layout-button { display: inline-flex; align-items: center; gap: 8px; list-style: none; background: var(--panel); text-transform: none; letter-spacing: 0; font-weight: 400; }
-.lp-layout-button::-webkit-details-marker { display: none; }
-.lp-layout-button::marker { content: ""; }
-.lp-layout-label b { font-weight: 600; }
+/* the layout tile: a card like the Now card ("Layout" over the icon, the name and a chevron); its menu opens from the
+   tile's bottom right */
+.ov-layout-tile { display: flex; }                                   /* the summary fills the tile's (stretched) height */
+.ov-layout-tile-btn {
+  list-style: none; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 10px 16px;
+  background: var(--panel); border: 1px solid var(--panel-border); border-radius: var(--card-radius); cursor: pointer;
+  transition: background-color 150ms ease-out, border-color 150ms ease-out;
+}
+.ov-layout-tile-btn::-webkit-details-marker { display: none; }
+.ov-layout-tile-btn::marker { content: ""; }
+.ov-layout-tile-btn:hover, .ov-layout-tile[open] > .ov-layout-tile-btn {
+  background: var(--chip-soft); border-color: color-mix(in srgb, var(--ink) 16%, var(--panel));
+}
+.ov-layout-tile-label { font-size: 11px; color: var(--ink-mute); }
+.ov-layout-tile-row { display: flex; align-items: center; gap: 10px; }
+.ov-layout-tile-name { font-size: 13px; font-weight: 600; color: var(--ink); white-space: nowrap; }
+.ov-layout-tile-row > .lp-icon-chevron { width: 12px; height: 12px; margin-left: 2px; color: var(--ink-mute); transition: transform 150ms ease-out; }
+.ov-layout-tile-btn:hover .lp-icon-chevron { color: var(--ink); }
+.ov-layout-tile[open] .lp-icon-chevron { transform: rotate(180deg); }
 .lp-layout-panel {
   position: absolute; top: calc(100% + 6px); right: 0; z-index: 50; width: 252px; padding: 10px;
-  background: var(--panel); border: 1px solid var(--hairline); border-radius: var(--radius); box-shadow: 0 12px 36px rgba(0, 0, 0, .10);
+  background: var(--panel); border: 1px solid var(--menu-border); border-radius: var(--radius); box-shadow: var(--shadow-pop);
 }
-.theme-console .lp-layout-panel, .theme-console .lp-rail-choose, .theme-console .lp-menu-panel { box-shadow: 0 12px 36px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .04); }
+.theme-console .lp-layout-panel, .theme-console .lp-menu-panel, .theme-orchid-dark .lp-layout-panel, .theme-orchid-dark .lp-menu-panel { box-shadow: 0 12px 36px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .04); }
 .lp-layout-panel-head, .lp-layout-panel-foot { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--ink-mute); }
 .lp-layout-panel-head { margin-bottom: 8px; color: var(--ink); font-weight: 600; }
 .lp-layout-panel-head .lp-num { font-weight: 400; color: var(--ink-mute); }
@@ -513,16 +572,25 @@
 /* The mockup's roles on our themes: --border is --panel-border, --muted --ink-mute, --text-2 --ink-2, --hair
    --hairline; --chip-soft, --dash and --axis are mixed from the theme's own colours (Theme roles, below). */
 .ov-card { background: var(--panel); border: 1px solid var(--panel-border); border-radius: var(--card-radius); min-width: 0; }
-.ov-plot { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px 12px; min-height: 0; }
+/* the card never lets its plot out: in a small slot the slider bar scrolls first, then the plot gets smaller (to
+   96 px), and only past that is the plot's bottom cut off by the card's edge */
+.ov-plot { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px 12px; min-height: 0; overflow: hidden; }
+.ov-plot > .ov-plot-head { flex: none; }
 .ov-plot-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; }
-.ov-plot-titles { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.ov-plot-titles { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 3px; }   /* gives way, so the row never wraps */
 .ov-plot-title { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.3; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ov-plot-sub { font-size: 12px; line-height: 1.35; color: var(--ink-mute); text-wrap: pretty; }
+/* the title is a button: it finds the plot in the Plots list (viewer.js) */
+.ov-plot-title-btn {
+  appearance: none; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; text-decoration: underline 1px transparent;
+  text-underline-offset: 3px; transition: text-decoration-color 150ms ease-out;
+}
+.ov-plot-title-btn:hover { text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); }
+/* a chip next to the title, only when something is worth saying that the plot does not show (a binned heatmap) */
+.ov-chip { height: 22px; display: inline-block; max-width: 45%; overflow: hidden; text-overflow: ellipsis; padding: 0 8px; border-radius: 6px; background: var(--chip); font: 400 11px/22px var(--mono); color: var(--ink-2); white-space: nowrap; flex: none; }
 /* the chip slot (a callback fills it): its chip sits in the head's row; a sweep legend wraps onto its own row under it */
 .ov-plot-chip { display: contents; }
-.ov-plot-head > .lp-menu { order: 2; }
 .ov-plot-head .ov-sweep-legend { order: 3; flex-basis: 100%; }
-.ov-chip { height: 24px; display: inline-flex; align-items: center; padding: 0 8px; border-radius: 6px; background: var(--chip); font: 400 11px/1 var(--mono); color: var(--ink-2); white-space: nowrap; }
 .ov-iconbtn { width: 32px; height: 32px; display: inline-grid; place-items: center; border: 0; border-radius: 6px; background: transparent; color: var(--ink-mute); cursor: pointer; transition: background-color 150ms ease-out, color 150ms ease-out; }
 .ov-iconbtn:hover, .lp-menu[open] > .ov-iconbtn { background: var(--chip); color: var(--ink); }
 .lp-menu { position: relative; flex: none; }
@@ -530,21 +598,27 @@
 .lp-menu > summary::-webkit-details-marker { display: none; }
 .lp-menu > summary::marker { content: ""; }
 /* the line-cut selector: one row per slider (most plots have one) */
-.ov-controlbar { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; background: var(--chip-soft); border-radius: 8px; font-size: 12px; color: var(--ink-2); }
-.ov-control { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-height: 24px; }
-.ov-control-slider { flex: 1 1 140px; min-width: 100px; }
+.ov-controlbar {
+  display: grid; grid-template-columns: max-content minmax(48px, 1fr) max-content max-content; column-gap: 10px; row-gap: 2px;
+  align-content: start; padding: 4px 12px; background: var(--chip-soft); border-radius: 8px;
+  font-size: 12px; color: var(--ink-2); flex: 0 1 auto; min-height: 36px; overflow-y: auto;
+}
+/* one line per slider that never wraps: name, slider, value, Latest; the rows share columns, so sliders line up */
+.ov-control { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; min-height: 28px; }
+.ov-control-name { max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-control-slider { min-width: 0; }
 .ov-num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
-.ov-control-value { min-width: 72px; font-weight: 500; color: var(--ink); }
+.ov-control-value { text-align: right; white-space: nowrap; font-weight: 500; color: var(--ink); }
 .ov-check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; color: var(--ink-2); }
 .ov-check input { width: 16px; height: 16px; margin: 0; }
 /* the dcc.Graph fills this, with style={"height": "100%"} */
-.ov-figure { flex: 1; min-height: 140px; position: relative; }
+.ov-figure { flex: 1 1 0; min-height: 96px; position: relative; }
 .ov-figure .js-plotly-plot, .ov-figure .plot-container, .ov-figure .svg-container { width: 100% !important; height: 100% !important; }
 /* legend for multi-line plots coloured by the outer axis (§6b) */
 .ov-sweep-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; font: 400 11px/1 var(--mono); color: var(--ink-2); }
 .ov-sweep-legend > span { display: inline-flex; align-items: center; gap: 8px; }
 .ov-sweep-ramp { width: 110px; height: 8px; border-radius: 2px; }
-.ov-sweep-live { width: 18px; border-top: 2px solid var(--accent); }
+.ov-sweep-live { width: 18px; border-top: 2px solid var(--live); }          /* the live row's colour in the plot */
 /* an empty slot, and the line over plots that do not fit the layout */
 .ov-slot-empty { display: grid; place-items: center; min-height: 0; border: 1.5px dashed var(--dash); border-radius: var(--card-radius); }
 .ov-overflow-divider { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--ink-2); }
@@ -561,8 +635,9 @@
 .lp-dir-chip { font-family: var(--font); font-size: 11px; }
 .lp-menu-panel {
   position: absolute; top: calc(100% + 4px); right: 0; z-index: 45; min-width: 140px; padding: 4px; display: flex; flex-direction: column;
-  background: var(--panel); border: 1px solid var(--hairline); border-radius: var(--radius); box-shadow: 0 12px 36px rgba(0, 0, 0, .10);
+  background: var(--panel); border: 1px solid var(--menu-border); border-radius: var(--radius); box-shadow: var(--shadow-pop);
 }
+.lp-menu-up > .lp-menu-panel { top: auto; bottom: calc(100% + 4px); }      /* no room below (viewer.js): it opens upward */
 .lp-menu-item {
   appearance: none; text-align: left; padding: 7px 10px; border: 0; background: none; border-radius: var(--lp-btn-sm-radius);
   font: inherit; font-size: 12px; color: var(--ink); cursor: pointer;
@@ -578,14 +653,35 @@
 .lp-btn.lp-btn-stop { border-color: var(--danger-border); color: var(--danger-ink); background: var(--panel); text-transform: none; letter-spacing: 0; }
 .lp-btn.lp-btn-stop .lp-icon-stop { color: var(--danger); }
 .lp-btn.lp-btn-stop:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 8%, var(--panel)); color: var(--danger-ink); border-color: var(--danger); }
-.lp-btn.lp-btn-stop-done { border-color: var(--hairline); color: var(--ink-mute); }
+/* disabled (and Stopped): neutral grey, never faded red */
+.lp-btn.lp-btn-stop:disabled, .lp-btn.lp-btn-stop-done { background: var(--chip-soft); border-color: var(--panel-border); color: var(--axis); opacity: 1; }
+.lp-btn.lp-btn-stop:disabled .lp-icon-stop { color: var(--border-strong); }
+.lp-btn.lp-btn-stop:disabled:hover { border-color: var(--panel-border); }
+/* the status pill: running (green tint, live dot), done and stopped (neutral, a grey dot; stopped's is square), not
+   connected (gold: attention, a ring), error (danger tint) */
 .lp-status-summary { padding: 4px 10px; border-radius: 999px; background: var(--chip); }
-.lp-pill-running .lp-status-summary { background: var(--accent-soft); }
-.lp-pill-running .lp-status-text { color: var(--accent-ink); }
-.lp-pill-running .lp-dot-pulse { background: var(--live); }
-.lp-pill-error .lp-status-summary { background: color-mix(in srgb, var(--danger) 12%, var(--panel)); }
-.lp-pill-error .lp-status-text { color: var(--danger-ink); }
-.lp-pill-neutral .lp-status-text { color: var(--ink-mute); }
+#lp-root .lp-status-summary .lp-dot { width: 8px; height: 8px; box-sizing: border-box; }
+#lp-root .lp-pill-running .lp-status-summary { background: var(--run-tint); }
+#lp-root .lp-pill-running .lp-status-text { color: var(--run-ink); }
+#lp-root .lp-pill-running .lp-dot { background: var(--live); }
+#lp-root .lp-pill-neutral .lp-status-text, #lp-root .lp-pill-stopped .lp-status-text { color: var(--ink-2); }
+#lp-root .lp-pill-neutral .lp-dot, #lp-root .lp-pill-stopped .lp-dot { background: var(--axis); }
+#lp-root .lp-pill-stopped .lp-dot { border-radius: 2px; }
+#lp-root .lp-pill-warn .lp-status-summary { background: var(--warn); }
+#lp-root .lp-pill-warn .lp-status-text, #lp-root .lp-pill-warn .lp-status-info { color: var(--on-warn); }
+#lp-root .lp-pill-warn .lp-dot { background: transparent; border: 1.6px solid var(--on-warn); }
+#lp-root .lp-pill-error .lp-status-summary { background: var(--danger-tint); }
+#lp-root .lp-pill-error .lp-status-text, #lp-root .lp-pill-error .lp-status-info { color: var(--danger-ink); }
+#lp-root .lp-pill-error .lp-dot { background: var(--danger); }
+/* the theme menu: just the swatches and a chevron; hover (or open) tints it and firms its border, like the layout tile */
+#lp-root .lp-appearance > summary {
+  background: var(--panel); border-color: var(--panel-border); transition: background-color 150ms ease-out, border-color 150ms ease-out;
+}
+#lp-root .lp-appearance > summary:hover, #lp-root .lp-appearance[open] > summary {
+  background: var(--chip-soft); border-color: color-mix(in srgb, var(--ink) 16%, var(--panel));
+}
+/* the brand mark: Orchid's is a green tile with a gold dot */
+#lp-root.theme-orchid .lp-mark::after { background: var(--warn); }
 
 /* ───────────────────── Theme roles the redesign adds ───────────── */
 #lp-root {
@@ -600,23 +696,59 @@
   --dash: color-mix(in srgb, var(--ink) 22%, var(--panel));              /* an empty slot, the "more below" line */
   --axis: color-mix(in srgb, var(--ink) 38%, var(--panel));              /* = _themes.axis_color, the plots' axis lines */
   --card-radius: var(--radius);
-  --accent-tint: color-mix(in srgb, var(--accent) 9%, var(--panel));    /* the shown run in the Runs card */
+  --accent-tint: color-mix(in srgb, var(--accent) 9%, var(--panel));    /* selected backgrounds */
+  /* the warm theme's roles (docs/orchid_theme), derived here for every theme; Orchid sets its own values below */
+  --accent-tint-2: color-mix(in srgb, var(--accent) 7%, var(--panel));  /* the shown run in the Runs card */
+  --border-strong: var(--hairline);        /* buttons and inputs */
+  --menu-border: var(--hairline);          /* menus and popovers */
+  --track: var(--hairline);                /* the progress bar's and the sliders' track */
+  --on-warn: var(--ink);                   /* text on --warn */
+  --warn: color-mix(in srgb, var(--warn-ink) 35%, var(--panel));         /* attention: a fill, never text */
+  --warn-tint: color-mix(in srgb, var(--warn-ink) 12%, var(--panel));    /* the stale-data badge */
+  --warn-dot: var(--warn-ink);
+  --danger-tint: color-mix(in srgb, var(--danger) 12%, var(--panel));    /* the error pill */
+  --shadow-pop: 0 12px 36px rgba(0, 0, 0, .10);
+  --run-tint: var(--accent-tint); --run-ink: var(--accent-ink);         /* the running pill */
 }
-#lp-root.theme-orchid, #lp-root.theme-modern { --card-radius: 10px; }        /* the square themes (t1000, vitsoe, console) keep theirs */
+/* Orchid, the default theme: the warm palette's exact roles (liveplot.css has its base tokens) */
+#lp-root.theme-orchid {
+  --chip: #F4F2ED; --chip-soft: #F7F6F2;
+  --border-strong: #CFCBC1; --menu-border: #DEDBD3; --track: #E5E2DA; --dash: #CFCBC1; --axis: #A8A49B;
+  --ink-2: #33322F;
+  --accent-ink: #173B2C; --accent-tint: #E4ECE7; --accent-tint-2: #EDF2EE;
+  --live: #2F7A55;
+  --warn: #F3D27F; --on-warn: #0B0B0B; --warn-ink: #7A5A12; --warn-tint: #FBF3DC; --warn-dot: #B8913A;
+  --danger: #B3412E; --danger-ink: #8A2E20; --danger-tint: #F6E4DF; --danger-border: #E2C6BF;
+  --shadow-pop: 0 12px 32px rgba(11, 11, 11, .12), 0 2px 6px rgba(11, 11, 11, .06);
+  --sweep-0: #14324f; --sweep-1: #2f6f8f; --sweep-2: #5fa8a0; --sweep-3: #a8d5b8;
+}
+/* Dark Orchid: the same palette on black (liveplot.css has its base tokens); gold is the accent, so attention is amber */
+#lp-root.theme-orchid-dark {
+  --chip: #242422; --chip-soft: #1F1E1C;
+  --border-strong: #42423F; --menu-border: #31312E; --track: #31312E; --dash: #42423F; --axis: #6E6B64;
+  --ink-2: #CFCBC1;
+  --accent-ink: #F3D27F; --accent-tint: #363124; --accent-tint-2: #2A2820;
+  --live: #6FB08F; --run-tint: #252F29; --run-ink: #9FD0B5;            /* running reads green, as in light Orchid */
+  --warn: #E8913A; --on-warn: #0B0B0B; --warn-ink: #F2B171; --warn-tint: #382B1B; --warn-dot: #E8913A;
+  --danger: #E07A65; --danger-ink: #F2A898; --danger-tint: #372722; --danger-border: #6A3B31;
+  --shadow-pop: 0 12px 36px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .04);
+  --sweep-0: #23415E; --sweep-1: #3E7CA6; --sweep-2: #7FB6D9; --sweep-3: #C9E3F2;
+}
+#lp-root.theme-orchid-dark .ov-plotlist-glyph[data-kind="heatmap"] { background: linear-gradient(135deg, #6FB08F, #2A2926 55%, #C9A54F); }
+#lp-root.theme-orchid, #lp-root.theme-orchid-dark, #lp-root.theme-modern { --card-radius: 10px; }        /* the square themes (t1000, vitsoe, console) keep theirs */
 /* on the dark theme a 3-5 % tint vanishes: chips and the slider bar need more to stand off the card */
 #lp-root.theme-console { --chip: color-mix(in srgb, var(--ink) 10%, var(--panel)); --chip-soft: color-mix(in srgb, var(--ink) 6%, var(--panel)); }
 /* --sweep-0…3: the stops of each theme's sweep_colorscale (plotting/_themes.py) */
-.theme-orchid { --accent-ink: var(--accent); --warn: #a45a00; --sweep-0: #14324f; --sweep-1: #2f6f8f; --sweep-2: #5fa8a0; --sweep-3: #a8d5b8; }
-.theme-t1000 { --accent-ink: #a44805; --warn: #8a4b00; --sweep-0: #1f2a33; --sweep-1: #46606f; --sweep-2: #7f9aa6; --sweep-3: #b2c4ca; }
-.theme-vitsoe { --accent-ink: var(--accent); --warn: #8a5300; --sweep-0: #1f2b26; --sweep-1: #3f5a4c; --sweep-2: #7d9688; --sweep-3: #b3c4b8; }
-.theme-modern { --accent-ink: var(--accent); --warn: #9a5a00; --sweep-0: #1d2b4f; --sweep-1: #3b5b92; --sweep-2: #7a96c8; --sweep-3: #bccbe6; }
-.theme-console { --accent-ink: var(--accent); --warn: #f0b44c; --sweep-0: #2e5a5a; --sweep-1: #3f8a85; --sweep-2: #6fbfae; --sweep-3: #b8ecd8;
+.theme-t1000 { --accent-ink: #a44805; --warn-ink: #8a4b00; --sweep-0: #1f2a33; --sweep-1: #46606f; --sweep-2: #7f9aa6; --sweep-3: #b2c4ca; }
+.theme-vitsoe { --accent-ink: var(--accent); --warn-ink: #8a5300; --sweep-0: #1f2b26; --sweep-1: #3f5a4c; --sweep-2: #7d9688; --sweep-3: #b3c4b8; }
+.theme-modern { --accent-ink: var(--accent); --warn-ink: #9a5a00; --sweep-0: #1d2b4f; --sweep-1: #3b5b92; --sweep-2: #7a96c8; --sweep-3: #bccbe6; }
+.theme-console { --accent-ink: var(--accent); --warn-ink: #f0b44c; --sweep-0: #2e5a5a; --sweep-1: #3f8a85; --sweep-2: #6fbfae; --sweep-3: #b8ecd8;
   --danger-ink: color-mix(in srgb, var(--err) 80%, var(--ink)); }
 
 /* ───────────────────── Narrow windows: one scrolling column in list order ───────────── */
 @media (max-width: 900px) {
+  .ov-layout-tile { display: none; }                      /* one column of plots: no layout to pick */
   .lp-left { position: static; max-width: none; max-height: none; flex-basis: 100%; }
-  .lp-left.lp-left-collapsed { flex-basis: 44px; }
   .lp-plots-grid { display: flex; flex-direction: column; }
   .lp-plots-grid .ov-plot { height: 360px; flex: none; }
   .lp-slots, .ov-slot-empty, .ov-overflow-divider { display: none; }

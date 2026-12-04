@@ -26,13 +26,13 @@ from .events import (
     EventsView, Selection, compare_rows, event_records, palette_for, select, selected_ids, visible_ids,
 )
 from .arrangements import DEFAULT as DEFAULT_LAYOUT, LAYOUTS, ORDER as LAYOUT_ORDER, UNITS, arrange
-from .figures import cut_max, cut_value, empty_figure, failed_figure, figure_and_note, payload_estimate, sweep_legend
+from .figures import cut_max, cut_value, empty_figure, failed_figure, figure_parts, payload_estimate, sweep_legend
 from .model import (
     _FINISHED, TIME, data_dir_parts, data_key, display_time, elapsed_clock, is_time_series, panel_summary, plot_data,
     plot_titles, slice_notes, summarize,
 )
 from .rail import (
-    FIGURE_SPACE, MINUS, Reading, activity_text, left_rail_open, position_rows, progress, readout_rows, run_summary,
+    FIGURE_SPACE, MINUS, Reading, activity_text, position_rows, progress, readout_rows, run_summary,
     scan_direction, schema_sections, stop_button,
 )
 from .state import ViewerState
@@ -87,10 +87,6 @@ def _stop_children(label: str, done: bool):
     return [_icon(icon), label] if icon else label
 
 
-def _toggle_children(is_open: bool):
-    return _icon("collapse" if is_open else "expand")
-
-
 class _Viewing:
     """The client as one tab sees it: ``run`` is the run the tab looks at; everything else is the client's."""
 
@@ -131,80 +127,107 @@ def _run_status(run, live: bool) -> str:
     return _FINISHED[run.status][0].lower()
 
 
-def _run_row(client, run, section: str, selected: bool, can_keep: bool):
-    """One run in the Runs list: a button that shows it (the whole row: name, start time and status) and, at its end,
-    the row's action over the memory the run takes. ``section`` is "live", "recent" or "kept": the live row follows
-    the live run (``lp-run-pick`` id "live") and offers a Keep toggle; a recent row offers Keep; a kept row offers ×."""
+def run_id_text(run) -> str | None:
+    """The experiment's id, the name of its data folder ("0023"); None for a run that saves nothing (or not yet)."""
+    parts = data_dir_parts(run.data_dir)
+    return parts[1] if isinstance(parts, tuple) and parts[1] else None
+
+
+def _run_label(run) -> str:
+    """A run in words: "0023 (parametric)", or the procedure's name for a run that saves nothing."""
+    exp_id = run_id_text(run)
+    return f"{exp_id} ({run.name})" if exp_id else run.name
+
+
+def _keep_state(run, kept: bool, going: bool) -> str:
+    """The keep indicator's ``data-state``: live-running, live-done, kept-running or kept-done."""
+    return f"{'kept' if kept else 'live'}-{'running' if going else 'done'}"
+
+
+_IND_IDLE = {"live-running": "ov-ind-dot", "live-done": "ov-ind-ring", "kept-running": "ov-ind-bm", "kept-done": "ov-ind-bm"}
+
+
+def _run_row(client, run, *, kept: bool, going: bool, current: bool, shown: bool, full: bool):
+    """One run in the Runs card, the same box in Live and Kept (only the Live row's tint differs), so keeping a run
+    moves its row without moving what is in it. Two sibling buttons: the keep indicator (a dot, a ring or a bookmark;
+    hover or focus shows what a click does) and the run itself (id, name and size, then time · status), which shows
+    it; the current run's row follows the live run (``lp-run-pick`` id "live"). Siblings, so a click on the
+    indicator never also picks the run. ``shown``: the tab shows this run (an earlier one is outlined). ``full``: no
+    room to keep one."""
     from dash import html
 
-    live = section == "live"
-    going = live and run.status is None
+    exp_id = run_id_text(run)
+    ref = exp_id or run.name
     when = time.strftime("%H:%M", time.localtime(run.started)) if run.started else "—"
     size = "" if going and run.kind == "monitor" else _size(run.nbytes)      # a monitor grows while it runs
-    dot = [html.Span(className="lp-dot lp-dot-pulse ov-dot")] if going else []
-    key = {"type": "lp-run-keep", "run": run.run_id}
-    if section == "kept":
-        action = html.Button(_icon("x"), id=key, n_clicks=0, title="Stop keeping this run in memory",
-                             **{"aria-label": f"Stop keeping {run.name} in memory"},
-                             className="lp-btn lp-btn-sm lp-btn-ghost lp-run-keep lp-run-remove")
-    else:
-        kept = client.is_kept(run.run_id)                    # only the live run can be kept and still be in its section
-        action = html.Button([_icon("check"), "Kept"] if kept else "Keep", id=key, n_clicks=0,
-                             title="Stop keeping this run in memory" if kept else "Keep this run in memory" if can_keep
-                             else "Remove a kept run first", disabled=not kept and not can_keep,
-                             **{"aria-pressed": "true" if kept else "false"},
-                             className="lp-btn lp-btn-sm lp-btn-ghost lp-run-keep" + (" lp-run-kept" if kept else ""))
-    meta = " · ".join(part for part in (when, _run_status(run, going), size) if part)
-    return html.Div(className="ov-run-item lp-run", children=[
-        html.Button(id={"type": "lp-run-pick", "run": "live" if live else run.run_id}, n_clicks=0,
-                    className="lp-run-pick", title="Follow the live run" if live else "Show this run",
-                    **{"aria-pressed": "true" if selected else "false"},
-                    children=[html.Span(className="ov-run-item-top", children=[*dot, html.Span(run.name, className="ov-run-item-name")]),
-                              html.Span(meta, className="ov-run-item-meta")]),
-        html.Div(className="ov-run-item-action", children=[action]),
-    ])
+    state = _keep_state(run, kept, going)
+    blocked = full and not kept
+    label = f"Unkeep run {ref}" if kept else f"Keep run {ref}"
+    title = (f"{client.keep_runs} runs kept · unkeep one to keep this run" if blocked else
+             f"Unkeep run {ref}: it is let go when it is no longer the current run" if kept else
+             f"Keep run {ref} in memory")
+    indicator = html.Button(
+        id={"type": "lp-run-keep", "run": run.run_id}, n_clicks=0, className="ov-run-ind", title=title, disabled=blocked,
+        **{"data-state": state, "aria-label": label, "aria-pressed": "true" if kept else "false"},
+        children=[html.Span(html.Span(className=_IND_IDLE[state]), className="ov-ind-idle"),
+                  html.Span(html.Span(className="ov-ind-bm-off" if kept else "ov-ind-bm-outline"), className="ov-ind-hover")])
+    status = _run_status(run, going)
+    main = html.Button(
+        id={"type": "lp-run-pick", "run": "live" if current else run.run_id}, n_clicks=0, className="ov-run-main lp-run-pick",
+        title="Follow the live run" if current else "Show this run",
+        **{"aria-label": f"Open run {ref}, {run.name}" if exp_id else f"Open run {run.name}",
+           "aria-pressed": "true" if shown else "false"},
+        children=[html.Span(exp_id or "—", className="ov-run-id" + ("" if exp_id else " is-none")),
+                  html.Span(className="ov-run-text", children=[
+                      html.Span(className="ov-run-line", children=[html.Span(run.name, className="ov-run-name"),
+                                                                    html.Span(size, className="ov-run-size")]),
+                      html.Span(f"{when} · {status}", className="ov-run-meta")])])
+    return html.Li(className="ov-run-row" + ("" if kept else " is-live") + (" is-selected" if shown and not current else ""),
+                   children=[indicator, main])
 
 
 def _run_sections(client) -> list[tuple[str, list]]:
-    """The runs in memory by section, each once: the current run ("live": going, or ended and not kept; a run that
-    was not kept is let go when the next one starts) and Kept (a kept run joins it when it ends)."""
+    """The runs in memory by section, each once: Live, the current run unless it is kept (a run nobody kept is let
+    go when the next one starts), and Kept, newest first (a kept current run is at the top while it goes)."""
     current = client.run
-    going = current is not None and current.status is None
     kept_ids = {r.run_id for r in client.kept}
-    shown = current is not None and (going or current.run_id not in kept_ids)
-    kept = [r for r in client.kept if not (going and r is current)]
-    return [("live", [current] if shown else []), ("kept", kept)]
+    live = [current] if current is not None and current.run_id not in kept_ids else []
+    kept = sorted(client.kept, key=lambda r: r.started or 0.0, reverse=True)
+    return [("live", live), ("kept", kept)]
 
 
 def _runs_list(client, viewing: _Viewing):
-    """The Runs list under the Runs card's title (with the memory all the runs take): the current run (Live while it
-    goes, Latest once it ended) and the kept runs, the run this tab shows marked; Clear all under the kept runs, then
-    how many runs are kept. Empty when the client keeps no runs (the card is then hidden)."""
+    """The Runs card: its title with the memory the runs take, Live (the current run, or a dashed row when it is
+    kept, the same height so nothing moves), Kept · N, then how runs are cleared. Empty when the client keeps no
+    runs (the card is then hidden)."""
     from dash import html
 
     limit = getattr(client, "keep_runs", 0)
     if not limit or client.run is None:
         return []
-    can_keep = len(client.kept) < limit
-    body = [html.Div(className="ov-card-head", children=[
-        html.H2("Runs", className="ov-card-title"),
-        html.Span(_size(sum(r.nbytes for r in client.held_runs())), className="ov-num ov-label", title="Memory the runs take"),
-    ])]
-    for section, runs in _run_sections(client):
-        if not runs:
-            continue
-        label = "Kept" if section == "kept" else "Live" if runs[0].status is None else "Latest"
-        group = [html.Div(label, className="ov-label ov-runs-label"),
-                 *[_run_row(client, r, section, r is viewing.run, can_keep) for r in runs]]
-        if section == "kept":
-            group.append(html.Div(className="lp-runs-clear", children=[html.Button(
-                "Clear all", id={"type": "lp-runs-clear", "index": 0}, n_clicks=0, className="lp-link-btn",
-                title="Stop keeping every kept run")]))
-        body.append(html.Div(className="lp-runs-group", children=group))
-    if not can_keep:
-        body.append(html.P("All kept places are used. Remove a kept run to keep another.", className="ov-note"))
-    body.append(html.P(f"{len(client.kept)} of {limit} runs kept.", className="ov-note ov-runs-count"))
-    return body
+    full = len(client.kept) >= limit
+    current = client.run
+    def row(run, kept):
+        is_current = run is current
+        return _run_row(client, run, kept=kept, going=is_current and run.status is None, current=is_current,
+                        shown=run is viewing.run, full=full)
+
+    (_, live), (_, kept) = _run_sections(client)
+    live_rows = [row(r, False) for r in live] or [html.Li("No live run · the next run appears here", className="ov-run-empty")]
+    note = ("Unkept runs are cleared when the next run starts." if not full else
+            f"{limit} runs kept, the most there is room for. Unkeep one to keep another.")
+    return [
+        html.Div(className="ov-card-head", children=[
+            html.H2("Runs", className="ov-card-title"),
+            html.Span(_size(sum(r.nbytes for r in client.held_runs())), className="ov-num ov-label ov-runs-total",
+                      title="Memory the runs take"),
+        ]),
+        html.Div("Live", id="lp-runs-live-label", className="ov-label ov-runs-label"),
+        html.Ul(live_rows, className="ov-runs-list", **{"aria-labelledby": "lp-runs-live-label"}),
+        html.Div(f"Kept · {len(kept)}", id="lp-runs-kept-label", className="ov-label ov-runs-label"),
+        html.Ul([row(r, True) for r in kept], className="ov-runs-list", **{"aria-labelledby": "lp-runs-kept-label"}),
+        html.P(note, className="ov-note ov-runs-note"),
+    ]
 
 
 def _runs_stamp(client, viewing: _Viewing) -> list:
@@ -212,12 +235,6 @@ def _runs_stamp(client, viewing: _Viewing) -> list:
     or the keyboard focus while a run goes)."""
     return [[r.run_id, r.status, client.is_kept(r.run_id), r is viewing.run, r is client.run]
             for r in client.held_runs()] if getattr(client, "keep_runs", 0) else []
-
-
-def _plot_count(client, run, n: int) -> str:
-    """The plot toolbar's note: how many plots, and whose (plots belong to the procedure name) when runs can differ."""
-    text = f"{n} plot{'' if n == 1 else 's'}"
-    return text + (f" · for ‘{run.name}’" if run is not None and getattr(client, "keep_runs", 0) else "")
 
 
 FLASH_SECONDS = 6.0     # how long a one-off message (a run let go while this tab showed it) stays at the bottom
@@ -298,9 +315,8 @@ def _header(theme_name: str):
         html.Button(_stop_children("Stop run…", False), id="lp-stop-btn", className="lp-btn lp-btn-stop", n_clicks=0, disabled=True),
         html.Button("Back to live", id="lp-back-live", n_clicks=0, className="lp-btn lp-btn-back vev-hidden"),
         html.Details(className="lp-appearance", children=[
-            html.Summary([
-                html.Span("Appearance", className="lp-appearance-current"),
-                html.Span(swatches, className="lp-appearance-swatches", style={"marginLeft": "8px"}),
+            html.Summary(title="Theme", **{"aria-label": "Theme"}, children=[             # the swatches say what it is
+                html.Span(swatches, id="lp-theme-swatches", className="lp-appearance-swatches"),
                 html.Span(className="lp-chev"),
             ]),
             html.Div(className="lp-appearance-panel", children=[
@@ -330,7 +346,8 @@ def _card_dom_id(panel_id: str) -> dict:
 
 
 def _plot_list(run, state: ViewerState):
-    """The plots, one row each (type glyph, title, what it is): a row scrolls to its card. Editing is on the card."""
+    """The plots, one row each: a button (type glyph, title, what it is) that scrolls to its card, and the plot's ⋯ menu
+    (Edit…, Duplicate, Remove), next to the form it opens."""
     from dash import html
 
     panels = state.panels_for(run)
@@ -338,33 +355,28 @@ def _plot_list(run, state: ViewerState):
         return [html.P("No plots yet." if run is not None else "Waiting for a run…", className="ov-note")]
     titles = plot_titles(run, panels)
     return [
-        html.Button(className="ov-plotlist-item", n_clicks=0, title=f"Show {titles[p.id][0]}",
-                    **{"data-target": json.dumps(_card_dom_id(p.id), sort_keys=True, separators=(",", ":"))}, children=[
-                        _glyph(p),
-                        html.Span(className="ov-plotlist-text", children=[
-                            html.Span(titles[p.id][0], className="ov-plotlist-name"),
-                            html.Span(panel_summary(p), className="ov-plotlist-sub"),
+        html.Div(className="ov-plotlist-row", **{"data-panel": p.id}, children=[
+            html.Button(className="ov-plotlist-item", n_clicks=0, title=f"Show {titles[p.id][0]}",
+                        **{"data-target": json.dumps(_card_dom_id(p.id), sort_keys=True, separators=(",", ":"))}, children=[
+                            _glyph(p),
+                            html.Span(className="ov-plotlist-text", children=[
+                                html.Span(titles[p.id][0], className="ov-plotlist-name"),
+                                html.Span(panel_summary(p), className="ov-plotlist-sub"),
+                            ]),
                         ]),
-                    ])
+            _panel_menu(p.id, titles[p.id][0]),
+        ])
         for p in panels
     ]
 
 
-def _left_rail(client, state: ViewerState, is_open: bool):
-    """The sidebar: Runs (which run this tab shows; hidden without earlier runs), Plots (the list, Add plot and the
-    form), Run info (the schema, folded at first) and, for a monitor, Events. Collapsed it is a narrow strip with a
-    button that opens it and one that adds a plot."""
+def _left_rail(client, state: ViewerState):
+    """The sidebar, always open: Runs (which run this tab shows; hidden without earlier runs), Plots (the list, Add
+    plot and the form), Run info (the schema, folded at first) and, for a monitor, Events."""
     from dash import html
 
     run = client.run
-    return html.Div(id="lp-left", className="lp-left" + ("" if is_open else " lp-left-collapsed"), children=[
-        # the sidebar's own row above the cards: « folds it to a strip (+ then adds a plot from the strip)
-        html.Div(className="ov-sidebar-bar", children=[
-            html.Button(_toggle_children(is_open), id="lp-left-toggle", className="ov-iconbtn lp-left-toggle", n_clicks=0,
-                        **{"aria-label": "Show or hide the sidebar"}, title="Show or hide the sidebar"),
-        ]),
-        html.Button(_icon("plus"), id="lp-add-mini", className="lp-left-mini", n_clicks=0, title="Add a plot",
-                    **{"aria-label": "Add a plot"}),
+    return html.Div(id="lp-left", className="lp-left", children=[
         html.Div(className="lp-left-body", children=[
             html.Section(className="ov-card ov-runs-card", children=[
                 html.Div(id="lp-runs", className="ov-runs", children=_runs_list(client, _Viewing(client, run))),
@@ -397,23 +409,26 @@ def _left_rail(client, state: ViewerState, is_open: bool):
 
 
 def _cut_follow_label(dim) -> str:
-    return "Follow latest sample" if dim.source == "time" else "Follow latest row"
+    """What the slider's Latest checkbox does, as its tooltip (the box itself says only "Latest", so a row fits on one
+    line in a small card)."""
+    return "Follow the latest sample" if dim.source == "time" else "Follow the latest row"
 
 
 def _control_bar(run, panel):
-    """The line-cut selector at the top of a card, one row per slider: the dimension, a slider over the positions that
-    have data, the value it selects, and Follow latest row (moving the slider unticks it; ticking it goes back to the
-    row being measured). Empty for a plot that shows all its dimensions."""
+    """The line-cut selector at the top of a card, one line per slider: the dimension, a slider over the positions that
+    have data, the value it selects, and Latest, which follows the row being measured (moving the slider unticks it;
+    ticking it goes back to that row). Empty for a plot that shows all its dimensions."""
     from dash import dcc, html
 
     rows = []
     for dim, index, follows in slice_notes(run, panel):
         key = {"panel": panel.id, "axis": dim.id}
         # always in the page (a callback writes it); hidden for a readout's own dimension, which has no latest row
-        follow = dcc.Checklist(id={"type": "lp-follow", **key}, options=[{"label": _cut_follow_label(dim), "value": "latest"}],
-                               value=["latest"] if follows else [], className="ov-follow",
-                               labelClassName="ov-check", inputClassName="ov-check-box",
-                               style=None if dim.can_follow else {"display": "none"})
+        follow = html.Span(title=_cut_follow_label(dim), className="ov-follow-wrap",
+                           style=None if dim.can_follow else {"display": "none"}, children=[
+                               dcc.Checklist(id={"type": "lp-follow", **key}, options=[{"label": "Latest", "value": "latest"}],
+                                             value=["latest"] if follows else [], className="ov-follow",
+                                             labelClassName="ov-check", inputClassName="ov-check-box")])
         rows.append(html.Div(className="ov-control", children=[
             html.Span(dim.name, className="ov-control-name"),
             html.Div(className="ov-control-slider", children=[
@@ -428,7 +443,7 @@ def _control_bar(run, panel):
 
 
 def _panel_menu(panel_id: str, title: str):
-    """The ⋯ menu of a card: Edit…, Duplicate, Remove."""
+    """A plot's ⋯ menu in the Plots list: Edit…, Duplicate, Remove."""
     from dash import html
 
     def item(label, kind, danger=False):
@@ -460,16 +475,18 @@ def _panel_divs(run, state: ViewerState):
     cards = []
     for p in panels:
         title, sub = titles[p.id]
-        # the mockup's card (docs/redesign/mockup.html): head (titles, chip, ⋯), the sweep legend on its own row (the
-        # chip slot is display: contents, so a legend wraps under the head; viewer.css), the slider bar, the figure
+        # the card: its title (what it is: the readout, the axes and the slices are on the plot and the sliders; the whole
+        # description is the title's tooltip), a chip (binning) or a sweep plot's legend (the chip slot is display:
+        # contents, so a legend wraps under the head; viewer.css), the slider bar, the figure. Its ⋯ menu is on its row
+        # in the Plots list.
         cards.append(html.Section(id=_card_dom_id(p.id), className="ov-card ov-plot", style=styles.get(p.id, {"display": "none"}), children=[
             html.Div(className="ov-plot-head", children=[
                 html.Div(className="ov-plot-titles", children=[
-                    html.H3(title, className="ov-plot-title", title=title),
-                    html.Span(sub, id={"type": "lp-sub", "index": p.id}, className="ov-plot-sub"),
+                    # the title finds the plot in the Plots list, where its ⋯ menu is (assets/viewer.js)
+                    html.H3(html.Button(title, id={"type": "lp-title", "index": p.id}, className="ov-plot-title-btn",
+                                        title=_title_tooltip(title, sub, None)), className="ov-plot-title"),
                 ]),
                 html.Div(id={"type": "lp-chip", "index": p.id}, className="ov-plot-chip"),
-                _panel_menu(p.id, title),
             ]),
             *_control_bar(run, p),
             html.Div(className="ov-figure", children=[dcc.Graph(
@@ -499,15 +516,19 @@ def _layout_icon(arrangement, small: bool = False):
 
 
 def _layout_menu():
-    """The plot toolbar's layout picker: a button with the current layout, and a popover with the nine layouts in a
-    3 × 3 grid (Alt+1…9 pick them too), the current one's name and slot count, and Reset layout."""
+    """The layout picker, a card beside the Now strip (a tile: "Layout" over the current layout's icon and name, and a
+    chevron), and its popover from the tile's bottom right: the nine layouts in a 3 × 3 grid (Alt+1…9 pick them too),
+    the current one's name and slot count, and Reset layout."""
     from dash import html
 
-    return html.Details(id="lp-layout-menu", className="lp-layout-menu", children=[
-        html.Summary(id="lp-layout-button", className="lp-btn lp-layout-button", **{"aria-haspopup": "menu"}, children=[
-            html.Span(id="lp-layout-current", children=[_layout_icon(LAYOUTS[DEFAULT_LAYOUT], small=True)]),
-            html.Span(["Layout: ", html.B(LAYOUTS[DEFAULT_LAYOUT].name, id="lp-layout-name")], className="lp-layout-label"),
-            html.Span(className="lp-chev"),
+    return html.Details(id="lp-layout-menu", className="lp-layout-menu ov-layout-tile", children=[
+        html.Summary(id="lp-layout-button", className="ov-layout-tile-btn", **{"aria-haspopup": "menu"}, children=[
+            html.Span("Layout", className="ov-layout-tile-label"),
+            html.Span(className="ov-layout-tile-row", children=[
+                html.Span(id="lp-layout-current", children=[_layout_icon(LAYOUTS[DEFAULT_LAYOUT], small=True)]),
+                html.Span(LAYOUTS[DEFAULT_LAYOUT].name, id="lp-layout-name", className="ov-layout-tile-name"),
+                _icon("chevron"),
+            ]),
         ]),
         html.Div(className="lp-layout-panel", role="menu", children=[
             html.Div(className="lp-layout-panel-head", children=[html.Span("Layout"), html.Span("Alt+1…9", className="lp-num")]),
@@ -633,8 +654,9 @@ def _reading_spans(value):
 SPARK_POINTS, SPARK_W, SPARK_H = 40, 160, 28
 
 
-def _sparkline(values):
-    """The last readings in the order they were measured, as a small inline SVG line (nothing to draw: None)."""
+def _sparkline(values, label: str = "the last readings"):
+    """The last readings in the order they were measured, as a small inline SVG line (nothing to draw: None); ``label``
+    is its tooltip and accessible name."""
     from dash import html
 
     values = [v for v in values if v == v]                    # NaN out
@@ -647,14 +669,15 @@ def _sparkline(values):
     svg = (f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 {SPARK_W} {SPARK_H}'>"
            f"<polyline points='{points}' fill='none' stroke='black' stroke-width='1.4' stroke-linejoin='round'/></svg>")
     url = "data:image/svg+xml," + svg.replace("<", "%3C").replace(">", "%3E").replace("#", "%23")
-    return html.Span(className="lp-spark", role="img", **{"aria-label": f"the last {len(values)} readings"},
+    return html.Span(className="lp-spark", role="img", title=label, **{"aria-label": label},
                      style={"--lp-spark": f'url("{url}")'})          # a mask, coloured by the theme (viewer.css)
 
 
 def _rail_live(run, state: ViewerState):
     """The Now strip's values, which change with the data: where a sweep's controllers are (the fastest one with its
-    direction in a snake scan), the latest value of each shown scalar readout (Choose picks them), and a sparkline of
-    the first one's last readings."""
+    direction in a snake scan), the latest value of each shown scalar readout (a × on hover hides it), a sparkline of
+    one readout's last readings right after it (the first one shown, or the one whose value was clicked; its name has
+    an accent dot), and a "+N hidden" chip whose menu brings hidden readouts back."""
     from dash import html
 
     if run is None:
@@ -673,20 +696,30 @@ def _rail_live(run, state: ViewerState):
         ]))
     scalars = [info for info in run.readouts.values() if info.kind == "scalar"]
     if scalars:
-        rows = readout_rows(run, state.hidden_for(run), _RANGES.setdefault(run, {}))
-        group = [html.Div(className="lp-now-item", children=[
-            html.Div(name, className="lp-now-label"),
-            html.Div(className="lp-now-value lp-reading", children=_reading_spans(value)),
-        ]) for name, value in rows]
-        if rows:
-            spark = _sparkline(run.recent(rows[0][0], SPARK_POINTS).tolist())
-            if spark is not None:
-                group.append(html.Div(className="lp-now-item lp-now-spark", children=[
-                    html.Div(f"last {SPARK_POINTS} points", className="lp-now-label"), spark]))
-        else:
-            group.append(html.Div("All scalar readouts are hidden.", className="lp-rail-note"))
-        group.append(html.Button("Choose", id="lp-readouts-choose", n_clicks=0, className="lp-link-btn lp-now-choose",
-                                 title="Choose the readouts shown", **{"aria-controls": "lp-rail-choose"}))
+        hidden_names = state.hidden_for(run)
+        rows = readout_rows(run, hidden_names, _RANGES.setdefault(run, {}))
+        shown = [name for name, _ in rows]
+        followed = state.spark_for(run) if state.spark_for(run) in shown else (shown[0] if shown else None)
+        group = []
+        for name, value in rows:
+            here = name == followed
+            # the value is a button: clicking it makes the sparkline follow this readout (it sits right after it,
+            # and the followed readout's name has a dot in the accent colour, like the line)
+            group.append(html.Div(className="lp-now-item" + (" ov-now-followed" if here else ""), children=[
+                html.Div(className="lp-now-label", children=[
+                    name, html.Button(_icon("x"), id={"type": "lp-hide-readout", "name": name}, n_clicks=0, className="ov-now-hide",
+                                      title=f"Hide {name}", **{"aria-label": f"Hide {name}"})]),
+                html.Button(id={"type": "lp-spark-readout", "name": name}, n_clicks=0, className="lp-now-value lp-reading ov-now-pick",
+                            title=f"The sparkline shows {name}" if here else f"Show {name} in the sparkline",
+                            **{"aria-pressed": "true" if here else "false"}, children=_reading_spans(value)),
+            ]))
+            if here:
+                spark = _sparkline(run.recent(name, SPARK_POINTS).tolist(), f"{name}: the last {SPARK_POINTS} readings")
+                if spark is not None:
+                    group.append(html.Div(className="lp-now-item lp-now-spark", children=[spark]))
+        hidden = [info.name for info in scalars if info.name in hidden_names]
+        if hidden:
+            group.append(_hidden_readouts(hidden))
         items.append(html.Div(className="lp-now-group", children=group))
     return items
 
@@ -698,20 +731,23 @@ def _rail_static(run, state: ViewerState):
     return [_group(title, rows) for title, rows in schema_sections(run)]
 
 
-def _readout_chooser(run, state: ViewerState):
-    """The readout choice in the Now strip (a popover opened by Choose): a checkbox per scalar readout."""
-    from dash import dcc, html
+SHOW_ALL = "*all*"      # the "Show all" item of the hidden readouts' menu (no readout can have this name)
 
-    scalars = [info.name for info in run.readouts.values() if info.kind == "scalar"] if run is not None else []
-    if not scalars:
-        return []
-    hidden = set(state.hidden_for(run))
-    return [
-        dcc.Checklist(id="lp-rail-show", options=[{"label": n, "value": n} for n in scalars],
-                      value=[n for n in scalars if n not in hidden], className="lp-rail-show",
-                      labelClassName="lp-rail-show-label"),
-        html.Div(id="lp-rail-sink", style={"display": "none"}),
-    ]
+
+def _hidden_readouts(names):
+    """The Now strip's "+N hidden" chip: a menu with each hidden readout (click to show it again) and Show all."""
+    from dash import html
+
+    def item(label, name):
+        return html.Button(label, id={"type": "lp-show-readout", "name": name}, n_clicks=0, role="menuitem",
+                           className="lp-menu-item")
+
+    return html.Details(className="lp-menu ov-now-more", children=[
+        html.Summary(f"+{len(names)} hidden", className="ov-now-more-btn", title="Show a hidden readout again"),
+        html.Div(className="lp-menu-panel", role="menu", children=[
+            *[item(name, name) for name in names], *([item("Show all", SHOW_ALL)] if len(names) > 1 else []),
+        ]),
+    ])
 
 
 def card_placement(placement, has_run: bool):
@@ -744,14 +780,19 @@ def card_placement(placement, has_run: bool):
     return styles, {"gridTemplateRows": template, "--ov-rows": str(rows), "--ov-more": "1" if extras else "0"}, slots
 
 
-def _panel_chip(run, panel, theme: dict):
-    """What sits next to a card's title: a heatmap's colour map, or a sweep plot's legend (the outer values measured
-    so far on the theme's ramp, and the live row in the accent colour)."""
+def _title_tooltip(title: str, sub: str, note: str | None) -> str:
+    """A card title's tooltip: what the plot shows, where its sliders are, and what a click does."""
+    return f"{title} — {sub}" + (f" at {note}" if note else "") + "\nClick to show it in the Plots list"
+
+
+def _panel_chip(run, panel, theme: dict, binned: str | None = None):
+    """What sits next to (a chip) or under (a legend) a card's title: "freq binned ×3" when a heatmap was binned to
+    keep it small (nothing else on the card says so), or a sweep plot's legend (the outer values measured so far on
+    the theme's ramp, and the live row in the accent colour). Nothing for other plots."""
     from dash import html
 
-    if panel.kind == "heatmap":
-        name = (panel.colormap or "theme colours").lower() + (" reversed" if panel.reverse else "")
-        return html.Span(name + (" · centred on 0" if panel.centre else ""), className="ov-chip")
+    if binned:
+        return html.Span(binned, className="ov-chip", title="Neighbouring points are averaged to keep the plot small")
     legend = sweep_legend(run, panel, theme)
     if legend is None:
         return None
@@ -810,18 +851,14 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
                     html.Button("Undo", id="lp-undo-btn", n_clicks=0, className="lp-btn lp-btn-sm"),
                 ]),
                 html.Div(id="lp-body", className="lp-body", children=[
-                    _left_rail(client, state, left_rail_open(None, None, False)),
+                    _left_rail(client, state),
                     html.Div(className="lp-center", children=[
-                        # the Now strip: live values above the plots (wraps on narrow windows)
-                        html.Div(id="lp-now", className="lp-now" + ("" if client.run is not None else " vev-hidden"), children=[
-                            html.Div(id="lp-rail-live", className="lp-now-values", children=_rail_live(client.run, state)),
-                            html.Div(id="lp-rail-choose", className="lp-rail-choose", **{"data-open": "false"},
-                                     children=_readout_chooser(client.run, state)),
-                            html.Div(id="lp-now-status", className="lp-now-status lp-num", role="status"),
-                        ]),
-                        html.Div(className="lp-plot-toolbar", children=[
-                            html.Span(_plot_count(client, client.run, len(state.panels_for(client.run))), id="lp-plot-count",
-                                      className="lp-plot-count"),
+                        # the top row: the Now strip (live values; it wraps on narrow windows) and the layout picker
+                        html.Div(className="ov-topbar", children=[
+                            html.Div(id="lp-now", className="lp-now" + ("" if client.run is not None else " vev-hidden"), children=[
+                                html.Div(id="lp-rail-live", className="lp-now-values", children=_rail_live(client.run, state)),
+                                html.Div(id="lp-now-status", className="lp-now-status lp-num", role="status"),
+                            ]),
                             _layout_menu(),
                         ]),
                         html.Div(id="lp-plots", className="lp-plots-grid", style=_grid_style(client.run, state),
@@ -830,8 +867,6 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
                 ]),
             ]),
             dcc.ConfirmDialog(id="lp-confirm-stop", message="Stop this run? Points measured so far are kept."),
-            dcc.ConfirmDialog(id="lp-confirm-remove", message="Remove this plot while the run is going?"),
-            dcc.Store(id="lp-remove-pending", data=None),
             dcc.Store(id="lp-layout", data=state.layout_for(client.run) if client.run is not None else DEFAULT_LAYOUT),
             dcc.Interval(id="lp-poll", interval=POLL_MS, n_intervals=0),
             dcc.Store(id="lp-structure", data=_signature(client.run, state)),
@@ -849,16 +884,16 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
             dcc.Store(id="vev-init", data=""),
             dcc.Store(id="vev-bind", data=""),
             dcc.Store(id="lp-draft", data=None),
-            dcc.Store(id="lp-left-pref", data=None, storage_type="local"),        # "open" / "collapsed": the user's choice
-            dcc.Store(id="lp-win-width", data=None),
             dcc.Store(id="lp-tick", data=0),
         ])
 
     app.layout = layout
 
-    @app.callback(Output("lp-root", "className"), Input("lp-theme-radio", "value"), prevent_initial_call=True)
+    @app.callback(Output("lp-root", "className"), Output("lp-theme-swatches", "children"),
+                  Input("lp-theme-radio", "value"), prevent_initial_call=True)
     def set_theme_class(name):
-        return f"theme-{name}"
+        """The page takes the chosen theme, and the closed theme menu shows its swatches."""
+        return f"theme-{name}", build_theme_picker(name if name in THEMES else theme)[1]
 
     # ── header and notices ────────────────────────────────────────────
 
@@ -887,11 +922,14 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
         notes = [html.Div(note, className="lp-rail-note") for note in state.notes_for(run)]
         if state.error:
             notes.append(html.Div(state.error, className="lp-rail-note lp-plot-note-err"))
-        pill = {"pulse": "running", "err": "error"}.get(summary.dot, "neutral")
+        lost = summary.state == "disconnected" and viewing.live              # gold: the one state that needs attention
+        pill = ("running" if summary.dot == "pulse" else "error" if summary.dot == "err" else "warn" if lost else
+                "stopped" if summary.label == "Stopped" else "neutral")
         status_class = f"lp-status lp-status-details lp-pill-{pill}" + (" lp-status-alert" if summary.detail else "")
         prog = progress(run, display_time(viewing))
         fraction = prog.fraction if prog is not None and prog.fraction is not None else 0.0
-        fill_class = "lp-progress-fill" + (" lp-progress-err" if run is not None and run.status in ("error", "interrupted") else "")
+        fill_class = "lp-progress-fill" + (" lp-progress-err" if run is not None and run.status in ("error", "interrupted") else
+                                           " lp-progress-warn" if lost else "")
         stop_label, stop_disabled, stop_done = stop_button(client, state.stop_requested)
         clock = elapsed_clock(viewing)              # the page counts the seconds itself (assets/viewer.js)
         if run is not None and not viewing.live and run.status is None:
@@ -926,8 +964,8 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
 
     @app.callback(
         Output("lp-plots", "children"), Output("lp-structure", "data"), Output("lp-now", "className"),
-        Output("lp-rail-static", "children"), Output("lp-runinfo-sum", "children"), Output("lp-rail-choose", "children"),
-        Output("lp-plot-list", "children"), Output("lp-plot-count", "children"), Output("lp-layout", "data", allow_duplicate=True),
+        Output("lp-rail-static", "children"), Output("lp-runinfo-sum", "children"),
+        Output("lp-plot-list", "children"), Output("lp-layout", "data", allow_duplicate=True),
         Input("lp-poll", "n_intervals"), Input("lp-tick", "data"), State("lp-structure", "data"), State("lp-view", "data"),
         prevent_initial_call="initial_duplicate",
     )
@@ -936,29 +974,10 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
         run = _viewed(client, state, view).run
         signature = _signature(run, state)
         if signature == shown:
-            return (no_update,) * 9
+            return (no_update,) * 7
         return (_panel_divs(run, state), signature, "lp-now" + ("" if run is not None else " vev-hidden"),
-                _rail_static(run, state), run_summary(run), _readout_chooser(run, state), _plot_list(run, state),
-                _plot_count(client, run, len(state.panels_for(run))),
+                _rail_static(run, state), run_summary(run), _plot_list(run, state),
                 state.layout_for(run) if run is not None else DEFAULT_LAYOUT)
-
-    @app.callback(
-        Output("lp-left", "className"), Output("lp-left-toggle", "children"),
-        Input("lp-left-pref", "data"), Input("lp-win-width", "data"), Input("lp-draft", "data"),
-    )
-    def show_left_rail(preference, width, draft):
-        is_open = left_rail_open(preference, width, draft is not None)
-        return "lp-left" + ("" if is_open else " lp-left-collapsed"), _toggle_children(is_open)
-
-    @app.callback(
-        Output("lp-left-pref", "data"), Input("lp-left-toggle", "n_clicks"),
-        State("lp-left-pref", "data"), State("lp-win-width", "data"), State("lp-draft", "data"),
-        prevent_initial_call=True,
-    )
-    def toggle_left_rail(clicks, preference, width, draft):
-        if not clicks:
-            return no_update
-        return "collapsed" if left_rail_open(preference, width, False) else "open"
 
     @app.callback(Output("lp-rail-events", "className"), Input("lp-structure", "data"), State("lp-view", "data"))
     def show_events_card(_, view=None):
@@ -982,24 +1001,47 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
         """The Now strip's activity line: "updated 0.4 s ago · 8 pts/s", or "no new data for 12 s" in the warning
         colour when the run is going but nothing arrives (a stalled measurement, not a frozen viewer)."""
         viewing = _viewed(client, state, view)
+        if viewing.live and getattr(client, "connection", "connected") != "connected":
+            return "", "lp-now-status lp-num"          # the header's gold "Not connected" says it: one warning, not two
         text, stalled = activity_text(_ACTIVITY, viewing.run, viewing.live, time.time(), getattr(client, "last_update", None))
         return text, "lp-now-status lp-num" + (" lp-now-stalled" if stalled else "")
 
     @app.callback(
-        Output("lp-rail-sink", "children"), Input("lp-rail-show", "value"), State("lp-view", "data"), prevent_initial_call=True,
+        Output("lp-rail-live", "children", allow_duplicate=True),
+        Input({"type": "lp-hide-readout", "name": ALL}, "n_clicks"), Input({"type": "lp-show-readout", "name": ALL}, "n_clicks"),
+        Input({"type": "lp-spark-readout", "name": ALL}, "n_clicks"), State("lp-view", "data"), prevent_initial_call=True,
     )
-    def readouts_chosen(shown, view=None):
+    def readout_hidden_or_shown(_hide, _show, _spark, view=None):
+        """A readout's × hides it; an item of the "+N hidden" menu shows it again (Show all: every one); a click on a
+        readout's value makes the sparkline follow it. Kept per procedure name; the strip is redrawn at once."""
+        trigger = ctx.triggered_id
+        if not isinstance(trigger, dict) or not ctx.triggered[0]["value"]:
+            return no_update
         run = _viewed(client, state, view).run
-        if run is not None and shown is not None:
+        if run is None:
+            return no_update
+        if trigger["type"] == "lp-spark-readout":
             try:
-                state.set_rail_hidden([n for n, info in run.readouts.items() if info.kind == "scalar" and n not in shown], run=run)
+                changed = state.set_spark(trigger["name"], run=run)
             except ValueError:
-                pass
-        return no_update
+                return no_update
+            return _rail_live(run, state) if changed else no_update
+        hidden = set(state.hidden_for(run))
+        if trigger["type"] == "lp-hide-readout":
+            hidden.add(trigger["name"])
+        elif trigger["name"] == SHOW_ALL:
+            hidden.clear()
+        else:
+            hidden.discard(trigger["name"])
+        try:
+            state.set_rail_hidden([n for n, info in run.readouts.items() if info.kind == "scalar" and n in hidden], run=run)
+        except ValueError:
+            return no_update
+        return _rail_live(run, state)
 
     @app.callback(
         Output({"type": "lp-graph", "index": ALL}, "figure"), Output("lp-seen", "data"),
-        Output({"type": "lp-sub", "index": ALL}, "children"), Output({"type": "lp-chip", "index": ALL}, "children"),
+        Output({"type": "lp-title", "index": ALL}, "title"), Output({"type": "lp-chip", "index": ALL}, "children"),
         Output({"type": "lp-slider", "panel": ALL, "axis": ALL}, "value"),
         Output({"type": "lp-slider", "panel": ALL, "axis": ALL}, "max"),
         Output({"type": "lp-pushed", "panel": ALL, "axis": ALL}, "data"),
@@ -1009,8 +1051,8 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
         State("lp-seen", "data"), State("lp-zoom", "data"), State("lp-view", "data"),
     )
     def refresh_figures(_, structure, theme_name, selection, width, seen, zoom=None, view=None):
-        """Redraw the figures whose data changed (see refresh_plan), with their subtitle (where the sliders are), the
-        chip or sweep legend, and the line-cut sliders (a following slider moves with the latest row)."""
+        """Redraw the figures whose data changed (see refresh_plan), with their title's tooltip (where the sliders are),
+        the binning chip or sweep legend, and the line-cut sliders (a following slider moves with the latest row)."""
         state.sync()
         run = _viewed(client, state, view).run
         chosen = selected_ids(Selection.from_dict(selection), run.run_id if run is not None else None)
@@ -1033,7 +1075,7 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
         colours = THEMES.get(theme_name, THEMES[theme])
         top = next((p.id for p in all_panels if is_time_series(p)), None)      # only this plot carries the chips
         titles = plot_titles(run, all_panels) if run is not None else {}
-        figures, notes = [], {}
+        figures, notes, binned = [], {}, {}
         for graph in graphs:
             panel = panels.get(graph["id"]["index"])
             if panel is None or run is None:
@@ -1043,7 +1085,7 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
             else:
                 view = EventsView(tuple(chosen), panel.id == top, width) if is_time_series(panel) else None
                 try:
-                    figure, notes[panel.id] = figure_and_note(run, panel, colours, view)
+                    figure, notes[panel.id], binned[panel.id] = figure_parts(run, panel, colours, view)
                     figures.append(with_zoom(figure, (zoom or {}).get(figure["layout"].get("uirevision"))))
                 except Exception as exc:                   # one plot failing never stops the others
                     logging.getLogger("orchid.viewer").warning("could not draw %s: %s", panel.id, exc, exc_info=True)
@@ -1052,9 +1094,9 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
         for item in subs:
             pid = item["id"]["index"]
             if pid in notes:
-                note = notes[pid]
-                sub_out.append(titles[pid][1] + (f" at {note}" if note else ""))
-                chip_out.append(_panel_chip(run, panels[pid], colours))
+                title, sub = titles[pid]
+                sub_out.append(_title_tooltip(title, sub, notes[pid]))
+                chip_out.append(_panel_chip(run, panels[pid], colours, binned.get(pid)))
             else:
                 sub_out.append(no_update)
                 chip_out.append(no_update)
@@ -1151,88 +1193,71 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
 
     @app.callback(
         Output("lp-draft", "data"), Output("lp-tick", "data"),
-        Output("lp-confirm-remove", "displayed"), Output("lp-confirm-remove", "message"), Output("lp-remove-pending", "data"),
         Input("lp-add", "n_clicks"), Input({"type": "lp-edit", "index": ALL}, "n_clicks"),
         Input({"type": "lp-remove", "index": ALL}, "n_clicks"), Input({"type": "lp-dup", "index": ALL}, "n_clicks"),
         Input({"type": "lp-field", "name": ALL}, "value"), Input({"type": "lp-bbtn", "name": ALL}, "n_clicks"),
-        Input("lp-reset", "n_clicks"), Input("lp-add-mini", "n_clicks"), Input({"type": "lp-slot-add", "index": ALL}, "n_clicks"),
+        Input("lp-reset", "n_clicks"), Input({"type": "lp-slot-add", "index": ALL}, "n_clicks"),
         State("lp-draft", "data"), State("lp-tick", "data"), State("lp-view", "data"),
         prevent_initial_call=True,
     )
-    def edit_layout(_add, _edits, _removes, _dups, _fields, _buttons, _reset, _mini, _slots, draft, tick, view=None):
-        """The plot list's actions: Add plot (the sidebar, the strip, an empty slot), the ⋯ menu's Edit…, Duplicate
-        and Remove (asked first while the run is going), the form, and Reset layout."""
+    def edit_layout(_add, _edits, _removes, _dups, _fields, _buttons, _reset, _slots, draft, tick, view=None):
+        """The plot list's actions: Add plot (the Plots card, an empty slot), the ⋯ menu's Edit…, Duplicate
+        and Remove (at once: the toast at the bottom offers Undo), the form, and Reset layout."""
         trigger = ctx.triggered_id
-        quiet = (no_update, no_update, no_update)
         if trigger is None:
-            return (no_update, no_update) + quiet
+            return (no_update, no_update)
         value = ctx.triggered[0]["value"]
         state.sync()
-        viewing = _viewed(client, state, view)
-        run, tick = viewing.run, (tick or 0) + 1
+        run, tick = _viewed(client, state, view).run, (tick or 0) + 1
         try:
-            if trigger in ("lp-add", "lp-add-mini") or (isinstance(trigger, dict) and trigger["type"] == "lp-slot-add"):
+            if trigger == "lp-add" or (isinstance(trigger, dict) and trigger["type"] == "lp-slot-add"):
                 if not value:
-                    return (no_update, no_update) + quiet
+                    return (no_update, no_update)
                 new = builder.new_draft(run)
                 return (new if new is not None else {
                     "target": "none", "error": "Plots are built from a run's readouts and axes. Start a run first.",
-                }), no_update, *quiet
+                }), no_update
             if trigger == "lp-reset":
                 if not value:
-                    return (no_update, no_update) + quiet
+                    return (no_update, no_update)
                 state.reset(run=run)
-                return None, tick, *quiet
+                return None, tick
             kind = trigger["type"]
             if kind == "lp-edit":
                 if not value:
-                    return (no_update, no_update) + quiet
-                return builder.draft_for(run, state.panel(trigger["index"], run=run)), no_update, *quiet
+                    return (no_update, no_update)
+                return builder.draft_for(run, state.panel(trigger["index"], run=run)), no_update
             if kind == "lp-dup":
                 if not value:
-                    return (no_update, no_update) + quiet
+                    return (no_update, no_update)
                 state.duplicate(trigger["index"], run=run)
-                return no_update, tick, *quiet
+                return no_update, tick
             if kind == "lp-remove":
                 if not value:
-                    return (no_update, no_update) + quiet
-                if viewing.live and run is not None and run.status is None:       # while the run goes: ask first
-                    title = plot_titles(run, state.panels_for(run)).get(trigger["index"], ("this plot",))[0]
-                    return no_update, no_update, True, f"Remove ‘{title}’ while the run is going?", trigger["index"]
+                    return (no_update, no_update)
                 state.remove(trigger["index"], run=run)
-                return no_update, tick, *quiet
+                return no_update, tick
             if kind == "lp-field":
                 if draft is None or draft.get("kind") is None or value is None:
-                    return (no_update, no_update) + quiet
+                    return (no_update, no_update)
                 new = builder.change_field(run, draft, trigger["name"], value)
                 same = {k: v for k, v in draft.items() if k not in ("error", "applied")}
-                return (no_update if new == same and draft.get("applied") else new), no_update, *quiet   # a rebuilt form re-sends its values
+                return (no_update if new == same and draft.get("applied") else new), no_update   # a rebuilt form re-sends its values
             if kind == "lp-bbtn":
                 if not value:
-                    return (no_update, no_update) + quiet
+                    return (no_update, no_update)
                 if trigger["name"] == "cancel" or draft is None or draft.get("target") == "none":
-                    return None, no_update, *quiet
+                    return None, no_update
                 if draft["target"] == "new":
                     state.add(**builder.draft_args(draft), run=run)
-                    return None, tick, *quiet
+                    return None, tick
                 panel = state.update(draft["target"], **builder.draft_args(draft), run=run)
-                return {**builder.draft_for(run, panel), "applied": True}, tick, *quiet     # the form stays for the next change
+                return {**builder.draft_for(run, panel), "applied": True}, tick     # the form stays for the next change
         except (ValueError, KeyError) as exc:
             if draft is not None and draft.get("target") != "none":
-                return {**draft, "error": str(exc.args[0]) if isinstance(exc, KeyError) else str(exc)}, no_update, *quiet
-            return no_update, tick, *quiet
-        return (no_update, no_update) + quiet
-
-    @app.callback(
-        Output("lp-tick", "data", allow_duplicate=True),
-        Input("lp-confirm-remove", "submit_n_clicks"), State("lp-remove-pending", "data"), State("lp-tick", "data"),
-        State("lp-view", "data"), prevent_initial_call=True,
-    )
-    def remove_confirmed(clicks, pending, tick, view=None):
-        if not clicks or not pending:
-            return no_update
-        state.remove(pending, run=_viewed(client, state, view).run)
-        return (tick or 0) + 1
+                return {**draft, "error": str(exc.args[0]) if isinstance(exc, KeyError) else str(exc)}, no_update
+            return no_update, tick
+        return (no_update, no_update)
 
     # ── the layout picker and where the cards go ──────────────────────
 
@@ -1280,7 +1305,7 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
     def show_undo(_, __, shown):
         panel, runs = state.recently_removed(), state.recently_released()
         text = (f"Removed {panel.title}" if panel is not None else
-                f"Stopped keeping ‘{runs[0].name}’" if len(runs) == 1 else f"Cleared {len(runs)} kept runs" if runs else None)
+                f"Stopped keeping ‘{_run_label(runs[0])}’" if len(runs) == 1 else f"Cleared {len(runs)} kept runs" if runs else None)
         cls = "lp-toast" if text is not None else "lp-toast vev-hidden"
         if cls == shown and text is None:
             return no_update, no_update
@@ -1335,18 +1360,16 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
     @app.callback(
         Output("lp-tick", "data", allow_duplicate=True), Output("lp-runs-error", "children"),
         Input({"type": "lp-run-keep", "run": ALL}, "n_clicks"),
-        Input({"type": "lp-runs-clear", "index": ALL}, "n_clicks"),     # a pattern: the button exists only with kept runs
         State("lp-tick", "data"),
         prevent_initial_call=True,
     )
-    def keep_runs(_keeps, _clear, tick):
+    def keep_runs(_keeps, tick):
+        """A run's keep indicator: keep it, or unkeep it (Undo can keep it again for a few seconds)."""
         trigger = ctx.triggered_id
         if trigger is None or not ctx.triggered[0]["value"]:
             return no_update, no_update
         try:
-            if trigger["type"] == "lp-runs-clear":
-                state.release_runs()
-            elif client.is_kept(trigger["run"]):
+            if client.is_kept(trigger["run"]):
                 state.release_runs([trigger["run"]])
             else:
                 state.keep_run(trigger["run"])
@@ -1436,10 +1459,6 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
     app.clientside_callback(
         "function(_) { return window.orchidViewer ? window.orchidViewer.plotWidth() : window.dash_clientside.no_update; }",
         Output("lp-plot-width", "data"), Input("lp-poll", "n_intervals"),
-    )
-    app.clientside_callback(
-        "function(_) { return window.orchidViewer ? window.orchidViewer.windowWidth() : window.dash_clientside.no_update; }",
-        Output("lp-win-width", "data"), Input("lp-poll", "n_intervals"),
     )
     app.clientside_callback(
         "function(_) { return window.orchidViewer ? window.orchidViewer.paused() : window.dash_clientside.no_update; }",

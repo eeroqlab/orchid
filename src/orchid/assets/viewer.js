@@ -6,7 +6,7 @@
    its row in the event log. */
 (function () {
   if (window.orchidViewer) return;
-  var shift = false, inited = false, overLog = false, lastPaused = null, lastWidth = null, lastWindow = null, lastPointClick = 0, bound = new WeakSet(), hoverRow = null;
+  var shift = false, inited = false, overLog = false, lastPaused = null, lastWidth = null, lastPointClick = 0, bound = new WeakSet(), hoverRow = null;
 
   function isTextField(el) {
     if (!el) return false;
@@ -92,6 +92,24 @@
     }).observe(el, {attributes: true, attributeFilter: ['style']});
   }
 
+  // ── Runs card: a keep indicator keeps the keyboard focus ──
+  // Keeping or unkeeping rebuilds the list (the row moves between Live and Kept), which drops the focus; the new
+  // button with the same id gets it back, when nothing else took it meanwhile.
+  function keepRunFocus(e) {
+    var btn = e.target.closest && e.target.closest('.ov-run-ind');
+    var list = document.getElementById('lp-runs');
+    if (!btn || !btn.id || !list) return;
+    var id = btn.id;
+    var observer = new MutationObserver(function () {
+      var again = document.getElementById(id);
+      if (!again || again === btn) return;
+      observer.disconnect();
+      if (!document.activeElement || document.activeElement === document.body) again.focus({preventScroll: true});
+    });
+    observer.observe(list, {childList: true, subtree: true});
+    setTimeout(function () { observer.disconnect(); }, 4000);
+  }
+
   // ── cards that fold (Events) ──
   // A card with data-card="<key>" folds when its title row (.lp-card-fold) is clicked: data-folded on the card hides
   // its body. The choice is kept in localStorage per card and applied whenever the card (re)appears.
@@ -132,7 +150,35 @@
     }
   }
 
+  // a card's title finds its row in the Plots list (where its ⋯ menu is): the row scrolls into view and is tinted
+  // for a moment
+  function showInList(card) {
+    var key = card.id, rows = document.querySelectorAll('.ov-plotlist-row [data-target]'), row = null;
+    for (var i = 0; i < rows.length; i++) if (rows[i].getAttribute('data-target') === key) row = rows[i].parentNode;
+    if (!row) return;
+    row.scrollIntoView({behavior: reduceMotion() ? 'auto' : 'smooth', block: 'nearest'});
+    row.classList.add('ov-row-flash');
+    setTimeout(function () { row.classList.remove('ov-row-flash'); }, 900);
+  }
+
+  // a plot's ⋯ menu opens downward unless that would run past the bottom of the sidebar (or the window): then upward
+  function placeMenu(e) {
+    var menu = e.target;
+    if (!menu.classList || !menu.classList.contains('lp-menu') || !menu.open) return;
+    menu.classList.remove('lp-menu-up');
+    var panel = menu.querySelector('.lp-menu-panel'), box = menu.closest('#lp-left');
+    if (!panel) return;
+    var bottom = Math.min(window.innerHeight, box ? box.getBoundingClientRect().bottom : window.innerHeight);
+    if (panel.getBoundingClientRect().bottom > bottom - 4) menu.classList.add('lp-menu-up');
+  }
+
+  function reduceMotion() {
+    return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+
   function clickedCard(e) {
+    var title = e.target.closest && e.target.closest('.ov-plot-title-btn');
+    if (title) { showInList(title.closest('.ov-plot')); return; }
     var row = e.target.closest && e.target.closest('[data-target]');
     if (row) {                                              // a plot-list row: bring its card into view
       var target = document.getElementById(row.getAttribute('data-target'));
@@ -155,13 +201,6 @@
       setFolded(card, folded);
       store('orchid.card.' + card.getAttribute('data-card'), folded ? 'folded' : 'open');
       return;
-    }
-    var choose = e.target.closest && e.target.closest('#lp-readouts-choose');
-    var box = document.getElementById('lp-rail-choose');
-    if (choose && box) {
-      var open = box.getAttribute('data-open') !== 'true';
-      box.setAttribute('data-open', open ? 'true' : 'false');
-      choose.setAttribute('aria-expanded', open ? 'true' : 'false');
     }
   }
 
@@ -235,6 +274,7 @@
       watchBar();
       restoreCards();
       document.addEventListener('click', clickedCard);
+      document.addEventListener('toggle', placeMenu, true);       // toggle does not bubble: listen while it goes down
       // Shift is written into the page's store as soon as it is known (a mouse press or a key), so the click that
       // follows already finds it there; a callback triggered by the click itself would run too late.
       var update = function (e) {
@@ -270,6 +310,7 @@
       window.addEventListener('resize', fitGrid);
       document.addEventListener('pointerdown', function (e) { closeMenus(e.target); }, true);
       document.addEventListener('focusin', function (e) { closeMenus(e.target); });
+      document.addEventListener('click', keepRunFocus, true);
       // a click on empty plot area clears the selection: Plotly only reports clicks on points, so a click
       // inside a plot that has an event strip and did not hit a point (no plotly_click just before) is one
       document.addEventListener('click', function (e) {
@@ -293,12 +334,6 @@
       if (overLog === lastPaused) return window.dash_clientside.no_update;
       lastPaused = overLog;
       return overLog;
-    },
-    windowWidth: function () {
-      var width = window.innerWidth;
-      if (width === lastWindow) return window.dash_clientside.no_update;
-      lastWindow = width;
-      return width;
     },
     plotWidth: function () {
       var graph = document.querySelector('.ov-figure');

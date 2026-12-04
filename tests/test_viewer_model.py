@@ -272,7 +272,7 @@ class TestFigures:
             assert axis["gridcolor"] == theme["hairline"] and axis["zeroline"] is False and axis["ticks"] == "", key
             assert axis["tickfont"] == {"family": theme["mono"], "color": theme["ink_mute"], "size": 11}, key
             assert axis["title"]["font"] == {"family": theme["font"], "color": theme["ink_mute"], "size": 11}, key
-            assert layout["margin"] == {"l": 48, "r": 10, "t": 18, "b": 40}, key
+            assert layout["margin"] == {"l": 48, "r": 10, "t": 32, "b": 40}, key     # the top clears the toolbar
 
     def test_a_heatmaps_colour_bar_is_thin_without_an_outline(self):
         run = sweep([X, Y], [S])

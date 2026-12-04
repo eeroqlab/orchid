@@ -2,28 +2,31 @@
    Orchid Live Plotter — DashPlotter stylesheet
 
    Theming is done by setting a single className on #lp-root
-   (`theme-orchid`, `theme-t1000`, `theme-vitsoe`, `theme-modern`,
-   `theme-console`).  Each theme block sets a uniform set of CSS
+   (`theme-orchid`, `theme-orchid-dark`, `theme-t1000`, `theme-vitsoe`,
+   `theme-modern`, `theme-console`).  Each theme block sets a uniform set of CSS
    variables; everything below reads only from those variables.
    ════════════════════════════════════════════════════════════════════ */
 
 /* ───────────────────── Theme tokens ────────────────────────────── */
+/* Orchid, the default: the warm palette (docs/orchid_theme/orchid-theme-warm.md). Six brand colours: near-black
+   #0B0B0B, warm grey #52514E, white, deep green #1F4D3A, gold #F3D27F (attention only), cream #EEECE6; the other
+   roles (viewer.css, #lp-root.theme-orchid) are derived from them. Keep in step with plotting/_themes.py. */
 .theme-orchid {
-  --surface: #f2f0f7;
-  --panel: #ffffff;
-  --panel-border: #ddd8ea;
-  --hairline: #ddd8ea;
-  --ink: #1a1628;
-  --ink-mute: #5c5470;
-  --ink-faint: #6f6a7e;             /* ≥ 4.5:1 on panel and surface (small labels, units, indices) */
-  --accent: #6d28d9;
-  --accent-soft: rgba(109, 40, 217, 0.10);
-  --on-accent: #ffffff;
-  --ok: #16a34a;
-  --err: #dc2626;
-  --trace-0: #4878d0;
-  --trace-1: #ee854a;
-  --trace-2: #6acc64;
+  --surface: #EEECE6;               /* bg: brand cream */
+  --panel: #FFFFFF;                 /* brand white: cards, header, menus */
+  --panel-border: #DEDBD3;          /* border: card borders */
+  --hairline: #ECE9E2;              /* hair: dividers, plot gridlines */
+  --ink: #0B0B0B;                   /* text: brand near-black (19:1 on white) */
+  --ink-mute: #52514E;              /* muted: brand warm grey (7.9:1 on white, 6.7:1 on cream) */
+  --ink-faint: #52514E;             /* small labels, units, indices: muted too (the palette has one muted grey) */
+  --accent: #1F4D3A;                /* brand deep green: active, selected (9.6:1 on white) */
+  --accent-soft: #E4ECE7;           /* accent-tint: selected backgrounds, the running pill */
+  --on-accent: #FFFFFF;
+  --ok: #2F7A55;                    /* live: brighter than the accent, so it reads as alive */
+  --err: #B3412E;                   /* danger */
+  --trace-0: #0B0B0B;               /* single traces: near-black, never the accent */
+  --trace-1: #2f6f8f;
+  --trace-2: #7A5A12;
   --font: "Helvetica Neue", Helvetica, Arial, sans-serif;
   --mono: "Helvetica Neue", Helvetica, Arial, sans-serif;
   --label-tt: none;
@@ -146,6 +149,37 @@
   --d-pad: 22px;
   --d-rail: 300px;
   --d-header: 64px;
+}
+
+/* Dark Orchid: the same palette on black. Near-black #0B0B0B is the page, cream the text, gold the accent (active,
+   selected: 13:1 on black), a lighter green #6FB08F the live colour (the brand's deep green is 2:1 on black); attention
+   is amber (viewer.css #lp-root.theme-orchid-dark has the derived roles). Keep in step with plotting/_themes.py. */
+.theme-orchid-dark {
+  --surface: #0B0B0B;               /* bg: brand near-black */
+  --panel: #171715;                 /* cards, header, menus: a warm lift off black */
+  --panel-border: #31312E;
+  --hairline: #262624;
+  --ink: #EEECE6;                   /* text: brand cream (15:1 on the card) */
+  --ink-mute: #A8A49B;              /* muted (7.2:1 on the card) */
+  --ink-faint: #A8A49B;
+  --accent: #F3D27F;                /* brand gold: active, selected */
+  --accent-soft: #363124;           /* accent-tint */
+  --on-accent: #0B0B0B;
+  --ok: #6FB08F;                    /* live */
+  --err: #E07A65;                   /* danger */
+  --trace-0: #EEECE6;               /* single traces: cream */
+  --trace-1: #7FB6D9;
+  --trace-2: #B9A3D9;
+  --font: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --mono: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --label-tt: none;
+  --label-tracking: 0;
+  --label-weight: 500;
+  --radius: 6px;
+  --d-gap: 14px;
+  --d-pad: 18px;
+  --d-rail: 300px;
+  --d-header: 60px;
 }
 
 /* ───────────────────── Reset / page chrome ─────────────────────── */
@@ -294,7 +328,7 @@ body {
   animation: lp-pulse 1.6s ease-out infinite;
 }
 @keyframes lp-pulse {
-  0%   { box-shadow: 0 0 0 0   color-mix(in srgb, var(--accent) 55%, transparent); }
+  0%   { box-shadow: 0 0 0 0   color-mix(in srgb, var(--live, var(--accent)) 55%, transparent); }
   70%  { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 0%,  transparent); }
   100% { box-shadow: 0 0 0 0   color-mix(in srgb, var(--accent) 0%,  transparent); }
 }
@@ -380,10 +414,10 @@ body {
   background: var(--panel);
   border: 1px solid var(--hairline);
   border-radius: var(--radius);
-  box-shadow: 0 12px 36px rgba(0, 0, 0, .10);
+  box-shadow: var(--shadow-pop, 0 12px 36px rgba(0, 0, 0, .10));     /* the viewer sets --shadow-pop per theme */
   z-index: 50;
 }
-.theme-console .lp-appearance-panel {
+.theme-console .lp-appearance-panel, .theme-orchid-dark .lp-appearance-panel {
   box-shadow: 0 12px 36px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .04);
 }
 .lp-appearance-heading {

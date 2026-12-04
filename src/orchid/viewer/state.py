@@ -29,6 +29,7 @@ class _View:
     arrangement: str = DEFAULT
     hidden: list = field(default_factory=list)
     notes: list = field(default_factory=list)
+    spark: str | None = None
 
 
 class ViewerState:
@@ -77,6 +78,11 @@ class ViewerState:
         """Readouts the user left out of the rail."""
         with self.lock:
             return list(self._view(run).hidden)
+
+    def spark_for(self, run=None) -> str | None:
+        """The readout the Now strip's sparkline follows (None: the first one shown)."""
+        with self.lock:
+            return self._view(run).spark
 
     def notes_for(self, run=None) -> list[str]:
         with self.lock:
@@ -130,7 +136,7 @@ class ViewerState:
         saved = self.store.load(run.name)
         if saved is None:
             return _View(default_panels(run))
-        view = _View([], saved.arrangement, list(saved.hidden))
+        view = _View([], saved.arrangement, list(saved.hidden), spark=saved.spark)
         view.panels = self._adopt(run, saved, view.notes)
         return view
 
@@ -167,7 +173,7 @@ class ViewerState:
     def _save(self, name: str) -> None:
         view = self._views.get(name)
         if view is not None:
-            self.error = self.store.save(name, Layout(list(view.panels), list(view.hidden), view.arrangement))
+            self.error = self.store.save(name, Layout(list(view.panels), list(view.hidden), view.arrangement, view.spark))
 
     def add(self, kind: str, readout: str, x=None, y=None, *, component=None, index_axes=(), window=None,
             colormap=None, reverse=False, centre=False, run=None) -> PanelSpec:
@@ -282,6 +288,18 @@ class ViewerState:
             if hidden == view.hidden:
                 return False
             view.hidden = hidden
+            self._bump(structure=False)
+            self._save(run.name)
+            return True
+
+    def set_spark(self, name: str, run=None) -> bool:
+        """Make the Now strip's sparkline follow this readout (kept per procedure name). True if that changed anything."""
+        with self.lock:
+            run = self._run(run)
+            view = self._view(run)
+            if not isinstance(name, str) or name == view.spark:
+                return False
+            view.spark = name
             self._bump(structure=False)
             self._save(run.name)
             return True

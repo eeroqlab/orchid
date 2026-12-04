@@ -135,7 +135,7 @@ class TestTheFigure:
         traces = fig["data"]
         assert [t["name"] for t in traces] == ["z = 10 T", "z = 20 T", "z = 30 T"]     # the live row last, on top
         assert list(traces[0]["x"])[0] == "#0 · z = 10 T · x = 0 V" and all(len(arr(t["y"])) == 4 for t in traces)
-        assert traces[2]["line"] == {"color": THEME["accent"], "width": 2.2}            # z = 30 T is being measured
+        assert traces[2]["line"] == {"color": THEME["live"], "width": 2.2}              # z = 30 T is being measured
         assert traces[0]["line"]["color"] != traces[1]["line"]["color"] and traces[0]["line"]["width"] == 1.3
         assert not any(t["showlegend"] for t in traces)
         assert [s["x0"] for s in separators(fig)] == [3.5, 7.5] and note == "y = 4 (latest)"
@@ -176,6 +176,18 @@ class TestTheCellBudget:
         np.testing.assert_allclose(z[42, 0], 1000 + 1 + 1.0)                    # the mean of points 0, 1, 2
         np.testing.assert_allclose(x[0], freq[:3].mean())
         assert note == "freq binned ×3"
+
+    def test_the_binning_is_also_given_on_its_own_for_the_cards_chip(self):
+        from orchid.viewer.app import _panel_chip
+        from orchid.viewer.figures import figure_parts
+
+        run, _ = self.scan()
+        panel = spec("heatmap", "s21", "dim:freq", "stack:Vsd,Vgt")
+        _, slices, binned = figure_parts(run, panel, THEME)
+        assert (slices, binned) == (None, "freq binned ×3")                     # nothing on a slider here
+        chip = _panel_chip(run, panel, THEME, binned).to_plotly_json()["props"]
+        assert (chip["children"], chip["className"]) == ("freq binned ×3", "ov-chip")
+        assert _panel_chip(run, panel, THEME, None) is None                      # within budget: no chip
 
     def test_a_heatmap_within_the_budget_is_untouched(self):
         run, _ = self.scan(n_freq=101)

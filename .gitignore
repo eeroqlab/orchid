@@ -9,6 +9,9 @@ dev/
 *data/
 example_data/
 _autosummary/
+docs/redesign/
+docs/orchid_theme/
+docs/runs_card/
 
 *.DS_Store
 *.ipynb_checkpoints

@@ -159,3 +159,25 @@ def test_the_slider_reaches_only_as_far_as_the_data():
 
 def test_negative_numbers_use_the_real_minus_sign():
     assert num(-0.5) == f"{MINUS}0.5" and num(2.5e-7) == "2.5e-07" and "-" not in num(-3.25e-7).replace("e-", "")
+
+
+def test_every_theme_has_its_css_block_with_the_same_base_colours():
+    import re
+    from pathlib import Path
+    from orchid.plotting._themes import THEMES
+
+    css = (Path(__file__).resolve().parent.parent / "src" / "orchid" / "assets" / "liveplot.css").read_text()
+    for key, theme in THEMES.items():
+        block = re.search(r"\.theme-" + re.escape(key) + r" \{(.*?)\}", css, re.S)
+        assert block, key
+        tokens = dict(re.findall(r"--([\w-]+):\s*([^;]+);", block.group(1)))
+        for css_name, py_name in (("surface", "surface"), ("panel", "panel"), ("ink", "ink"), ("accent", "accent"),
+                                  ("ink-mute", "ink_mute"), ("ok", "ok"), ("err", "err")):
+            assert tokens[css_name].strip().lower() == theme[py_name].lower(), (key, css_name)
+
+
+def test_dark_orchid_is_the_palette_on_black_with_a_gold_accent():
+    from orchid.plotting._themes import THEMES
+
+    dark = THEMES["orchid-dark"]
+    assert (dark["surface"], dark["ink"], dark["accent"], dark["live"], dark["mode"]) == ("#0B0B0B", "#EEECE6", "#F3D27F", "#6FB08F", "dark")
