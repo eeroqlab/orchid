@@ -4,6 +4,7 @@ the default panels for a run. Everything here is a plain function of a client / 
 
 from __future__ import annotations
 
+import math
 import os
 import time
 from collections import Counter
@@ -14,7 +15,7 @@ import numpy as np
 from ..endpoint.state import LiveRun
 
 __all__ = [
-    "COLORMAPS", "KIND_LABELS", "MAX_DEFAULT_PANELS", "MAX_TIME_ROWS", "TIME", "Dim", "PanelSpec", "PlotData", "Summary", "axis_title",
+    "COLORMAPS", "KIND_LABELS", "MAX_DEFAULT_PANELS", "MAX_TIME_ROWS", "TIME", "TWO_DIM_KINDS", "Dim", "PanelSpec", "PlotData", "Summary", "axis_title",
     "STACK_MARK", "component_dim", "coords", "data_dir_parts", "data_key", "default_panels", "default_xy", "dim_name", "dims_for", "display_time",
     "elapsed_text", "grid_axes", "index_axes_for", "is_time_series", "kinds_for", "legacy_panel", "make_spec", "own_dims",
     "panel_summary", "panel_title", "plot_data", "plot_title", "plot_titles", "readouts_for", "resolve_own", "shown_elapsed", "shows_time", "slice_notes",
@@ -124,14 +125,16 @@ def data_dir_parts(data_dir: str | None, home: str | None = None):
     return parent.rstrip("/") + "/", leaf
 
 
-KIND_LABELS = {"line": "Line", "heatmap": "Heatmap"}
+KIND_LABELS = {"line": "Line", "multiline": "Multi-line", "heatmap": "Heatmap"}
+TWO_DIM_KINDS = ("multiline", "heatmap")   # plots of values over x and y
 TIME = "time"                    # the id of a monitor's time dimension
 MAX_TIME_ROWS = 1000             # samples a heatmap with time on an axis draws; longer runs are thinned
 
 
 @dataclass(frozen=True)
 class PanelSpec:
-    """One plot: a ``line`` (the readout's value against ``x``) or a ``heatmap`` (against ``x`` and ``y``).
+    """One plot: a ``line`` (the readout's value against ``x``), a ``multiline`` (one line against ``x`` per value
+    of ``y``, coloured along ``y``) or a ``heatmap`` (against ``x`` and ``y``).
 
     ``x`` and ``y`` are dimension ids: ``axis:<controller>`` (a sweep axis), ``dim:<name>`` (a dimension inside the
     readout, e.g. ``dim:freq``; ``dim:#<position>`` when it has no name) or ``time`` (a monitor's samples).
@@ -139,7 +142,9 @@ class PanelSpec:
     drawn against the point number instead of the coordinates. Every other dimension gets a slider: ``slices`` pins
     one by its id; a sweep axis or time without a pin follows the latest point. ``window``: seconds of time shown
     when time is on an axis (None: all). A heatmap's colours: ``colormap`` (one of :data:`COLORMAPS`; None: the
-    theme's own scale), ``reverse`` it, ``centre`` the range on zero (symmetric, zero at the middle colour)."""
+    theme's own scale), ``reverse`` it, ``centre`` the range on zero (symmetric, zero at the middle colour); a
+    multiline's ``colormap`` and ``reverse`` colour its lines. ``waterfall``: a multiline's lines are drawn apart, each
+    ``spacing`` (in the readout's unit; None: chosen from the data) above the one before."""
 
     id: str
     kind: str
@@ -154,6 +159,8 @@ class PanelSpec:
     colormap: str | None = None
     reverse: bool = False
     centre: bool = False
+    waterfall: bool = False
+    spacing: float | None = None
 
 
 COLORMAPS = {                    # name (plotly's) -> kind, for the form; None in a panel is the theme's own scale
@@ -281,7 +288,7 @@ def _groups(run: LiveRun, info) -> int:
 
 
 def kinds_for(run: LiveRun | None) -> list[str]:
-    """The plot types this run has a readout for: a line needs one dimension, a heatmap two."""
+    """The plot types this run has a readout for: a line needs one dimension, a multiline and a heatmap two."""
     if run is None:
         return []
     return [kind for kind in KIND_LABELS if readouts_for(run, kind)]
@@ -289,7 +296,7 @@ def kinds_for(run: LiveRun | None) -> list[str]:
 
 def readouts_for(run: LiveRun, kind: str) -> list:
     """The readouts a plot type can show."""
-    need = {"line": 1, "heatmap": 2}.get(kind)
+    need = {"line": 1, "multiline": 2, "heatmap": 2}.get(kind)
     if need is None:
         return []
     return [info for info in run.readouts.values() if _groups(run, info) >= need]
@@ -306,7 +313,7 @@ def value_label(info, component: str | None = None) -> str:
 
 def index_axes_for(kind: str) -> tuple[str, ...]:
     """The plot axes of this type that can be drawn against the index."""
-    return ("x", "y") if kind == "heatmap" else ("x",) if kind == "line" else ()
+    return ("x", "y") if kind == "heatmap" else ("x",) if kind in ("line", "multiline") else ()
 
 
 def shows_time(panel: PanelSpec) -> bool:
@@ -339,11 +346,13 @@ def validate(run: LiveRun, panel: PanelSpec) -> str | None:
     for dim_id in (panel.x, panel.y):
         if dim_id is not None and dim_id not in dims:
             return f"{dim_name(dim_id)!r} is not an axis of {panel.readout!r} in this run"
-    if panel.kind == "heatmap":
+    if panel.kind in TWO_DIM_KINDS:
         if panel.y is None:
-            return "a heatmap needs a y axis"
+            return "a heatmap needs a y axis" if panel.kind == "heatmap" else "choose what to draw one line per"
         if panel.y == panel.x:
             return "x and y must be different"
+        if panel.kind == "multiline" and "stack" in (dims[panel.x].source, dims[panel.y].source):
+            return "a multi-line plot draws one line per value, not along a stacked axis"
         if dims[panel.x].groups & dims[panel.y].groups:
             if "stack" in (dims[panel.x].source, dims[panel.y].source):
                 return "x and y share a sweep axis (a stacked axis includes both of its axes)"
@@ -362,8 +371,14 @@ def validate(run: LiveRun, panel: PanelSpec) -> str | None:
         return "a window (positive seconds) only applies when time is on an axis"
     if panel.colormap is not None and panel.colormap not in COLORMAPS:
         return f"unknown colour map {panel.colormap!r} (choose one of {', '.join(COLORMAPS)})"
-    if panel.kind != "heatmap" and (panel.colormap is not None or panel.reverse or panel.centre):
-        return "colours only apply to heatmaps"
+    if panel.kind not in TWO_DIM_KINDS and (panel.colormap is not None or panel.reverse or panel.centre):
+        return "colours only apply to heatmaps and multi-line plots"
+    if panel.kind == "multiline" and panel.centre:
+        return "centre on 0 only applies to heatmaps"
+    if panel.kind != "multiline" and (panel.waterfall or panel.spacing is not None):
+        return "a waterfall only applies to multi-line plots"
+    if panel.spacing is not None and (not panel.waterfall or not panel.spacing > 0 or not math.isfinite(panel.spacing)):
+        return "a waterfall's spacing is a positive number"
     return None
 
 
@@ -487,6 +502,9 @@ def plot_title(run: LiveRun | None, panel: PanelSpec) -> tuple[str, str]:
     x, y = dim_name(panel.x), dim_name(panel.y)
     if panel.kind == "heatmap":
         return f"{_capital(what)} map", f"{what} · {x} × {y}"
+    if panel.kind == "multiline":
+        title = f"{x} sweeps" if (panel.x or "").startswith("axis:") else f"{_capital(what)} by {y}"
+        return title, f"{what} vs {x}, one line per {y}" + (", waterfall" if panel.waterfall else "")
     if panel.x is not None and panel.x.startswith("stack:"):
         outer, _, inner = panel.x.partition(":")[2].partition(",")
         return f"{inner} sweeps", f"{what} vs {inner}, one trace per {outer}, colored by {outer}"
@@ -528,8 +546,12 @@ def _window_text(seconds: float) -> str:
 def panel_summary(panel: PanelSpec) -> str:
     """One line saying what a plot is, for the plot list: ``Line · Vgt``, ``Heatmap · freq × Vgt · last 30 s``."""
     parts = [KIND_LABELS.get(panel.kind, panel.kind)]
-    if panel.x is not None:
+    if panel.kind == "multiline" and panel.x is not None:
+        parts.append(f"{dim_name(panel.x)}, per {dim_name(panel.y)}")
+    elif panel.x is not None:
         parts.append(dim_name(panel.x) + (f" × {dim_name(panel.y)}" if panel.y is not None else ""))
+    if panel.waterfall:
+        parts.append("waterfall")
     if panel.window:
         parts.append(f"last {_window_text(panel.window)}")
     if panel.index_axes:
@@ -542,14 +564,16 @@ def panel_summary(panel: PanelSpec) -> str:
 
 def make_spec(
     run: LiveRun, kind: str, readout: str, x=None, y=None, *, component=None, index_axes=(), window=None,
-    colormap=None, reverse=False, centre=False, slices=None, id: str | None = None, existing_ids=(),
+    colormap=None, reverse=False, centre=False, waterfall=False, spacing=None, slices=None, id: str | None = None,
+    existing_ids=(),
 ) -> PanelSpec:
     """A valid panel for the builder's fields; raises ``ValueError`` with the reason if it cannot be one."""
     if id is None:
         numbers = [int(i[1:]) for i in existing_ids if i[:1] == "p" and i[1:].isdigit()]
         id = f"p{max(numbers, default=0) + 1}"
     panel = PanelSpec(id, kind, "", readout, x, y, component or None, tuple(sorted(set(index_axes))),
-                      {}, None if window is None else float(window), colormap or None, bool(reverse), bool(centre))
+                      {}, None if window is None else float(window), colormap or None, bool(reverse), bool(centre),
+                      bool(waterfall), None if spacing is None else float(spacing))
     problem = validate(run, panel)
     if problem:
         raise ValueError(problem)
@@ -562,7 +586,7 @@ def default_xy(run: LiveRun, info, kind: str) -> tuple[str | None, str | None]:
     """The axes a new plot of this readout starts with: its own dimension(s) first (a trace's frequency on x; an
     image's second dimension across, its first down), then the innermost sweep axis (or time), then the outer ones."""
     own = own_dims(info)
-    if kind == "heatmap" and len(own) >= 2:
+    if kind in TWO_DIM_KINDS and len(own) >= 2:
         return own[1].id, own[0].id
     lead = [_time_dim(run)] if run.kind == "monitor" else [_axis_dim(a) for a in reversed(grid_axes(run))]
     pool = own + lead

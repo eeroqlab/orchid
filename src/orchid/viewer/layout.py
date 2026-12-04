@@ -33,7 +33,8 @@ class Layout:
 def _panel_to_dict(panel: PanelSpec) -> dict:
     return {"id": panel.id, "kind": panel.kind, "readout": panel.readout, "component": panel.component, "x": panel.x,
             "y": panel.y, "index_axes": list(panel.index_axes), "slices": dict(panel.slices), "window": panel.window,
-            "colormap": panel.colormap, "reverse": panel.reverse, "centre": panel.centre}
+            "colormap": panel.colormap, "reverse": panel.reverse, "centre": panel.centre, "waterfall": panel.waterfall,
+            "spacing": panel.spacing}
 
 
 def _is_int(value) -> bool:
@@ -70,9 +71,12 @@ def _panel_from_dict(entry) -> PanelSpec | None:
         return None
     if not isinstance(reverse, bool) or not isinstance(centre, bool):
         return None
+    waterfall, spacing = entry.get("waterfall", False), entry.get("spacing")
+    if not isinstance(waterfall, bool) or (spacing is not None and (isinstance(spacing, bool) or not isinstance(spacing, (int, float)))):
+        return None
     return PanelSpec(ident, kind, "", readout, x, y, component, tuple(index_axes), dict(slices),
                      None if window is None else float(window), colormap if colormap in COLORMAPS else None,
-                     reverse, centre)
+                     reverse, centre, waterfall, None if spacing is None else float(spacing))
 
 
 class LayoutStore:

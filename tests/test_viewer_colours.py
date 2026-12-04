@@ -84,7 +84,7 @@ class TestModel:
         assert "unknown colour map 'Jet'" in validate(run, heat(colormap="Jet"))
         line = PanelSpec("p", "line", "t", "s", "axis:y")
         for kw in ({"colormap": "Viridis"}, {"reverse": True}, {"centre": True}):
-            assert validate(run, PanelSpec("p", "line", "t", "s", "axis:y", **kw)) == "colours only apply to heatmaps"
+            assert validate(run, PanelSpec("p", "line", "t", "s", "axis:y", **kw)) == "colours only apply to heatmaps and multi-line plots"
         assert validate(run, line) is None
 
     def test_make_spec_and_the_summary(self):

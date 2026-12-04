@@ -737,3 +737,20 @@ Layouts saved before are translated when loaded.
 50. viewer: Plotly's toolbar no longer covers the top of a heatmap or line plot: their top margin is 32 px (was 18), so
     the plot starts below the toolbar (24 px high, 4 px from the top) (viewer/figures.py MARGIN). Lines against time
     have no toolbar and keep their own top. tests/test_viewer_model.py.
+51. viewer: a third plot type, Multi-line: one line against x per value of y, overlaid in x's own units (a Vgt × Vsd
+    scan's Vsd sweeps, a VNA trace per Vgt, a monitor's spectrum per sample); other dimensions get sliders as for a
+    heatmap. Lines are coloured by their place in all of y on the theme's sweep ramp or a map chosen in Colours (with
+    reverse), so a line keeps its colour; the row being measured is on top in the live colour with a dot on its
+    newest point; unmeasured rows are not drawn; above 60 rows every k-th is drawn (plus the latest and live), with
+    a chip ("every 4th Vgt"); hover names the line's value. The card header has the gradient legend of the stacked
+    line plot (sweep_legend now serves both); the Plots list's three-wave glyph now marks Multi-line plots. A stacked
+    axis cannot be x or y of a multi-line plot. viewer/model.py (kind "multiline", TWO_DIM_KINDS), figures.py
+    (_multiline), builder.py, app.py, layout.py, state.py, tests/test_viewer_multiline.py, docs/orchid.md.
+52. viewer: a multi-line plot can be a waterfall (Lines: waterfall, spacing): each line is lifted by its place along
+    y times the spacing (in the readout's unit; empty for automatic: half a typical line's peak-to-peak); the y axis loses
+    its tick labels, its title states the spacing, and hover shows the measured value. PanelSpec.waterfall/spacing,
+    saved with the layout.
+53. viewer: the plot form fits the sidebar again: the plot type switch (Line, Multi-line, Heatmap) is three equal
+    parts across the form instead of three labels kept on one line each, which had made the form wider than its card
+    (every field then overflowed); the waterfall's spacing field is narrower and moves under the toggle when short of
+    room (assets/viewer.css).

@@ -176,26 +176,28 @@ class ViewerState:
             self.error = self.store.save(name, Layout(list(view.panels), list(view.hidden), view.arrangement, view.spark))
 
     def add(self, kind: str, readout: str, x=None, y=None, *, component=None, index_axes=(), window=None,
-            colormap=None, reverse=False, centre=False, run=None) -> PanelSpec:
+            colormap=None, reverse=False, centre=False, waterfall=False, spacing=None, run=None) -> PanelSpec:
         with self.lock:
             run = self._run(run)
             view = self._view(run)
             panel = make_spec(run, kind, readout, x, y, component=component, index_axes=index_axes, window=window,
-                              colormap=colormap, reverse=reverse, centre=centre, existing_ids=[p.id for p in view.panels])
+                              colormap=colormap, reverse=reverse, centre=centre, waterfall=waterfall, spacing=spacing,
+                              existing_ids=[p.id for p in view.panels])
             view.panels.append(panel)
             self._bump(structure=True)
             self._save(run.name)
             return panel
 
     def update(self, panel_id: str, kind: str, readout: str, x=None, y=None, *, component=None, index_axes=(),
-               window=None, colormap=None, reverse=False, centre=False, run=None) -> PanelSpec:
+               window=None, colormap=None, reverse=False, centre=False, waterfall=False, spacing=None, run=None) -> PanelSpec:
         """Change a panel in place (same id and position); pins on axes that are still free are kept."""
         with self.lock:
             run = self._run(run)
             view = self._view(run)
             index, old = self._find(view, panel_id)
             panel = make_spec(run, kind, readout, x, y, component=component, index_axes=index_axes, window=window,
-                              colormap=colormap, reverse=reverse, centre=centre, slices=old.slices, id=panel_id)
+                              colormap=colormap, reverse=reverse, centre=centre, waterfall=waterfall, spacing=spacing,
+                              slices=old.slices, id=panel_id)
             view.panels[index] = panel
             self._bump(structure=True)
             self._save(run.name)

@@ -28,7 +28,8 @@ from .events import (
 from .arrangements import DEFAULT as DEFAULT_LAYOUT, LAYOUTS, ORDER as LAYOUT_ORDER, UNITS, arrange
 from .figures import cut_max, cut_value, empty_figure, failed_figure, figure_parts, payload_estimate, sweep_legend
 from .model import (
-    _FINISHED, TIME, data_dir_parts, data_key, display_time, elapsed_clock, is_time_series, panel_summary, plot_data,
+    _FINISHED, TIME, data_dir_parts, data_key, display_time, elapsed_clock, index_axes_for, is_time_series, panel_summary,
+    plot_data,
     plot_titles, slice_notes, summarize,
 )
 from .rail import (
@@ -71,7 +72,7 @@ def refresh_plan(run, panels: list, seen, page: list, now: float) -> tuple[set, 
         panels_seen[panel.id] = {"key": key, "at": now}
     return redraw, {"page": page, "panels": panels_seen}
 _FIELD_LABELS = {"kind": "Plot type", "readout": "Readout", "component": "Component", "x": "X axis", "y": "Y axis",
-                 "window": "Show", "colormap": "Colours"}
+                 "window": "Show", "colormap": "Colours", "waterfall": "Lines"}
 
 
 def _icon(name: str):
@@ -335,7 +336,7 @@ def _glyph(panel):
 
     if panel.kind == "heatmap":
         return html.Span(className="ov-plotlist-glyph", **{"data-kind": "heatmap"})
-    if panel.x is not None and panel.x.startswith("stack:"):
+    if panel.kind == "multiline":
         return html.Span(className="ov-plotlist-glyph", **{"data-kind": "sweeps"},
                          children=[html.Span(className="ov-glyph-wave") for _ in range(3)])
     return html.Span(className="ov-plotlist-glyph", **{"data-kind": "line"}, children=[_icon("trace")])
@@ -547,6 +548,30 @@ def _layout_menu():
     ])
 
 
+def _waterfall_control(run, draft):
+    """A multi-line plot's waterfall: the toggle, then (when on) the spacing from one line to the next in the
+    readout's unit, empty for automatic (typed, applied on Enter or when the field is left)."""
+    from dash import dcc, html
+
+    toggle = dcc.Checklist(id={"type": "lp-field", "name": "waterfall"}, options=[{"label": "waterfall", "value": "on"}],
+                           value=["on"] if draft["waterfall"] else [], className="lp-index", inputClassName="lp-index-box")
+    if not draft["waterfall"]:
+        return html.Div(className="lp-axis-row", children=[toggle])
+    info = run.readouts.get(draft.get("readout")) if run is not None else None
+    unit = info.unit if info is not None and isinstance(info.unit, str) else ""
+    spacing = draft.get("spacing")
+    field = dcc.Input(id={"type": "lp-field", "name": "spacing"}, type="text", inputMode="decimal", debounce=True,
+                      value="" if spacing is None else f"{spacing:g}", placeholder="auto", className="lp-spacing")
+    # a label around the field names it ("spacing … nA"); the tooltip says what empty means
+    return html.Div(className="lp-axis-row lp-waterfall-row", children=[
+        toggle,
+        html.Label(className="lp-spacing-field", title="From one line to the next; empty: chosen from the data", children=[
+            html.Span("spacing", className="lp-spacing-label"), field,
+            *([html.Span(unit, className="lp-spacing-unit")] if unit else []),
+        ]),
+    ])
+
+
 def _builder_children(run, draft):
     from dash import dcc, html
 
@@ -566,22 +591,25 @@ def _builder_children(run, draft):
             control = dcc.RadioItems(id={"type": "lp-field", "name": "kind"}, options=choices["kind"], value=draft["kind"],
                                      inline=True, className="lp-columns lp-kind", labelClassName="lp-columns-label",
                                      inputClassName="lp-sr-radio")
+        elif name == "waterfall":
+            control = _waterfall_control(run, draft)
         else:
             control = dcc.Dropdown(id={"type": "lp-field", "name": name}, options=choices[name], value=draft[name],
                                    clearable=False, searchable=False)
-        if name in ("x", "y"):
+        if name in ("x", "y") and name in index_axes_for(draft["kind"]):      # a multi-line plot's y has no index
             control = html.Div(className="lp-axis-row", children=[control, dcc.Checklist(
                 id={"type": "lp-field", "name": f"index_{name}"}, options=[{"label": "index", "value": "on",
                                                                             "disabled": draft[name] == TIME or str(draft[name]).startswith("stack:")}],
                 value=["on"] if name in draft["index"] else [], className="lp-index", inputClassName="lp-index-box",
             )])
         if name == "colormap":
+            flags = (("reverse", "reverse"), ("centre", "centre on 0")) if draft["kind"] == "heatmap" else (("reverse", "reverse"),)
             toggles = [dcc.Checklist(id={"type": "lp-field", "name": flag}, options=[{"label": text, "value": "on"}],
                                      value=["on"] if draft[flag] else [], className="lp-index", inputClassName="lp-index-box")
-                       for flag, text in (("reverse", "reverse"), ("centre", "centre on 0"))]
+                       for flag, text in flags]
             control = html.Div(className="lp-axis-row lp-colour-row", children=[control, *toggles])
-        fields.append(html.Div(className="lp-builder-field", children=[html.Div(_FIELD_LABELS[name], className="lp-label"),
-                                                                        control]))
+        label = "One line per" if name == "y" and draft["kind"] == "multiline" else _FIELD_LABELS[name]
+        fields.append(html.Div(className="lp-builder-field", children=[html.Div(label, className="lp-label"), control]))
     editing = draft["target"] != "new"
     return [html.Div(className="lp-builder-card", children=[
         html.Div("Edit plot" if editing else "Add a plot", className="lp-builder-title"),
@@ -787,15 +815,19 @@ def _title_tooltip(title: str, sub: str, note: str | None) -> str:
 
 def _panel_chip(run, panel, theme: dict, binned: str | None = None):
     """What sits next to (a chip) or under (a legend) a card's title: "freq binned ×3" when a heatmap was binned to
-    keep it small (nothing else on the card says so), or a sweep plot's legend (the outer values measured so far on
-    the theme's ramp, and the live row in the accent colour). Nothing for other plots."""
+    keep it small, "every 4th Vgt" when a multi-line plot draws only some of its lines (nothing else on the card says
+    so), and a plot's legend when it draws one line per value (the values measured so far on the ramp, and the live
+    row in the live colour). Nothing for other plots."""
     from dash import html
 
+    chip = None
     if binned:
-        return html.Span(binned, className="ov-chip", title="Neighbouring points are averaged to keep the plot small")
+        chip = html.Span(binned, className="ov-chip", title=(
+            "Only these lines are drawn, to keep the plot light (and the latest and live ones)" if panel.kind == "multiline"
+            else "Neighbouring points are averaged to keep the plot small"))
     legend = sweep_legend(run, panel, theme)
     if legend is None:
-        return None
+        return chip
     parts = []
     if legend["first"] is not None:
         parts.append(html.Span([f"{legend['name']} {legend['first']}",
@@ -803,7 +835,8 @@ def _panel_chip(run, panel, theme: dict, binned: str | None = None):
                                 legend["last"]]))
     if legend["live"] is not None:
         parts.append(html.Span([html.Span(className="ov-sweep-live"), f"live · {legend['live']}"]))
-    return html.Div(parts, className="ov-sweep-legend")
+    legend_div = html.Div(parts, className="ov-sweep-legend")
+    return [chip, legend_div] if chip is not None else legend_div
 
 
 _ACTIVITY: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()   # run -> when its data last grew, and how fast

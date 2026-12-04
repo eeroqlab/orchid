@@ -67,7 +67,7 @@
 .lp-toolbar { display: flex; align-items: center; gap: 12px; margin: var(--d-pad) var(--d-pad) 0; }
 .lp-columns { display: flex; }
 .lp-columns-label {
-  display: inline-block; padding: 5px 12px; border: 1px solid var(--hairline); margin-left: -1px;
+  display: inline-block; padding: 5px 12px; border: 1px solid var(--hairline); margin-left: -1px; white-space: nowrap;
   font-size: 11px; color: var(--ink-mute); background: var(--panel); cursor: pointer; user-select: none;
   transition: transform .12s;
 }
@@ -97,6 +97,16 @@
 .lp-index { display: flex; gap: 14px; font-size: 12px; color: var(--ink); flex: 0 0 auto; }
 .lp-index label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
 .lp-index-box { accent-color: var(--accent); margin: 0; }
+/* a multi-line plot's waterfall: the toggle, then "spacing [auto] nA" (empty: chosen from the data) */
+.lp-waterfall-row { gap: 8px; flex-wrap: wrap; row-gap: 6px; }      /* "spacing" goes under the toggle when short of room */
+.lp-waterfall-row > :first-child { flex: none; }
+.lp-spacing-label, .lp-spacing-unit { font-size: 12px; color: var(--ink-mute); }
+.lp-spacing-field { display: inline-flex; align-items: center; gap: 6px; margin-left: 6px; }
+#lp-root .lp-spacing {
+  width: 64px; height: 30px; padding: 0 8px; box-sizing: border-box; border: 1px solid var(--panel-border); border-radius: 6px;
+  background: var(--panel); color: var(--ink); font: 13px/1 var(--font); font-variant-numeric: tabular-nums;
+}
+#lp-root .lp-spacing::placeholder { color: var(--ink-faint); }
 .lp-builder-buttons { display: flex; gap: 8px; margin-top: 12px; }
 .lp-builder-error { margin-top: 10px; color: var(--err); font-size: 12px; }
 .lp-builder-note { color: var(--ink-mute); font-size: 12px; }
@@ -402,6 +412,13 @@
 .lp-left .lp-builder-field { min-width: 0; flex: 0 0 auto; }
 .lp-left .lp-builder-buttons { margin-top: 10px; }
 .lp-left .lp-columns { align-self: flex-start; }
+/* the plot type switch: three equal parts across the form (with Dash's gap between them, made smaller), so the
+   types fit the sidebar on one line each and never widen the form past its card */
+.lp-left .lp-kind { align-self: stretch; }
+.lp-kind > .dash-options-list-option { flex: 1 1 0; min-width: 0; margin-right: 6px; }
+.lp-kind > .dash-options-list-option:last-child { margin-right: 0; }
+.lp-kind .lp-columns-label { width: 100%; box-sizing: border-box; padding-inline: 6px; text-align: center; overflow: hidden; text-overflow: ellipsis; }
+.lp-builder-field { max-width: 100%; }
 
 /* notes that wrap: no one-word last lines */
 .lp-rail-note, .lp-builder-note, .lp-builder-error { text-wrap: pretty; }

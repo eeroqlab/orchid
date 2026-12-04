@@ -170,7 +170,8 @@ class TestEditingAnExistingPanel:
         draft = draft_for(run, panel)
         assert (draft["target"], draft["kind"], draft["readout"], draft["x"], draft["y"]) == ("p3", "heatmap", "vna", "dim:freq", "axis:z")
         assert draft_args(draft) == {"kind": "heatmap", "readout": "vna", "x": "dim:freq", "y": "axis:z", "component": "phase",
-                                     "index_axes": ("y",), "window": None, "colormap": None, "reverse": False, "centre": False}
+                                     "index_axes": ("y",), "window": None, "colormap": None, "reverse": False, "centre": False,
+                                     "waterfall": False, "spacing": None}
 
     def test_a_panel_against_time_keeps_its_window(self):
         run = monitor()
@@ -182,7 +183,8 @@ class TestOptions:
     def test_choices_follow_the_draft(self):
         run = cube()
         choices = options(run, new_draft(run, "line"))
-        assert choices["kind"] == [{"label": "Line", "value": "line"}, {"label": "Heatmap", "value": "heatmap"}]
+        assert choices["kind"] == [{"label": "Line", "value": "line"}, {"label": "Multi-line", "value": "multiline"},
+                                   {"label": "Heatmap", "value": "heatmap"}]
         assert [o["value"] for o in choices["readout"]] == ["s", "u", "tr", "vna"]
         assert [o["value"] for o in choices["x"]][:4] == ["axis:z", "axis:x", "axis:y", "stack:z,x"]
         assert choices["x"][0]["label"] == "z (T)" and choices["x"][2]["label"] == "y"

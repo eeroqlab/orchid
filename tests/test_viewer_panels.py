@@ -69,11 +69,11 @@ class TestDimensionsAndKinds:
     def test_labels_show_units(self):
         assert [d.label for d in dims_for(monitor(), T)] == ["time (s)", "freq (Hz)"]
 
-    def test_kinds_need_one_dimension_for_a_line_and_two_for_a_heatmap(self):
-        assert kinds_for(cube()) == ["line", "heatmap"]
+    def test_kinds_need_one_dimension_for_a_line_and_two_for_a_multiline_or_a_heatmap(self):
+        assert kinds_for(cube()) == ["line", "multiline", "heatmap"]
         assert kinds_for(line_scan([S])) == ["line"]
-        assert kinds_for(line_scan()) == ["line", "heatmap"]                # the trace against x
-        assert kinds_for(monitor()) == ["line", "heatmap"]                  # the trace against time
+        assert kinds_for(line_scan()) == ["line", "multiline", "heatmap"]   # the trace against x
+        assert kinds_for(monitor()) == ["line", "multiline", "heatmap"]     # the trace against time
         assert kinds_for(None) == []
 
     def test_readouts_offered_by_kind(self):

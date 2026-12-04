@@ -423,26 +423,138 @@ def _sweep_traces(fig: _Figure, run: LiveRun, data: PlotData, x, y, theme: dict)
                         name=_point_text(outer, values, k), line=dict(color=colour, width=2.2 if here else 1.3))
 
 
+MAX_LINES = 60               # lines a multi-line plot draws; with more rows, every k-th (the live and latest always)
+WATERFALL_OVERLAP = 0.5      # a waterfall's automatic spacing, in typical line heights: peaks reach into the line above
+
+
+def _ordinal(n: int) -> str:
+    return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+
+
+def _multi_rows(run: LiveRun, panel: PanelSpec, data: PlotData):
+    """A multi-line plot's rows: ``(rows, x, y, live)``: the values as ``(ny, nx)`` (time kept to the window and thinned
+    as for a heatmap), the x and y coordinates, and the row being measured: the latest row of y while the run goes
+    and every slider follows the latest point (the latest sample when y is time); None otherwise."""
+    rows, x, y = data.values, data.x_coords, data.y_coords
+    if rows is not None and "time" in (data.x.source, data.y.source):
+        rows, t = _time_axis(run, panel, data)
+        x, y = (t, y) if data.x.source == "time" else (x, t)
+    if rows is None:
+        rows = np.full((len(y), len(x)), np.nan)
+    rows = np.asarray(rows, dtype=np.float64).reshape(len(y), len(x))
+    live = None
+    following = all(follows for dim, _, follows in data.notes if dim.source in ("axis", "time"))
+    if run.status is None and following:
+        if data.y.source == "axis" and run.last_index is not None:
+            live = int(run.last_index[data.y.position])
+        elif data.y.source == "time" and len(y):
+            live = len(y) - 1
+    return rows, x, y, live
+
+
+def _drawn_rows(rows: np.ndarray, live: int | None) -> tuple[list[int], int]:
+    """Which rows a multi-line plot draws, in drawing order (the live row last, on top), and the stride: every row
+    measured, or with more than MAX_LINES rows every k-th of them (by position along y, so a row stays drawn or not
+    as the run goes on), the latest measured row and the live row."""
+    measured = [int(k) for k in np.flatnonzero(np.isfinite(rows).any(axis=1))]
+    stride = max(1, math.ceil(rows.shape[0] / MAX_LINES))
+    keep = {k for k in measured if k % stride == 0}
+    if measured:
+        keep.add(measured[-1])
+    if live is not None and live in measured:
+        keep.add(live)
+    order = sorted(k for k in keep if k != live)
+    return order + ([live] if live in keep else []), stride
+
+
+def _spacing(panel: PanelSpec, rows: np.ndarray, drawn: list[int], stride: int) -> float:
+    """A waterfall's offset from one row of y to the next: the panel's spacing, or one so that neighbouring drawn
+    lines sit half a typical line's height apart (the median of the drawn lines' peak-to-peak, over the stride)."""
+    if panel.spacing:
+        return float(panel.spacing)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        spans = np.nanmax(rows[drawn], axis=1) - np.nanmin(rows[drawn], axis=1) if drawn else np.array([])
+    spans = spans[np.isfinite(spans) & (spans > 0)]
+    if spans.size:
+        return WATERFALL_OVERLAP * float(np.median(spans)) / stride
+    finite = rows[np.isfinite(rows)]
+    return float(np.ptp(finite)) / max(rows.shape[0], 1) if finite.size and np.ptp(finite) > 0 else 1.0
+
+
+def _line_ramp(panel: PanelSpec, theme: dict) -> list:
+    """The colours of a multi-line plot's lines: the chosen colour map, else the theme's sweep ramp; reversed if asked."""
+    scale = plotly.colors.get_colorscale(panel.colormap) if panel.colormap else _sweep_ramp(theme)
+    if panel.reverse:
+        scale = [[round(1 - float(p), 6), c] for p, c in reversed(scale)]
+    return scale
+
+
+def _multiline(run: LiveRun, panel: PanelSpec, theme: dict, data: PlotData) -> _Figure:
+    """One line against x per value of y, coloured by that value along the ramp (its place in y's whole range, so a
+    line keeps its colour); the row being measured on top in the live colour, with a dot on its newest point. As a
+    waterfall each line is lifted by its position along y times the spacing: the y axis then has no tick labels, its
+    title says the spacing, and hovering shows the measured value."""
+    info = run.readouts[panel.readout]
+    fig = _base(theme, panel.id, run.run_id)
+    fig.update_layout(hovermode="closest")
+    rows, x, y, live = _multi_rows(run, panel, data)
+    drawn, stride = _drawn_rows(rows, live)
+    ramp = _line_ramp(panel, theme)
+    step = _spacing(panel, rows, drawn, stride) if panel.waterfall else 0.0
+    value = value_label(info, panel.component)
+    x_name = axis_title(data.x, "x" in panel.index_axes)
+    for k in drawn:
+        here = k == live
+        colour = _live(theme) if here else plotly.colors.sample_colorscale(ramp, [_ramp_t(y, k)])[0]
+        label = _point_text(data.y, y, k) if data.y.source != "time" else f"t = {fmt_t(float(y[k]))}"
+        fig.add_scatter(x=x, y=rows[k] + k * step, customdata=rows[k], mode="lines", connectgaps=False, showlegend=False,
+                        name=label, line=dict(color=colour, width=2.2 if here else 1.3),
+                        hovertemplate=f"{label}<br>{x_name}: %{{x}}<br>{value}: %{{customdata:.4~g}}<extra></extra>")
+    if live is not None and live in drawn and data.x.source == "axis" and run.last_index is not None:
+        j = int(run.last_index[data.x.position])
+        if 0 <= j < rows.shape[1] and np.isfinite(rows[live, j]):
+            fig.add_scatter(x=[x[j]], y=[float(rows[live, j]) + live * step], mode="markers", name="newest",
+                            hoverinfo="skip", marker=dict(color=_live(theme), size=9, line=dict(width=2, color=theme["panel"])))
+    fig.update_xaxes(title_text=x_name, range=_range(x) if data.x.source == "axis" else None)
+    if panel.waterfall:
+        unit = info.unit if isinstance(info.unit, str) else ""
+        fig.update_yaxes(title_text=f"{value} · +{format_value(step, unit)} per {data.y.name} step", showticklabels=False)
+    else:
+        fig.update_yaxes(title_text=value)
+    measured = int(np.isfinite(rows).any(axis=1).sum())
+    if stride > 1 and measured > len(drawn):
+        fig.binned = f"every {_ordinal(stride)} {data.y.name}"
+    return _titled(fig, _slice_title(run, data), theme)
+
+
 def sweep_legend(run: LiveRun, panel: PanelSpec, theme: dict) -> dict | None:
-    """The legend of a line along a stacked axis, for the card's header: the outer values measured so far (first and
-    latest completed row) with the ramp between them as a CSS gradient, and the row being measured. None for any
-    other plot."""
-    if panel.kind != "line" or panel.x is None or not panel.x.startswith("stack:") or validate(run, panel):
+    """The legend of a plot with one line per value (a multi-line plot, a line along a stacked axis), for the card's
+    header: the values measured so far (first and latest completed row) with the ramp between them as a CSS gradient,
+    and the row being measured. None for any other plot."""
+    stacked = panel.kind == "line" and panel.x is not None and panel.x.startswith("stack:")
+    if not (stacked or panel.kind == "multiline") or validate(run, panel):
         return None
     data = plot_data(run, panel)
     if data.values is None:
         return None
-    outer, values, rows, live = _sweep_rows(run, data)
+    if stacked:
+        outer, values, rows, live = _sweep_rows(run, data)
+        ramp = _sweep_ramp(theme)
+    else:
+        rows, _, values, live = _multi_rows(run, panel, data)
+        outer, ramp = data.y, _line_ramp(panel, theme)
     done = [k for k in range(rows.shape[0]) if k != live and np.isfinite(rows[k]).any()]
 
     def text(k):
+        if outer.source == "time":
+            return fmt_t(float(values[k]))
         return str(values[k]) if isinstance(values, list) else format_value(float(values[k]), outer.unit)
 
     first, last = (done[0], done[-1]) if done else (None, None)
     gradient = None
     if done:
-        ramp = _sweep_ramp(theme)
-        t0, t1 = sorted((_ramp_t(values, first), _ramp_t(values, last)))
+        t0, t1 = _ramp_t(values, first), _ramp_t(values, last)          # first on the left, as the text says
         stops = plotly.colors.sample_colorscale(ramp, [t0 + (t1 - t0) * i / 4 for i in range(5)])
         gradient = f"linear-gradient(90deg, {', '.join(stops)})"
     return {"name": outer.name, "first": text(first) if done else None, "last": text(last) if done else None,
@@ -626,7 +738,7 @@ def figure_parts(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsView |
         if missing:
             _note(fig, missing, theme, y=0.45)              # the middle of the reading, below the event strip
         return fig.to_dict(), fig.notes, fig.binned
-    fig = (_heatmap if panel.kind == "heatmap" else _line)(run, panel, theme, data)
+    fig = {"heatmap": _heatmap, "multiline": _multiline}.get(panel.kind, _line)(run, panel, theme, data)
     missing = _missing_note(run, data)
     if missing:
         _note(fig, missing, theme)
