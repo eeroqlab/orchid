@@ -47,6 +47,7 @@ class ViewerState:
         self.stop_requested: str | None = None        # id of the run Stop was last clicked for
         self._removed: tuple | None = None             # (procedure name, position, panel, when) of the last plot removed
         self._released: tuple | None = None            # (runs, when) of the last kept runs let go
+        self._overlays: dict[str, int] = {}            # kept run id -> colour slot, for runs drawn as references
 
     # ── reading ───────────────────────────────────────────────────────
 
@@ -361,6 +362,43 @@ class ViewerState:
                 self._released, self._removed = (runs, time.time()), None
             self._bump(structure=False)
         return runs
+
+    def _overlaid(self) -> dict[str, int]:
+        """The overlays still valid: kept runs that are not the current one (a run let go keeps its entry, so Undo
+        brings its overlay back, but it is not drawn)."""
+        current = getattr(self.client.run, "run_id", None)
+        return {i: slot for i, slot in self._overlays.items() if i != current and self.client.is_kept(i)}
+
+    def toggle_overlay(self, run_id: str) -> bool:
+        """Draw a kept run as a reference on the line plots, or stop; True if it is drawn now. Each one keeps its colour
+        slot while it is drawn. ValueError when the run is not kept, or is the current run."""
+        with self.lock:
+            if run_id in self._overlays:
+                del self._overlays[run_id]
+                self._bump(structure=False)
+                return False
+            if not self.client.is_kept(run_id):
+                raise ValueError("only kept runs can be drawn as references")
+            if run_id == getattr(self.client.run, "run_id", None):
+                raise ValueError("the current run is drawn already")
+            self._overlays = self._overlaid()           # forget runs let go for good
+            taken = set(self._overlays.values())
+            self._overlays[run_id] = next(slot for slot in range(len(taken) + 1) if slot not in taken)
+            self._bump(structure=False)
+            return True
+
+    def overlay_slot(self, run_id: str | None) -> int | None:
+        """The colour slot of a run drawn as a reference, or None."""
+        with self.lock:
+            return self._overlaid().get(run_id)
+
+    def overlays(self, shown=None) -> list:
+        """The runs drawn as references on ``shown`` (default: the live run), as (run, slot) by slot; never itself."""
+        shown = self._target(shown)
+        with self.lock:
+            pairs = [(self.client.find(i), slot) for i, slot in self._overlaid().items()
+                     if shown is None or i != shown.run_id]
+        return sorted(((run, slot) for run, slot in pairs if run is not None), key=lambda pair: pair[1])
 
     def recently_released(self, now: float | None = None) -> list:
         """The kept runs let go in the last UNDO_SECONDS (empty otherwise). Afterwards they are forgotten here too,

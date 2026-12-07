@@ -26,7 +26,10 @@ from .events import (
     EventsView, Selection, compare_rows, event_records, palette_for, select, selected_ids, visible_ids,
 )
 from .arrangements import DEFAULT as DEFAULT_LAYOUT, LAYOUTS, ORDER as LAYOUT_ORDER, UNITS, arrange
-from .figures import cut_max, cut_value, empty_figure, failed_figure, figure_parts, payload_estimate, sweep_legend
+from .figures import (
+    cut_max, cut_value, drawn_references, empty_figure, failed_figure, figure_parts, payload_estimate, run_tag,
+    sweep_legend,
+)
 from .model import (
     _FINISHED, TIME, data_dir_parts, data_key, display_time, elapsed_clock, index_axes_for, is_time_series, panel_summary,
     plot_data,
@@ -148,13 +151,30 @@ def _keep_state(run, kept: bool, going: bool) -> str:
 _IND_IDLE = {"live-running": "ov-ind-dot", "live-done": "ov-ind-ring", "kept-running": "ov-ind-bm", "kept-done": "ov-ind-bm"}
 
 
-def _run_row(client, run, *, kept: bool, going: bool, current: bool, shown: bool, full: bool):
+def _overlay_button(run, ref: str, slot: int | None):
+    """A kept row's overlay toggle, top right: draw the run behind every line plot it fits (a short line in its
+    reference colour when on, a quiet dashed one when off)."""
+    from dash import html
+
+    on = slot is not None
+    return html.Button(
+        id={"type": "lp-run-overlay", "run": run.run_id}, n_clicks=0, className="ov-run-overlay",
+        title=(f"Run {ref} is drawn behind the line plots it fits · click to stop" if on else
+               f"Draw run {ref} behind the line plots it fits, to compare with the live run"),
+        **{"aria-label": f"Stop overlaying run {ref}" if on else f"Overlay run {ref} on the line plots",
+           "aria-pressed": "true" if on else "false", "data-slot": "" if slot is None else str(slot)},
+        children=html.Span(className="ov-ref-swatch"))
+
+
+def _run_row(client, run, *, kept: bool, going: bool, current: bool, shown: bool, full: bool,
+             overlay: int | None = None):
     """One run in the Runs card, the same box in Live and Kept (only the Live row's tint differs), so keeping a run
     moves its row without moving what is in it. Two sibling buttons: the keep indicator (a dot, a ring or a bookmark;
     hover or focus shows what a click does) and the run itself (id, name and size, then time · status), which shows
     it; the current run's row follows the live run (``lp-run-pick`` id "live"). Siblings, so a click on the
     indicator never also picks the run. ``shown``: the tab shows this run (an earlier one is outlined). ``full``: no
-    room to keep one."""
+    room to keep one. A kept run that is not the current one ends with the overlay toggle; ``overlay`` is its colour
+    slot while it is drawn as a reference."""
     from dash import html
 
     exp_id = run_id_text(run)
@@ -183,8 +203,10 @@ def _run_row(client, run, *, kept: bool, going: bool, current: bool, shown: bool
                       html.Span(className="ov-run-line", children=[html.Span(run.name, className="ov-run-name"),
                                                                     html.Span(size, className="ov-run-size")]),
                       html.Span(f"{when} · {status}", className="ov-run-meta")])])
-    return html.Li(className="ov-run-row" + ("" if kept else " is-live") + (" is-selected" if shown and not current else ""),
-                   children=[indicator, main])
+    children = [indicator, main] + ([_overlay_button(run, ref, overlay)] if kept and not current else [])
+    return html.Li(className="ov-run-row" + ("" if kept else " is-live") + (" is-selected" if shown and not current else "")
+                   + (" has-overlay" if len(children) > 2 else "") + (" is-overlaid" if overlay is not None else ""),
+                   children=children)
 
 
 def _run_sections(client) -> list[tuple[str, list]]:
@@ -197,10 +219,10 @@ def _run_sections(client) -> list[tuple[str, list]]:
     return [("live", live), ("kept", kept)]
 
 
-def _runs_list(client, viewing: _Viewing):
+def _runs_list(client, viewing: _Viewing, state: ViewerState | None = None):
     """The Runs card: its title with the memory the runs take, Live (the current run, or a dashed row when it is
     kept, the same height so nothing moves), Kept · N, then how runs are cleared. Empty when the client keeps no
-    runs (the card is then hidden)."""
+    runs (the card is then hidden). ``state`` says which kept runs are drawn as references."""
     from dash import html
 
     limit = getattr(client, "keep_runs", 0)
@@ -211,7 +233,8 @@ def _runs_list(client, viewing: _Viewing):
     def row(run, kept):
         is_current = run is current
         return _run_row(client, run, kept=kept, going=is_current and run.status is None, current=is_current,
-                        shown=run is viewing.run, full=full)
+                        shown=run is viewing.run, full=full,
+                        overlay=state.overlay_slot(run.run_id) if state is not None else None)
 
     (_, live), (_, kept) = _run_sections(client)
     live_rows = [row(r, False) for r in live] or [html.Li("No live run · the next run appears here", className="ov-run-empty")]
@@ -231,10 +254,11 @@ def _runs_list(client, viewing: _Viewing):
     ]
 
 
-def _runs_stamp(client, viewing: _Viewing) -> list:
+def _runs_stamp(client, viewing: _Viewing, state: ViewerState | None = None) -> list:
     """What the Runs list shows, without the live run's growing numbers (so rows are not rebuilt under the pointer
     or the keyboard focus while a run goes)."""
-    return [[r.run_id, r.status, client.is_kept(r.run_id), r is viewing.run, r is client.run]
+    slot = state.overlay_slot if state is not None else (lambda _: None)
+    return [[r.run_id, r.status, client.is_kept(r.run_id), r is viewing.run, r is client.run, slot(r.run_id)]
             for r in client.held_runs()] if getattr(client, "keep_runs", 0) else []
 
 
@@ -380,7 +404,7 @@ def _left_rail(client, state: ViewerState):
     return html.Div(id="lp-left", className="lp-left", children=[
         html.Div(className="lp-left-body", children=[
             html.Section(className="ov-card ov-runs-card", children=[
-                html.Div(id="lp-runs", className="ov-runs", children=_runs_list(client, _Viewing(client, run))),
+                html.Div(id="lp-runs", className="ov-runs", children=_runs_list(client, _Viewing(client, run), state)),
                 html.P(id="lp-runs-error", className="ov-note lp-runs-error", role="status", **{"aria-live": "polite"}),
             ]),
             html.Section(className="ov-card ov-plots-card", children=[
@@ -813,11 +837,23 @@ def _title_tooltip(title: str, sub: str, note: str | None) -> str:
     return f"{title} — {sub}" + (f" at {note}" if note else "") + "\nClick to show it in the Plots list"
 
 
-def _panel_chip(run, panel, theme: dict, binned: str | None = None):
+def _reference_legend(run, theme: dict, refs):
+    """A line plot's legend while kept runs are drawn behind it: the shown run in its colour, then each reference."""
+    from dash import html
+
+    def item(colour, text, cls=""):
+        return html.Span([html.Span(className="ov-ref-line" + cls, style={"background": colour}), text])
+
+    return html.Div([item(theme["traces"][0], run_tag(run), " is-main")] + [item(colour, tag) for tag, colour in refs],
+                    className="ov-sweep-legend ov-ref-legend")
+
+
+def _panel_chip(run, panel, theme: dict, binned: str | None = None, refs=()):
     """What sits next to (a chip) or under (a legend) a card's title: "freq binned ×3" when a heatmap was binned to
     keep it small, "every 4th Vgt" when a multi-line plot draws only some of its lines (nothing else on the card says
-    so), and a plot's legend when it draws one line per value (the values measured so far on the ramp, and the live
-    row in the live colour). Nothing for other plots."""
+    so), a plot's legend when it draws one line per value (the values measured so far on the ramp, and the live
+    row in the live colour), and a line plot's legend while kept runs are drawn behind it (``refs``: their tags and
+    colours). Nothing for other plots."""
     from dash import html
 
     chip = None
@@ -825,6 +861,9 @@ def _panel_chip(run, panel, theme: dict, binned: str | None = None):
         chip = html.Span(binned, className="ov-chip", title=(
             "Only these lines are drawn, to keep the plot light (and the latest and live ones)" if panel.kind == "multiline"
             else "Neighbouring points are averaged to keep the plot small"))
+    if refs:
+        legend_div = _reference_legend(run, theme, refs)
+        return [chip, legend_div] if chip is not None else legend_div
     legend = sweep_legend(run, panel, theme)
     if legend is None:
         return chip
@@ -1108,7 +1147,8 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
         colours = THEMES.get(theme_name, THEMES[theme])
         top = next((p.id for p in all_panels if is_time_series(p)), None)      # only this plot carries the chips
         titles = plot_titles(run, all_panels) if run is not None else {}
-        figures, notes, binned = [], {}, {}
+        figures, notes, binned, refs = [], {}, {}, {}
+        overlays = state.overlays(run) if run is not None else []
         for graph in graphs:
             panel = panels.get(graph["id"]["index"])
             if panel is None or run is None:
@@ -1118,7 +1158,8 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
             else:
                 view = EventsView(tuple(chosen), panel.id == top, width) if is_time_series(panel) else None
                 try:
-                    figure, notes[panel.id], binned[panel.id] = figure_parts(run, panel, colours, view)
+                    figure, notes[panel.id], binned[panel.id] = figure_parts(run, panel, colours, view, overlays)
+                    refs[panel.id] = drawn_references(figure)
                     figures.append(with_zoom(figure, (zoom or {}).get(figure["layout"].get("uirevision"))))
                 except Exception as exc:                   # one plot failing never stops the others
                     logging.getLogger("orchid.viewer").warning("could not draw %s: %s", panel.id, exc, exc_info=True)
@@ -1129,7 +1170,7 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
             if pid in notes:
                 title, sub = titles[pid]
                 sub_out.append(_title_tooltip(title, sub, notes[pid]))
-                chip_out.append(_panel_chip(run, panels[pid], colours, binned.get(pid)))
+                chip_out.append(_panel_chip(run, panels[pid], colours, binned.get(pid), refs.get(pid, ())))
             else:
                 sub_out.append(no_update)
                 chip_out.append(no_update)
@@ -1364,11 +1405,11 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
     def refresh_runs(_, __, seen, view=None):
         state.sync()
         viewing = _viewed(client, state, view)
-        stamp = _runs_stamp(client, viewing)
+        stamp = _runs_stamp(client, viewing, state)
         if stamp == seen:
             return no_update, no_update, no_update
         error = no_update if ctx.triggered_id == "lp-tick" else ""     # a refusal stays until the list changes again
-        return _runs_list(client, viewing), stamp, error
+        return _runs_list(client, viewing, state), stamp, error
 
     @app.callback(
         Output("lp-view", "data"), Output("lp-tick", "data", allow_duplicate=True),
@@ -1406,6 +1447,23 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
                 state.release_runs([trigger["run"]])
             else:
                 state.keep_run(trigger["run"])
+        except ValueError as exc:
+            return (tick or 0) + 1, str(exc)[:1].upper() + str(exc)[1:] + "."
+        return (tick or 0) + 1, ""
+
+    @app.callback(
+        Output("lp-tick", "data", allow_duplicate=True), Output("lp-runs-error", "children", allow_duplicate=True),
+        Input({"type": "lp-run-overlay", "run": ALL}, "n_clicks"),
+        State("lp-tick", "data"),
+        prevent_initial_call=True,
+    )
+    def overlay_runs(_clicks, tick):
+        """A kept row's overlay toggle: draw that run behind the line plots it fits, or stop."""
+        trigger = ctx.triggered_id
+        if trigger is None or not ctx.triggered[0]["value"]:
+            return no_update, no_update
+        try:
+            state.toggle_overlay(trigger["run"])
         except ValueError as exc:
             return (tick or 0) + 1, str(exc)[:1].upper() + str(exc)[1:] + "."
         return (tick or 0) + 1, ""

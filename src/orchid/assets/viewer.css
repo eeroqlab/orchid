@@ -350,6 +350,27 @@
   border: 1.5px dashed var(--dash); border-radius: 10px; font-size: 12px; line-height: 1.35; color: var(--ink-mute); text-wrap: balance;
 }
 .lp-runs-error { color: var(--err); }
+/* a kept run's overlay toggle, top right beside the name (the size there gives way first anyway), so time · status
+   keeps the row's whole width: a short line, dashed and quiet while off, solid in the run's reference colour
+   (--ref-<slot>, = figures.REFERENCE_COLOURS) while it is drawn behind the line plots */
+.ov-run-row.has-overlay { position: relative; }
+.ov-run-row.has-overlay .ov-run-line { padding-right: 30px; }
+.ov-run-overlay {
+  position: absolute; top: 6px; right: 6px; width: 30px; height: 26px; padding: 0; display: grid; place-items: center;
+  border: 0; border-radius: 6px; background: transparent; cursor: pointer; transition: background-color 120ms ease-out;
+}
+.ov-run-overlay::after { content: ""; position: absolute; inset: -4px -6px 0 -4px; }   /* a larger target, inside the row */
+.ov-run-overlay:hover, .ov-run-overlay:focus-visible { background: var(--chip); }
+.ov-ref-swatch { width: 16px; height: 0; border-top: 2px dashed var(--axis); border-radius: 1px; }
+.ov-run-overlay:hover .ov-ref-swatch, .ov-run-overlay:focus-visible .ov-ref-swatch { border-top-color: var(--ink-mute); }
+.ov-run-overlay[aria-pressed="true"] .ov-ref-swatch { height: 3px; border: 0; border-radius: 2px; background: var(--ref); }
+.ov-run-overlay[data-slot="0"] { --ref: var(--ref-0); }
+.ov-run-overlay[data-slot="1"] { --ref: var(--ref-1); }
+.ov-run-overlay[data-slot="2"] { --ref: var(--ref-2); }
+.ov-run-overlay[data-slot="3"] { --ref: var(--ref-3); }
+.ov-run-overlay[data-slot="4"] { --ref: var(--ref-4); }
+/* a line plot's legend while kept runs are drawn behind it: the shown run, then each reference */
+.ov-ref-line { width: 16px; height: 2px; border-radius: 1px; }
 
 /* Plots: Add plot on the title row, then the list (a row scrolls to its card: glyph, name, what it is) */
 .lp-btn-add {
@@ -726,6 +747,11 @@
   --danger-tint: color-mix(in srgb, var(--danger) 12%, var(--panel));    /* the error pill */
   --shadow-pop: 0 12px 36px rgba(0, 0, 0, .10);
   --run-tint: var(--accent-tint); --run-ink: var(--accent-ink);         /* the running pill */
+  /* kept runs drawn behind a line plot (= figures.REFERENCE_COLOURS, light; the dark themes set theirs below) */
+  --ref-0: #5B7FA6; --ref-1: #B5735A; --ref-2: #8E6A9E; --ref-3: #A68A3E; --ref-4: #A0687A;
+}
+#lp-root.theme-orchid-dark, #lp-root.theme-console {
+  --ref-0: #8FAACB; --ref-1: #D49A80; --ref-2: #B79AC8; --ref-3: #CDB36A; --ref-4: #C78DA0;
 }
 /* Orchid, the default theme: the warm palette's exact roles (liveplot.css has its base tokens) */
 #lp-root.theme-orchid {

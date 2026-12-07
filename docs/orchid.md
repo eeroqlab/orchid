@@ -1426,7 +1426,7 @@ The sidebar starts with the **Runs** card (which run this tab shows), above **Pl
 │ ●  0128  vna_scan            0.3 GB  │
 │          14:02 · running             │
 │ Kept · 1                             │
-│ ▮  0127  gate_sweep          3.2 kB  │
+│ ▮  0127  gate_sweep        3.2 kB ━ │
 │          13:40 · stopped             │
 │ Unkept runs are cleared when the     │
 │ next run starts.                     │
@@ -1450,6 +1450,10 @@ Pointing at the mark (or tabbing to it) shows what a click does: an outline book
 - **Kept · N** are the runs you chose, newest first. Keeping the live run moves its row to the top of Kept as it is, and Live shows a dashed *No live run · the next run appears here* until the next run starts. Unkeeping the current run moves it back to Live; unkeeping an earlier run lets it go (**Undo** brings it back for a few seconds). Up to 5 runs (`orchid-viewer --keep-runs N`); when all are used, the live run's mark cannot be clicked and the note under the list says why. **A kept run is never dropped behind your back**: it leaves memory only when you unkeep it, or when you quit the viewer.
 
 Click a row (anywhere but its mark) to show that run in this tab: the header, plots, rail and events switch to it, and an earlier run's row is outlined. **The current run's row follows the live run**, wherever it is listed: the tab stays on it when it ends and jumps to the next run when it starts. **A kept row stays put**: once a newer run exists, the header shows a tag after the run's name, *earlier run · 13:40*, and **Back to live** in Stop's place (Stop is for the live run only); when a new run starts meanwhile, the button reads *New run: vna_scan*. If a run you are looking at is let go, the tab goes back to the live run and says so for a few seconds at the bottom of the page. Each tab chooses on its own; the kept runs are shared by every tab of the viewer.
+
+**Comparing with a kept run.** A kept row (other than the current run's) has a short dashed line at its top right, beside the name: click it to **overlay** that run on the plots. Repeat an experiment, keep the first run, and the new run's *Signal vs Vgt* is drawn over the earlier one as it is measured. The earlier run is drawn behind the live line, thinner, in a quiet colour of its own (up to 5, never the live green); the toggle turns into a solid line of that colour, and the plot's legend names each run (`— 0128  — 0127`). Click it again to stop. Several kept runs can be overlaid at once, and each keeps its colour while it is on.
+
+An overlaid run is drawn on every **line plot** it fits: the same readout (and component) in the same unit, against the same x (a sweep axis or one of the readout's own dimensions, such as `freq`), with the same sliders. Its sliders are set where the live plot's are, at the nearest coordinate (a label must match exactly), so a trace taken at *B = 0.5 T* is compared with the earlier run's trace at *B ≈ 0.5 T*; if the earlier run never got there (its range ends before, or it was stopped first), it is left out of that plot. It is drawn with its own coordinates, so a run taken on a different grid still lines up. Heatmaps, multi-line plots, lines along a stacked axis and lines against time draw no overlays. Overlays live in memory, for the viewer (every tab), like the kept runs: unkeeping a run removes its overlay (**Undo** brings both back), and when you show an earlier run in a tab, the overlays are drawn on its plots too (never the run on itself).
 
 Plots belong to the procedure name, as saved layouts do: an earlier run of the same name shows the live run's plots, and editing them on either changes both (and the saved layout). An earlier run of another name shows its own saved layout. A plot that does not fit the earlier run says so on the plot instead of being removed.
 

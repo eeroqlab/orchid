@@ -96,7 +96,7 @@
   // Keeping or unkeeping rebuilds the list (the row moves between Live and Kept), which drops the focus; the new
   // button with the same id gets it back, when nothing else took it meanwhile.
   function keepRunFocus(e) {
-    var btn = e.target.closest && e.target.closest('.ov-run-ind');
+    var btn = e.target.closest && e.target.closest('.ov-run-ind, .ov-run-overlay');
     var list = document.getElementById('lp-runs');
     if (!btn || !btn.id || !list) return;
     var id = btn.id;

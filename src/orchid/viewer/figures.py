@@ -21,15 +21,17 @@ from _plotly_utils.utils import to_typed_array_spec
 from ..endpoint.state import LiveRun
 from ..plotting._themes import plotly_template
 from .events import EventsView, chip_layout, event_origin, event_records, fmt_t, fmt_value, palette_for
+from dataclasses import replace
+
 from .model import (
-    MAX_TIME_ROWS, Dim, PanelSpec, PlotData, axis_title, coords, dims_for, is_time_series, plot_data, validate,
-    value_label,
+    MAX_TIME_ROWS, Dim, PanelSpec, PlotData, axis_title, coords, data_dir_parts, dims_for, is_time_series, plot_data,
+    slider_dims, validate, value_label,
 )
 from .rail import format_value
 
 __all__ = [
     "CANNOT_SHOW_HINT", "MAX_CELLS", "cut_max", "cut_value", "empty_figure", "failed_figure", "figure_and_note", "figure_for", "figure_parts",
-    "num", "payload_estimate", "sweep_legend",
+    "drawn_references", "num", "payload_estimate", "reference_colour", "reference_data", "run_tag", "sweep_legend",
 ]
 
 MAX_CELLS = 250_000          # cells a heatmap sends; above this the axis that is not stacked (or time) is binned
@@ -345,7 +347,7 @@ def _colorscale(panel: PanelSpec, theme: dict) -> list:
     return scale
 
 
-def _line(run: LiveRun, panel: PanelSpec, theme: dict, data: PlotData) -> _Figure:
+def _line(run: LiveRun, panel: PanelSpec, theme: dict, data: PlotData, refs=()) -> _Figure:
     info = run.readouts[panel.readout]
     as_index = "x" in panel.index_axes
     fig = _base(theme, panel.id, run.run_id)
@@ -355,13 +357,102 @@ def _line(run: LiveRun, panel: PanelSpec, theme: dict, data: PlotData) -> _Figur
     if data.x.source == "stack" and data.values is not None:
         _sweep_traces(fig, run, data, x, y, theme)
     else:
+        _reference_traces(fig, run, panel, data, refs, theme)
         points = data.x.source == "axis"
         fig.add_scatter(x=x, y=y, mode="lines+markers" if points else "lines", connectgaps=False,
-                        line=dict(color=theme["traces"][0], width=1.5), marker=dict(size=4))
+                        name=run_tag(run), line=dict(color=theme["traces"][0], width=1.5), marker=dict(size=4))
         _newest_point(fig, run, data, x, y, theme)
     fig.update_xaxes(title_text=axis_title(data.x, as_index), range=_range(x) if data.x.source == "axis" else None)
     fig.update_yaxes(title_text=value_label(info, panel.component))
     return _titled(fig, _slice_title(run, data), theme)
+
+
+REFERENCE_COLOURS = {            # kept runs drawn behind a line: quiet, apart from each other and never the live green
+    "light": ["#5B7FA6", "#B5735A", "#8E6A9E", "#A68A3E", "#A0687A"],
+    "dark": ["#8FAACB", "#D49A80", "#B79AC8", "#CDB36A", "#C78DA0"],
+}
+
+
+def run_tag(run: LiveRun) -> str:
+    """A run as its traces name it: the id of its data folder ("0127"), or its procedure's name if it saves nothing."""
+    parts = data_dir_parts(run.data_dir)
+    return parts[1] if isinstance(parts, tuple) and parts[1] else run.name
+
+
+def reference_colour(theme: dict, slot: int) -> str:
+    """The colour of the reference in this slot (the same in the plots and on its Runs row)."""
+    colours = REFERENCE_COLOURS["dark" if theme.get("mode") == "dark" else "light"]
+    return colours[slot % len(colours)]
+
+
+def _nearest(dim: Dim, index: int, other: Dim) -> int | None:
+    """Where ``other`` (the same dimension in another run) is at ``dim``'s point ``index``: the nearest coordinate,
+    the same label, or the same index without coordinates; None if the other run never reaches it."""
+    values, theirs = dim.values, other.values
+    has = lambda d: d.values is not None and len(d.values) == d.size
+    if not has(dim) or not has(other):
+        return index if not has(dim) and not has(other) and index < other.size else None
+    if isinstance(values, list) or isinstance(theirs, list):
+        labels = [str(v) for v in theirs]
+        return labels.index(str(values[index])) if str(values[index]) in labels else None
+    theirs = np.asarray(theirs, dtype=np.float64)
+    value = float(np.asarray(values, dtype=np.float64)[index])
+    if not np.isfinite(value) or not np.isfinite(theirs).any():
+        return None
+    step = float(np.nanmedian(np.abs(np.diff(theirs)))) if theirs.size > 1 else 0.0
+    if value < np.nanmin(theirs) - step / 2 or value > np.nanmax(theirs) + step / 2:
+        return None
+    return int(np.nanargmin(np.abs(theirs - value)))
+
+
+def reference_data(run: LiveRun, panel: PanelSpec, data: PlotData, ref: LiveRun) -> PlotData | None:
+    """What a kept run ``ref`` draws behind a line plot of ``run``: the same readout (component, unit) against the
+    same x, cut where the live plot's sliders are (nearest coordinate); None when it does not fit or has no data
+    there."""
+    if data.x.source not in ("axis", "trailing") or ref is run or validate(ref, panel):
+        return None
+    info, theirs = run.readouts[panel.readout], ref.readouts[panel.readout]
+    if value_label(info, panel.component) != value_label(theirs, panel.component):
+        return None
+    dims = {d.id: d for d in dims_for(ref, theirs)}
+    if dims[panel.x].label != data.x.label or dims[panel.x].source != data.x.source:
+        return None
+    sliders = {d.id: d for d in slider_dims(ref, panel)}
+    if set(sliders) != {dim.id for dim, _, _ in data.notes}:
+        return None
+    pins = {}
+    for dim, index, _ in data.notes:
+        other = sliders[dim.id]
+        if other.label != dim.label:
+            return None
+        pins[dim.id] = _nearest(dim, index, other)
+        if pins[dim.id] is None:
+            return None
+    try:
+        theirs_data = plot_data(ref, replace(panel, slices=pins))
+    except (IndexError, ValueError):
+        return None
+    if theirs_data.values is None or not np.isfinite(theirs_data.values).any():
+        return None
+    return theirs_data
+
+
+def _reference_traces(fig: _Figure, run: LiveRun, panel: PanelSpec, data: PlotData, refs, theme: dict) -> None:
+    """Kept runs drawn behind the live line, thin, each in its slot's colour (``meta: "reference"`` marks them)."""
+    if data.values is None:
+        return
+    for ref, slot in refs:
+        theirs = reference_data(run, panel, data, ref)
+        if theirs is None:
+            continue
+        colour = reference_colour(theme, slot)
+        fig.add_scatter(x=theirs.x_coords, y=theirs.values, mode="lines", connectgaps=False, name=run_tag(ref),
+                        line=dict(color=colour, width=1.2), meta="reference")
+
+
+def drawn_references(figure: dict) -> list[tuple[str, str]]:
+    """``(run tag, colour)`` of the kept runs a figure draws behind its line, in slot order."""
+    return [(t["name"], t["line"]["color"]) for t in figure.get("data", ()) if t.get("meta") == "reference"]
 
 
 def _newest_point(fig: _Figure, run: LiveRun, data: PlotData, x, y, theme: dict) -> None:
@@ -725,9 +816,11 @@ def figure_and_note(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsVie
     return figure, " · ".join(t for t in (slices, binned) if t) or None
 
 
-def figure_parts(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsView | None = None) -> tuple[dict, str | None, str | None]:
+def figure_parts(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsView | None = None, refs=()) -> tuple[dict, str | None, str | None]:
     """:func:`figure_for`, where its sliders are (``B = 0.5 T (latest)``, for the card title's tooltip) and what was
-    binned to keep it small (``freq binned ×3``, the card's chip); each None when there is nothing to say."""
+    binned to keep it small (``freq binned ×3``, the card's chip); each None when there is nothing to say. ``refs``:
+    kept runs as ``(run, colour slot)`` to draw behind a line plot where they fit (see :func:`reference_data` and
+    :func:`drawn_references`)."""
     problem = validate(run, panel)
     if problem:
         return empty_figure(problem, theme, CANNOT_SHOW_HINT), None, None
@@ -738,7 +831,10 @@ def figure_parts(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsView |
         if missing:
             _note(fig, missing, theme, y=0.45)              # the middle of the reading, below the event strip
         return fig.to_dict(), fig.notes, fig.binned
-    fig = {"heatmap": _heatmap, "multiline": _multiline}.get(panel.kind, _line)(run, panel, theme, data)
+    if panel.kind == "line":
+        fig = _line(run, panel, theme, data, refs)
+    else:
+        fig = {"heatmap": _heatmap, "multiline": _multiline}[panel.kind](run, panel, theme, data)
     missing = _missing_note(run, data)
     if missing:
         _note(fig, missing, theme)

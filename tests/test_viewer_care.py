@@ -138,10 +138,10 @@ class TestPlotStates:
         panels = app.orchid_state.panels
         real = viewer_app.figure_parts
 
-        def flaky(run, panel, theme, view=None):
+        def flaky(run, panel, theme, view=None, refs=()):
             if panel.id == panels[0].id:
                 raise RuntimeError("boom")
-            return real(run, panel, theme, view)
+            return real(run, panel, theme, view, refs)
 
         monkeypatch.setattr(viewer_app, "figure_parts", flaky)
         response = figures_request(app, [p.id for p in panels])

@@ -267,7 +267,7 @@ def card(client, state, view=None):
     """The Runs card in plain terms: its label texts, each section's rows, the note."""
     from dash import html
 
-    root = html.Div(_runs_list(client, _viewed(client, state, view)))
+    root = html.Div(_runs_list(client, _viewed(client, state, view), state))
     labels = [text(c) for c in by_class(root, "ov-runs-label")]
     lists = by_class(root, "ov-runs-list")
     sections = []
@@ -277,7 +277,7 @@ def card(client, state, view=None):
             if "ov-run-empty" in li.className:
                 rows.append("empty")
                 continue
-            ind, main = li.children
+            ind, main, *extra = li.children
             rows.append({
                 "id": text(by_class(main, "ov-run-id")[0]), "name": text(by_class(main, "ov-run-name")[0]),
                 "size": text(by_class(main, "ov-run-size")[0]), "meta": text(by_class(main, "ov-run-meta")[0]),
@@ -286,6 +286,7 @@ def card(client, state, view=None):
                 "pick": main.id["run"], "shown": getattr(main, "aria-pressed") == "true",
                 "live_tint": "is-live" in li.className, "selected": "is-selected" in li.className,
                 "glyphs": [c.className for c in walk(ind) if getattr(c, "className", "").startswith("ov-ind-") and c is not ind],
+                "overlay": getattr(extra[0], "aria-pressed") if extra else None,
             })
         sections.append(rows)
     note = [text(c) for c in by_class(root, "ov-runs-note")]

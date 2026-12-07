@@ -754,3 +754,16 @@ Layouts saved before are translated when loaded.
     parts across the form instead of three labels kept on one line each, which had made the form wider than its card
     (every field then overflowed); the waterfall's spacing field is narrower and moves under the toggle when short of
     room (assets/viewer.css).
+54. viewer: a kept run can be overlaid on the plots, to compare a repeated experiment with an earlier one. A kept row
+    (not the current run's) has an overlay toggle at its top right, beside the name, so time · status keeps the row's
+    width (.ov-run-overlay, aria-pressed, "Overlay run 0127 on the line plots" / "Stop overlaying run 0127"): a dashed
+    line while off, a solid line in the run's colour while on. The run is drawn thin (1.2 px, lines only) behind the
+    live line of every line plot it fits: the same readout, component and unit against the same x (a sweep axis or the
+    readout's own dimension), with the same sliders, set where the live plot's are at the nearest coordinate (labels
+    exactly); a run that never reached that value, or has nothing there, is left out. Each overlay keeps a colour slot
+    while it is on (5 muted colours per light and dark theme, never the live green: figures.REFERENCE_COLOURS, --ref-0…4
+    in the CSS). The card shows a legend while overlays are drawn (the shown run, then each overlay, by data-folder id).
+    Heatmaps, multi-line plots, stacked and time lines draw none. Overlays are held in memory by ViewerState
+    (toggle_overlay, overlays, overlay_slot), drop out when their run is unkept and come back with Undo. Line traces are
+    now named by the run's id. viewer/state.py, figures.py (reference_data, drawn_references, run_tag), app.py,
+    assets/viewer.css, viewer.js, tests/test_viewer_overlay.py, docs/orchid.md.
