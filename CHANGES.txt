@@ -767,3 +767,14 @@ Layouts saved before are translated when loaded.
     (toggle_overlay, overlays, overlay_slot), drop out when their run is unkept and come back with Undo. Line traces are
     now named by the run's id. viewer/state.py, figures.py (reference_data, drawn_references, run_tag), app.py,
     assets/viewer.css, viewer.js, tests/test_viewer_overlay.py, docs/orchid.md.
+55. runner: every saved run records when it started and ended, and the fridge it was taken on. Bench(fridge="iceox")
+    names the fridge (saved and loaded with bench.yaml; a non-empty name); the runner does not build folders from
+    it. As a run starts, procedure.yaml gets started and fridge (so a run whose process dies still has its start);
+    however it ends (completed, stopped, error, interrupted; sweeps, monitors and runner.record), metadata.yaml and
+    the vault's attributes get fridge, started, finished, duration_s and status. Times are local with their UTC
+    offset, to the second (2026-12-06T14:02:11+01:00); duration_s is measured with a monotonic clock. A bench
+    without a fridge records fridge: null and warns once per bench (tests silence it in pyproject.toml); a fridge
+    given only in bench.metadata is kept. vault.Run reads them back: started, finished (timezone-aware datetimes),
+    duration (s), fridge; started falls back to procedure.yaml, and older runs give None. runner.py (_run_start,
+    _run_metadata, which also replaces the metadata dict built in four places), bench.py, vault.py,
+    tests/test_run_times.py, docs/orchid.md.

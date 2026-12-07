@@ -466,15 +466,17 @@ The `Bench` is the central container that holds your entire lab bench configurat
 
 ```python
 bench = Bench(
-    data_root="./data",
+    data_root="./data/2026-12-06/bluefors",
+    fridge="bluefors",
     metadata={
         "sample": "chip_A1",
         "operator": "alice",
-        "fridge": "BlueFors_XLD",
         "cooldown": 42,
     },
 )
 ```
+
+`fridge` names the fridge (or setup) the bench measures on. Every run records it, in `procedure.yaml` as it starts and in `metadata.yaml` when it ends, so a run says where it was taken without anyone trusting its folder. The runner does not build folders from it: point `data_root` at the fridge's folder (the lab keeps `data/<date>/<fridge>/`). A bench without a fridge records `fridge: null` and warns once. `Bench.save` and `Bench.load` keep it in `bench.yaml`.
 
 #### pymeasure-style access
 
@@ -882,6 +884,20 @@ meta = read_metadata("./data/0001")
 print(meta["sample"])     # "chip_A1"
 print(meta["status"])     # "completed"
 ```
+
+#### When a run started and ended
+
+Every saved run records its times and fridge. As the run starts, `procedure.yaml` gets `started` and `fridge`, so even a run whose process died says when it began. However it ends (completed, stopped, error or interrupted), `metadata.yaml` gets:
+
+```yaml
+fridge: bluefors
+started: '2026-12-06T14:02:11+01:00'    # local time with its UTC offset, to the second
+finished: '2026-12-06T14:07:43+01:00'
+duration_s: 332.418                      # measured by the runner
+status: completed
+```
+
+`open_run(path)` reads them back as `run.started` and `run.finished` (timezone-aware `datetime`s), `run.duration` (seconds) and `run.fridge`. A run that never recorded its end has `started` from `procedure.yaml` and `finished = None`; runs from before these were recorded have `None` for all four. (The vault's own `date` attribute is when its metadata was last written, which is the end of the run, not its start.)
 
 #### Reading procedure info
 

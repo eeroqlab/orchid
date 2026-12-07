@@ -114,11 +114,16 @@ class Bench:
     data_root : str or Path
         Root directory where experiment data will be saved.
     metadata : dict
-        User metadata (sample name, operator, fridge, etc.).
+        User metadata (sample name, operator, etc.).
+    fridge : str, optional
+        The fridge (or setup) this bench measures on, e.g. ``"iceox"``. Every run records it in
+        ``procedure.yaml`` and ``metadata.yaml``. Data usually lives in a folder per fridge
+        (``data_root="data/2026-12-06/iceox"``); the runner does not build that path itself.
     """
 
     data_root: str | Path = "./data"
     metadata: dict = field(default_factory=dict)
+    fridge: str | None = None
 
     instruments: dict[str, InstrumentAdapter] = field(default_factory=dict, init=False)
     controllers: dict[str, ControllerBase] = field(default_factory=dict, init=False)
@@ -143,8 +148,15 @@ class Bench:
     # Gate arrays registered via add_gate_array()
     _gate_arrays: dict = field(default_factory=dict, init=False, repr=False)
 
+    # The runner warns once per bench when a saved run has no fridge to record
+    _fridge_warned: bool = field(default=False, init=False, repr=False)
+
     def __post_init__(self):
         self.data_root = Path(self.data_root)
+        if self.fridge is not None:
+            if not isinstance(self.fridge, str) or not self.fridge.strip():
+                raise ValueError(f"fridge must be a non-empty name, not {self.fridge!r}")
+            self.fridge = self.fridge.strip()
 
     def serve(self, port: int | None = None, **options):
         """Start the live endpoint: viewers on this machine can follow every run of this bench.
@@ -866,6 +878,7 @@ class Bench:
         config: dict = {
             "bench": {
                 "data_root": str(self.data_root),
+                "fridge": self.fridge,
                 "metadata": dict(self.metadata),
             },
             "instruments": {},
@@ -1048,6 +1061,7 @@ class Bench:
         bench = cls(
             data_root=bench_cfg.get("data_root", "./data"),
             metadata=bench_cfg.get("metadata", {}),
+            fridge=bench_cfg.get("fridge"),
         )
 
         failed_instruments: set[str] = set()

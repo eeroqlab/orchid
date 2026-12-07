@@ -8,6 +8,7 @@ import inspect
 import threading
 import time
 import warnings
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -715,6 +716,38 @@ _STRATEGY_MAP: dict[WriteMode, type[WriteStrategy]] = {
 # ══════════════════════════════════════════════════════════════════════
 
 
+def _iso(moment: datetime) -> str:
+    """A time as runs record it: local time with its UTC offset, to the second (2026-12-06T14:02:11+01:00)."""
+    return moment.isoformat(timespec="seconds")
+
+
+def _run_start(bench) -> tuple[datetime, float]:
+    """When a saved run starts: the wall-clock time (local, with its offset) and a monotonic stamp for its
+    duration. Warns once per bench when there is no fridge to record."""
+    if bench.fridge is None and not bench._fridge_warned:
+        bench._fridge_warned = True
+        warnings.warn("bench.fridge is not set, so runs record fridge: null; set Bench(fridge=...) to record "
+                      "which fridge took the data", stacklevel=3)
+    return datetime.now().astimezone(), time.monotonic()
+
+
+def _started_entries(bench, start: tuple[datetime, float]) -> dict:
+    """What procedure.yaml records when the run starts (so a run whose process dies still has them)."""
+    return {"started": _iso(start[0]), "fridge": bench.fridge}
+
+
+def _run_metadata(proc, status: str, start: tuple[datetime, float]) -> dict:
+    """metadata.yaml when a run ends: the bench's and the procedure's metadata, the fridge, when it started and
+    finished, how long it took (seconds) and how it ended. A fridge given only in the metadata is kept."""
+    meta = {**proc.bench.metadata, **proc.metadata}
+    if proc.bench.fridge is not None or "fridge" not in meta:
+        meta["fridge"] = proc.bench.fridge
+    started, stamp = start
+    meta.update(started=_iso(started), finished=_iso(datetime.now().astimezone()),
+                duration_s=round(time.monotonic() - stamp, 3), status=status)
+    return meta
+
+
 def _checked_values(bench, values: dict) -> dict:
     """Values given to :meth:`ExperimentRunner.record`, checked against the readouts' shapes."""
     if not isinstance(values, dict):
@@ -835,7 +868,7 @@ class ExperimentRunner:
         if s["pbar"]:
             s["pbar"].close()
         if s["writer"] and s["data_dir"]:
-            meta = {**s["proc"].bench.metadata, **s["proc"].metadata, "status": "interrupted"}
+            meta = _run_metadata(s["proc"], "interrupted", s.get("start") or _run_start(s["proc"].bench))
             try:
                 s["writer"].overwrite = True
                 s["writer"].write_metadata(meta=meta)
@@ -931,6 +964,7 @@ class ExperimentRunner:
             writer = _NullWriter()
         else:
             data_dir = self._get_data_dir(proc)
+            start = _run_start(proc.bench)
             schema = _build_schema(proc)
             writer = ZarrWriter(
                 root=data_dir,
@@ -939,7 +973,7 @@ class ExperimentRunner:
                 overwrite=False,
                 initialize_arrays=True,
             )
-            described = {**proc.to_dict(), "vault_layout": VAULT_LAYOUT}
+            described = {**proc.to_dict(), "vault_layout": VAULT_LAYOUT, **_started_entries(proc.bench, start)}
             if record:
                 described["kind"] = "record"
             (data_dir / "procedure.yaml").write_text(
@@ -967,7 +1001,7 @@ class ExperimentRunner:
 
         # Populate run state for interrupt cleanup in run()
         if hasattr(self, "_run_state"):
-            self._run_state.update(writer=writer, pbar=pbar, data_dir=data_dir)
+            self._run_state.update(writer=writer, pbar=pbar, data_dir=data_dir, start=None if no_save else start)
 
         await _acall_hook(proc.before_experiment)
 
@@ -986,7 +1020,7 @@ class ExperimentRunner:
             raise
         except Exception:
             if not no_save:
-                meta = {**proc.bench.metadata, **proc.metadata, "status": "error"}
+                meta = _run_metadata(proc, "error", start)
                 writer.overwrite = True
                 writer.write_metadata(meta=meta)
             if pbar:
@@ -998,7 +1032,7 @@ class ExperimentRunner:
 
         status = "stopped" if stopped_early else "completed"
         if not no_save:
-            meta = {**proc.bench.metadata, **proc.metadata, "status": status}
+            meta = _run_metadata(proc, status, start)
             writer.overwrite = True
             writer.write_metadata(meta=meta)
         _end(plotter, status)
@@ -1218,6 +1252,7 @@ class ExperimentRunner:
         self._reset_limit_logs(proc)
 
         data_dir = self._get_data_dir(proc)
+        start = _run_start(proc.bench)
 
         writer = StreamingWriter(
             root=data_dir,
@@ -1228,7 +1263,7 @@ class ExperimentRunner:
         )
 
         (data_dir / "procedure.yaml").write_text(
-            yaml.safe_dump(proc.to_dict(), sort_keys=False, allow_unicode=True)
+            yaml.safe_dump({**proc.to_dict(), **_started_entries(proc.bench, start)}, sort_keys=False, allow_unicode=True)
         )
 
         if plotter is not None:
@@ -1342,7 +1377,7 @@ class ExperimentRunner:
             status = "interrupted" if interrupted else ("stopped" if stopped else "completed")
         else:
             status = "interrupted" if isinstance(failure, asyncio.CancelledError) else "error"
-        meta = {**proc.bench.metadata, **proc.metadata, "status": status}
+        meta = _run_metadata(proc, status, start)
         writer.close(meta=meta)
 
         # Write events.yaml if any parameter changes were recorded

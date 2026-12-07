@@ -13,6 +13,7 @@ It does not import the bench, the runner or any instrument code.
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -31,6 +32,16 @@ def _controls(sweep: dict) -> list[dict]:
     return sweep.get("controllers") or [{"name": sweep.get("controller"), "unit": sweep.get("unit")}]
 
 
+def _moment(value) -> datetime | None:
+    """A recorded time (ISO 8601 text; YAML may have parsed it already) as a datetime, None if absent or unreadable."""
+    if isinstance(value, datetime):
+        return value
+    try:
+        return datetime.fromisoformat(str(value)) if value else None
+    except ValueError:
+        return None
+
+
 class Run(Vault):
     """An orchid run directory opened for reading.
 
@@ -45,6 +56,11 @@ class Run(Vault):
         None means the run is still going, or its process died before it
         could record how it ended.
     is_complete : True if status is "completed".
+    started, finished : when the run started and ended (timezone-aware datetimes), or None. ``started`` is
+        also there for a run that never recorded its end (from procedure.yaml); runs from before orchid
+        recorded times have neither.
+    duration : seconds from start to end as the runner measured them, or None.
+    fridge : the fridge the run was measured on (``Bench(fridge=...)``), or None.
     control_units : ``{control name: unit}`` where known.
     snake : True if the run used snake scanning.
     layout : 2 for runs that store every point at its coordinate position, 1 for
@@ -75,6 +91,11 @@ class Run(Vault):
                 if c["name"] in self.axes and self.control_units.get(c["name"]) is None:
                     self.control_units[c["name"]] = c.get("unit")
         self._legacy_snake = self.snake and self.layout < VAULT_LAYOUT and len(self.shape) > 1
+        self.started = _moment(self.metadata.get("started") or self.procedure.get("started"))
+        self.finished = _moment(self.metadata.get("finished"))
+        duration = self.metadata.get("duration_s")
+        self.duration = float(duration) if isinstance(duration, (int, float)) else None
+        self.fridge = self.metadata.get("fridge") or self.procedure.get("fridge")
 
     @property
     def is_complete(self) -> bool:

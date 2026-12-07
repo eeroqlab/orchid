@@ -46,3 +46,5 @@ version_file = "src/orchid/_version.py"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-v"
+# most test benches set no fridge; tests/test_run_times.py checks the warning itself
+filterwarnings = ["ignore:bench.fridge is not set:UserWarning"]
