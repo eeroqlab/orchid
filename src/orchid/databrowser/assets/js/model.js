@@ -1,6 +1,5 @@
-// What to show, as plain data: scope, filters, counts, sections, items and the card/list choice. No DOM.
+// What to show, as plain data: scope, filters, counts, sections and items. No DOM.
 
-export const AUTO_LIMIT = 10;                    // cards up to this many runs, a list above
 export const STATUSES = ['completed', 'stopped', 'error', 'running', 'interrupted'];
 
 export function scopeRuns(runs, s, starred) {
@@ -30,11 +29,6 @@ export function fridgeCounts(runs) {
   const out = new Map();
   for (const r of runs) out.set(r.fridge, (out.get(r.fridge) || 0) + 1);
   return [...out.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-}
-
-export function viewMode(pref, nRuns) {
-  if (pref === 'grid' || pref === 'list') return pref;
-  return nRuns <= AUTO_LIMIT ? 'grid' : 'list';
 }
 
 function sortKey(sort) {

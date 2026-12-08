@@ -822,3 +822,39 @@ Layouts saved before are translated when loaded.
     overlap). os.path stays for ~, resolving real paths (abspath on Windows, so Z:\ isn't turned into
     \\server\share) and the scan. No change in behaviour. src/orchid/databrowser/roots.py,
     tests/test_databrowser_roots.py (Windows overlap and share names).
+60. Data Viewer, last Browse polish (polish-03). An unmounted NAS root's row says "offline" (its tooltip adds
+    "Not mounted"; the center keeps the long text), so the name fits the 236 px pane. The left pane hides Days,
+    Type and Status while the open root lists no runs. Section headings: the fridge (or <date> . <fridge>) in
+    ink 600 and the count and sample in muted 400, both 14 px (section height 46). Center header: the title in
+    Geist Mono 22/28 500, the summary in Geist 14 px. List rows fill their panel with square corners, the first
+    and last taking its rounded ones, so a selected row's inset orange ring meets the panel's edges; the
+    hairlines around it are hidden. A list row's star is a bare icon (faint round tint on hover); cards keep a
+    chip. The "Auto . list above 10 runs" note is gone; the toggle's tooltips explain auto. Sort is our own menu
+    instead of the browser's <select>: a 32 px key (pressed in while open) and a listbox of Newest first,
+    Oldest first and Start time with a check and a hint, the current one sunken, driven by the arrows, Enter,
+    Space, Escape and a click outside; the choice stays in the URL. The header tools are built once and
+    updated in place, so the open menu survives a refresh. src/orchid/databrowser/assets/ (js/center.js,
+    left.js, main.js, icons.js; databrowser.css), docs/orchid.md.
+61. Data Viewer, Browse center (polish-04). The list is the only view: the card view, the grid/list toggle, the
+    "cards up to 10 runs" rule and the view choice are removed (prefs.json keeps only the roots and drops an old
+    view key at the next save; GET/POST /api/prefs is gone; an old view= in the URL is ignored). List rows are
+    60 px with a 120 x 40 preview strip (same drawing; thumbnail resolution unchanged). The header is one row:
+    the title with the summary on its line (sharing the baseline, wrapping under it when narrow), centred with
+    the sort key. Screenshot 01 is now 01-2026-12-04-list.png; 02-04 retaken as lists. src/orchid/databrowser/
+    (store.py, app.py; assets/js/center.js, main.js, model.js, icons.js; databrowser.css),
+    tests/test_databrowser_app.py, docs/orchid.md.
+62. Data Viewer, Browse inspector (polish-05). The run path reads root name › path in the root
+    (design/data › 2026-12-04/iceox/0001) and wraps only after a "/" or the "›"; the absolute path is its tooltip
+    and what Copy path copies. The actions are one row that never wraps: Open in Plot (plot icon, tooltip "Open
+    in Plot (Enter)", no Enter pill) and four 36 x 36 icon keys with tooltips: Star, Copy path, Copy Python (new)
+    and Reveal ("Reveal in Finder" / "Show in Explorer", only on the App's machine). A copy shows a check on the
+    key for 1.5 s and a "Copied" toast; pages opened over plain http from another machine copy through a
+    fallback. Copy Python copies a snippet that opens the run with orchid.vault.open_run (grid order for old
+    snake runs, status and times), names its readouts and axes in comments, and loads the preview's readout
+    with to_xarray. The preview is
+    the image alone: the axis, caption and colour-bar lines are gone; a dark badge bottom-left names the readout
+    (current · nA, or the rule's text for derived previews) and the tooltip gives the data range. "Readouts ·
+    recorded together" is now "Readouts". At desktop widths the inspector scrolls inside its pane with the run
+    header pinned at the top, and keeps its scroll and focus when it re-renders. Screenshot 01 retaken.
+    src/orchid/databrowser/assets/ (js/inspector.js, js/icons.js, databrowser.css),
+    tests/test_snake_scan.py (to_xarray on old snake runs), docs/orchid.md.

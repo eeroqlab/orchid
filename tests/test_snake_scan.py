@@ -170,6 +170,18 @@ def test_reader_aligns_snake_runs_written_by_older_versions(tmp_path):
     np.testing.assert_array_equal(reader.read("ry", (1, slice(None))), Y4)
 
 
+def test_to_xarray_aligns_snake_runs_written_by_older_versions(tmp_path):
+    """The Data Viewer's Copy Python snippet loads a readout with open_run(...).to_xarray(...)."""
+    path = run(tmp_path, [Sweep("x", X3), Sweep("y", Y4)])
+    make_legacy(path, (3, 4))
+
+    da = open_run(path).to_xarray("ry")
+
+    assert da.dims[:2] == ("x", "y")
+    np.testing.assert_array_equal(da.values, np.broadcast_to(Y4, (3, 4)))
+    np.testing.assert_array_equal(da["y"].values, Y4)
+
+
 def test_reader_aligns_3d_snake_runs_written_by_older_versions(tmp_path):
     path = run(tmp_path, [Sweep("x", X2), Sweep("y", Y3), Sweep("z", Z4)])
     make_legacy(path, (2, 3, 4))

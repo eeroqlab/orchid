@@ -39,7 +39,7 @@ const fromHash = readHash();
 
 const app = {
   roots: [], root: null, index: { ...EMPTY }, runs: [], byPath: new Map(),
-  starredList: [], starred: new Set(), prefs: { view: 'auto' },
+  starredList: [], starred: new Set(),
   s: { day: fromHash.day, fridge: fromHash.fridge, type: fromHash.type, status: fromHash.status, sel: fromHash.sel, sort: fromHash.sort, open: fromHash.open },
   thumbs: null,
   rootInfo() { return this.roots.find(r => r.id === this.root); },
@@ -78,11 +78,7 @@ const app = {
     this.starredList = list; this.starred = new Set(list);
     render();
   },
-  async setView(view) {
-    const next = this.prefs.view === view ? 'auto' : view;
-    this.prefs = await postJSON('/api/prefs', { view: next });
-    render();
-  },
+
   open(path) {
     writeHash(this.s, this.root);
     location.href = `/plot?root=${this.root}&run=${encodeURIComponent(path)}`;
@@ -219,11 +215,9 @@ $('#center').addEventListener('click', e => {
   else if (act === 'series') app.toggleSeries(b.dataset.series);
   else if (act === 'star') app.toggleStar(b.dataset.path);
   else if (act === 'unstar') app.toggleStar(b.dataset.path, false);
-  else if (act === 'view') app.setView(b.dataset.view);
   else if (act === 'add-root') app.openAdd();
   else if (act === 'forget') app.removeRoot(b.dataset.root);
 });
-$('#center').addEventListener('change', e => { if (e.target.dataset.act === 'sort') app.set({ sort: e.target.value || null }); });
 $('#center').addEventListener('dblclick', e => {
   const b = e.target.closest('[data-act="select"]');
   if (b) app.open(b.dataset.path);
@@ -256,7 +250,7 @@ window.addEventListener('hashchange', () => {
 // ── start ────────────────────────────────────────────────────────────
 
 (async () => {
-  [app.roots, app.prefs] = await Promise.all([getJSON('/api/roots'), getJSON('/api/prefs')]);
+  app.roots = await getJSON('/api/roots');
   app.root = app.resolveRoot(fromHash.root);
   app.thumbs.root = app.root;
   await refresh(true);

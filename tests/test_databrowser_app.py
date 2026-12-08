@@ -1,5 +1,5 @@
 """The Data Viewer's Flask app and per-person store: routes, stars (per person, survive a restart, two roots
-don't collide), the view choice, and that the live viewer's assets folder is untouched."""
+don't collide), data roots, and that the live viewer's assets folder is untouched."""
 
 import shutil
 import time
@@ -108,19 +108,11 @@ def test_a_starred_run_can_go_missing(roots, tmp_path):
     assert c.get("/api/stars?root=0").get_json() == ["2026-12-04/iceox/9999"]   # the page shows it as missing
 
 
-def test_view_choice_is_remembered(client, tmp_path):
-    assert client.get("/api/prefs").get_json()["view"] == "auto"
-    client.post("/api/prefs", json={"view": "list"})
-    assert Store(tmp_path / "home").prefs()["view"] == "list"
-    client.post("/api/prefs", json={"view": "nonsense"})
-    assert client.get("/api/prefs").get_json()["view"] == "list"
-
-
 def test_store_reads_a_damaged_file_as_empty(tmp_path):
     (tmp_path / "starred.json").write_text("{not json")
     (tmp_path / "prefs.json").write_text("[]")
     s = Store(tmp_path)
-    assert s.starred() == [] and s.prefs() == {"view": "auto", "roots": []}
+    assert s.starred() == [] and s.prefs() == {"roots": []}
 
 
 # ── data roots: ids, adding, removing, states (polish-02) ────────────────
@@ -207,7 +199,8 @@ def test_older_prefs_with_plain_paths_are_read_as_entries(roots, tmp_path):
     create_app([], store=store, workers=0)
     import json
     saved = json.loads((tmp_path / "home" / "prefs.json").read_text())
-    assert [set(e) for e in saved["roots"]] == [{"id", "path", "label", "kind"}] * 2 and saved["view"] == "grid"
+    assert [set(e) for e in saved["roots"]] == [{"id", "path", "label", "kind"}] * 2
+    assert "view" not in saved                                                # the card view is gone (polish-04 L1)
 
 
 def test_the_live_viewer_assets_are_untouched():

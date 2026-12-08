@@ -3,6 +3,7 @@
 .vscode/
 .claude/
 .pytest_cache/
+.impeccable/
 *egg-info/
 build/
 dev/

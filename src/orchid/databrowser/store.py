@@ -3,9 +3,9 @@
 - ``starred.json``: starred runs, each ``{"root": absolute data root, "path": run path relative to it}``,
   so the same relative path under two roots stays two runs. Nothing is written into run folders, so
   starring works on a read-only NAS.
-- ``prefs.json``: the view choice (``auto``, ``grid`` or ``list``) and the data roots, in order, each
-  ``{"id", "path", "label", "kind"}`` (``roots.py``). Older files list roots as plain paths; they are read as
-  entries, their kind decided when first read.
+- ``prefs.json``: the data roots, in order, each ``{"id", "path", "label", "kind"}`` (``roots.py``). Older files
+  list roots as plain paths; they are read as entries, their kind decided when first read. An old ``view`` key
+  (the card view is gone) is ignored and dropped at the next save.
 
 Reading is forgiving: a missing or damaged file reads as empty.
 """
@@ -20,7 +20,6 @@ from pathlib import Path
 
 from ..endpoint.server import orchid_home
 
-VIEWS = ("auto", "grid", "list")
 KINDS = ("local", "nas")
 
 
@@ -75,9 +74,7 @@ class Store:
         return self.folder / "prefs.json"
 
     def prefs(self) -> dict:
-        data = _load(self._prefs_path)
-        view = data.get("view") if data.get("view") in VIEWS else "auto"
-        return {"view": view, "roots": self._entries(data.get("roots"))}
+        return {"roots": self._entries(_load(self._prefs_path).get("roots"))}
 
     @staticmethod
     def _entries(raw) -> list[dict]:
@@ -107,8 +104,6 @@ class Store:
     def set_prefs(self, **changes) -> dict:
         with self._lock:
             prefs = self.prefs()
-            if changes.get("view") in VIEWS:
-                prefs["view"] = changes["view"]
             if isinstance(changes.get("roots"), list):
                 prefs["roots"] = self._entries(changes["roots"])
             _save(self._prefs_path, prefs)

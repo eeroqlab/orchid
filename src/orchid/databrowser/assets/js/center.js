@@ -1,15 +1,23 @@
-// Center pane: the scope header, then the runs as cards or list rows, grouped by fridge (or <date> · <fridge>).
-// Both views are virtualised: the layout is computed as blocks with fixed heights, and only the blocks in view
-// (plus about a screen ahead) are in the DOM. Blocks keep their element while their content is unchanged.
+// Center pane: the scope header, then the runs as list rows, grouped by fridge (or <date> · <fridge>). The list is
+// the only view (polish-04 L1). It is virtualised: the layout is computed as blocks with fixed heights, and only
+// the blocks in view (plus about a screen ahead) are in the DOM. Blocks keep their element while their content
+// is unchanged.
 
 import { axisLabel, clock, duration, esc, pct, size } from './format.js';
 import { icons } from './icons.js';
-import { fridgeCounts, items, scopeRuns, filterRuns, sections, seriesRange, seriesTimes, viewMode, AUTO_LIMIT } from './model.js';
+import { fridgeCounts, items, scopeRuns, filterRuns, sections, seriesRange, seriesTimes } from './model.js';
 import { drawInto } from './thumbs.js';
 
-const SEC_H = 44, CARD_W = 236, CARD_H = 236, GAP = 16, ROW_H = 52, PAD = 6, SEC_GAP = 14;
+// SEC_H fits the 14 px section heading (B3); list panels have no inner padding, so rows reach its edges (B5);
+// rows are 60 px for the 120 × 40 preview strip (L2).
+const SEC_H = 46, ROW_H = 60, PAD = 0, SEC_GAP = 14;
 
-function dimBadge(run) { return run.kind === 'monitor' ? 'monitor' : `${run.ndim}D`; }
+// B8: the sort choices, in menu order. `value` is what the URL keeps.
+const SORTS = [
+  { value: '', label: 'Newest first', hint: 'run ID' },
+  { value: 'oldest', label: 'Oldest first', hint: 'run ID' },
+  { value: 'started', label: 'Start time', hint: 'newest first' },
+];
 
 function written(app, run) {
   if (run.written !== null && run.written !== undefined) return run.written;
@@ -46,32 +54,6 @@ function seriesSize(app, runs) {
   let total = 0;
   for (const r of runs) { const rec = app.thumbs.get(r.path); if (!rec || rec.size == null) return '—'; total += rec.size; }
   return size(total);
-}
-
-// ── cards ────────────────────────────────────────────────────────────
-
-function runCard(app, it) {
-  const r = it.run, rec = app.thumbs.get(r.path), sel = app.s.sel === r.path;
-  return `<div class="card-wrap ${it.child ? 'child' : ''} ${sel ? 'selected' : ''}" data-path="${esc(r.path)}">
-    <button type="button" class="card" data-act="select" data-path="${esc(r.path)}" data-fid="card:${esc(r.path)}" aria-pressed="${sel}"
-      aria-label="Run ${esc(r.id)} ${esc(r.name)}">
-      <span class="well thumb" data-thumb="${esc(r.path)}"><span class="badge dim">${dimBadge(r)}</span>${statusBadge(app, r)}</span>
-      <span class="l1"><span class="rid mono">${esc(r.id)}</span><span class="rname">${esc(r.name)}</span><span class="rsize mono">${size(rec?.size)}</span></span>
-      <span class="l2 mono">${esc(r.grid)}</span>
-      <span class="l3"><span class="rreads">${esc(readoutNames(r))}</span><span class="rtime mono">${clock(r.started)} · ${duration(r.dur)}</span></span>
-    </button>${star(app, r)}</div>`;
-}
-
-function seriesCard(app, it) {
-  const r = it.latest, sel = it.runs.some(m => m.path === app.s.sel);
-  return `<div class="card-wrap series ${it.open ? 'open' : ''} ${sel ? 'has-sel' : ''}">
-    <button type="button" class="card" data-act="series" data-series="${esc(it.id)}" data-fid="${esc(it.key)}" aria-expanded="${it.open}"
-      aria-label="${esc(r.name)} × ${it.runs.length}, runs ${esc(seriesRange(it.runs))}">
-      <span class="well thumb" data-thumb="${esc(r.path)}"><span class="badge dim">${dimBadge(r)}</span><span class="badge count">× ${it.runs.length}</span>${squares(app, it.runs)}</span>
-      <span class="l1"><span class="rid mono">${esc(seriesRange(it.runs))}</span><span class="rname">${esc(r.name)}</span></span>
-      <span class="l2 mono">${esc(r.grid)}</span>
-      <span class="l3"><span class="rreads">${it.runs.length} runs back to back</span><span class="rtime mono">${timeRange(it.runs)}</span></span>
-    </button></div>`;
 }
 
 // ── list rows ────────────────────────────────────────────────────────
@@ -135,7 +117,7 @@ function stateHtml(app, state) {
 
 function scanHtml(app) {
   const n = app.runs.length;
-  return `<div class="scan card-flat" role="status">
+  return `<div class="scan" role="status">
       <div class="scan-top"><p class="scan-title">Scanning <span class="mono">${esc(app.rootInfo()?.name || '')}</span>…</p>
         <p class="scan-count mono">${n} run${n === 1 ? '' : 's'}</p></div>
       <div class="scan-bar" aria-hidden="true"><i></i></div>
@@ -147,8 +129,24 @@ function scanHtml(app) {
 export class Center {
   constructor(el, app) {
     this.el = el; this.app = app;
-    el.innerHTML = `<div class="center-head"></div><div class="center-scroll" tabindex="-1"><div class="vspace"></div></div>`;
+    // The tools are built once and updated in place, so the sort menu stays open (and focused) through a re-render.
+    el.innerHTML = `<div class="center-head">
+        <div class="ch-title"><h1></h1><p class="meta"></p></div>
+        <div class="ch-tools">
+          <div class="sortbox">
+            <button type="button" class="key sort-key" data-fid="sort" aria-haspopup="listbox" aria-expanded="false" aria-controls="sort-menu"
+              aria-label="Sort">${icons.sort}<span class="sort-label"></span><span class="sort-chev">${icons.chevDown}</span></button>
+            <div class="sort-menu" id="sort-menu" role="listbox" aria-label="Sort" hidden>${SORTS.map((o, i) =>
+              `<div class="sort-opt" role="option" tabindex="-1" id="sort-opt-${i}" data-value="${o.value}"><span class="sort-check">${icons.check}</span>` +
+              `<span class="sort-name">${o.label}</span><span class="sort-hint">${o.hint}</span></div>`).join('')}</div>
+          </div>
+        </div>
+      </div><div class="center-scroll" tabindex="-1"><div class="vspace"></div></div>`;
     this.head = el.querySelector('.center-head');
+    this.titleEl = el.querySelector('.ch-title h1'); this.metaEl = el.querySelector('.ch-title .meta');
+    this.sortKey = el.querySelector('.sort-key'); this.sortMenu = el.querySelector('.sort-menu');
+    this.sortOpts = [...el.querySelectorAll('.sort-opt')];
+    this.wireSort();
     this.scroller = el.querySelector('.center-scroll');
     this.space = el.querySelector('.vspace');
     this.nodes = new Map();                      // block key -> {el, sig}
@@ -163,43 +161,34 @@ export class Center {
     const app = this.app, s = app.s;
     this.state = app.roots.length ? app.index.state : 'noroots';
     if (WHOLE.has(this.state)) {
-      this.head.innerHTML = ''; this.sections = []; this.missing = [];
+      this.head.hidden = true; this.closeSort(false); this.sections = []; this.missing = [];
       this.layout();
       return;
     }
     const scoped = scopeRuns(app.runs, s, app.starred);
     const shown = filterRuns(scoped, s);
-    this.mode = viewMode(app.prefs.view, shown.length);
     this.sections = sections(shown, s);
     const missing = s.day === 'starred' ? app.starredList.filter(p => !app.byPath.has(p)) : [];
     this.missing = missing;
     const title = s.day === 'starred' ? 'Starred' : !s.day || s.day === 'all' ? 'All days' : `${s.day}${s.fridge ? ` / ${s.fridge}` : ''}`;
     const fr = fridgeCounts(scoped).map(([f, n]) => `${esc(f)} ${n}`).join(' · ');
     const hidden = scoped.length !== shown.length ? ` · ${shown.length} shown` : '';
-    const pref = app.prefs.view;
-    const note = pref === 'auto' ? `Auto · list above ${AUTO_LIMIT} runs` : `${pref === 'grid' ? 'Cards' : 'List'} · click again for auto`;
-    this.head.innerHTML = `
-      <div class="ch-title"><h1>${esc(title)}</h1><p class="meta mono">${scoped.length} run${scoped.length === 1 ? '' : 's'}${fr ? ' · ' + fr : ''}${hidden}</p></div>
-      <div class="ch-tools">
-        <span class="view-note">${note}</span>
-        <div class="seg well" role="group" aria-label="View">
-          <button type="button" class="seg-b ${this.mode === 'grid' ? 'on' : ''} ${pref === 'grid' ? 'forced' : ''}" data-act="view" data-view="grid" data-fid="view:grid" aria-pressed="${this.mode === 'grid'}" title="Cards">${icons.grid}</button>
-          <button type="button" class="seg-b ${this.mode === 'list' ? 'on' : ''} ${pref === 'list' ? 'forced' : ''}" data-act="view" data-view="list" data-fid="view:list" aria-pressed="${this.mode === 'list'}" title="List">${icons.list}</button>
-        </div>
-        <label class="sort key">${icons.sort}<select data-act="sort" data-fid="sort" aria-label="Sort">
-          <option value="" ${!s.sort ? 'selected' : ''}>Run ID, newest first</option>
-          <option value="oldest" ${s.sort === 'oldest' ? 'selected' : ''}>Run ID, oldest first</option>
-          <option value="started" ${s.sort === 'started' ? 'selected' : ''}>Start time</option>
-        </select></label>
-      </div>`;
+    this.head.hidden = false;
+    this.titleEl.textContent = title;
+    this.metaEl.textContent = `${scoped.length} run${scoped.length === 1 ? '' : 's'}${fr ? ' · ' + fr : ''}${hidden}`;
+    const cur = SORTS.find(o => o.value === (s.sort || '')) || SORTS[0];
+    this.sortKey.querySelector('.sort-label').textContent = cur.label;
+    this.sortKey.setAttribute('aria-label', `Sort: ${cur.label}`);
+    for (const o of this.sortOpts) {
+      const on = o.dataset.value === cur.value;
+      o.classList.toggle('on', on);
+      o.setAttribute('aria-selected', String(on));
+    }
     this.layout();
   }
 
   layout() {
     const app = this.app, blocks = [];
-    const width = Math.max(200, this.scroller.clientWidth - 8);
-    const cols = Math.max(1, Math.floor((width + GAP) / (CARD_W + GAP)));
-    this.cols = cols;
     let y = 4;
     if (WHOLE.has(this.state)) {
       const r = app.rootInfo();
@@ -214,30 +203,24 @@ export class Center {
     }
     for (const sec of this.sections) {
       const n = sec.runs.length;
-      const label = `${sec.multiDay ? `${sec.day} · ` : ''}${sec.fridge} · ${n} run${n === 1 ? '' : 's'}` +
+      const name = `${sec.multiDay ? `${sec.day} · ` : ''}${sec.fridge}`;
+      const meta = `${n} run${n === 1 ? '' : 's'}` +
         (sec.samples.length ? ` · sample${sec.samples.length > 1 ? 's' : ''} ${sec.samples.join(', ')}` : '');
-      blocks.push({ key: `sec:${sec.key}`, kind: 'section', y, h: SEC_H, label });
+      blocks.push({ key: `sec:${sec.key}`, kind: 'section', y, h: SEC_H, name, meta, label: `${name}|${meta}` });
       y += SEC_H;
       const its = items(sec, app.s, app.s.open);
-      if (this.mode === 'grid') {
-        for (let i = 0; i < its.length; i += cols) {
-          const row = its.slice(i, i + cols);
-          blocks.push({ key: `cards:${sec.key}:${row[0].key}:${cols}`, kind: 'cards', y, h: CARD_H, items: row });
-          y += CARD_H + GAP;
-        }
-      } else {
-        blocks.push({ key: `panel:${sec.key}`, kind: 'panel', y, h: its.length * ROW_H + 2 * PAD });
-        y += PAD;
-        its.forEach((it, i) => {
-          blocks.push({ key: `row:${it.key}`, kind: 'row', y, h: ROW_H, item: it, first: i === 0, last: i === its.length - 1 });
-          y += ROW_H;
-        });
-        y += PAD;
-      }
+      blocks.push({ key: `panel:${sec.key}`, kind: 'panel', y, h: its.length * ROW_H + 2 * PAD });
+      y += PAD;
+      its.forEach((it, i) => {
+        blocks.push({ key: `row:${it.key}`, kind: 'row', y, h: ROW_H, item: it, first: i === 0, last: i === its.length - 1 });
+        y += ROW_H;
+      });
+      y += PAD;
       y += SEC_GAP;
     }
     if (this.missing.length) {
-      blocks.push({ key: 'sec:missing', kind: 'section', y, h: SEC_H, label: `missing · ${this.missing.length} starred run${this.missing.length === 1 ? '' : 's'} not found` });
+      const meta = `${this.missing.length} starred run${this.missing.length === 1 ? '' : 's'} not found`;
+      blocks.push({ key: 'sec:missing', kind: 'section', y, h: SEC_H, name: 'missing', meta, label: `missing|${meta}` });
       y += SEC_H;
       blocks.push({ key: 'panel:missing', kind: 'panel', y, h: this.missing.length * ROW_H + 2 * PAD });
       y += PAD;
@@ -252,8 +235,6 @@ export class Center {
   sig(b) {
     const app = this.app, rec = p => app.thumbs.get(p)?.at || 0;
     const runSig = r => [r.path, r.status, r.written, app.s.sel === r.path, app.starred.has(r.path), rec(r.path)].join('|');
-    if (b.kind === 'cards') return b.items.map(it => it.kind === 'series'
-      ? `S${it.open}${it.runs.map(runSig).join(',')}` : `R${it.child}${runSig(it.run)}`).join(';');
     if (b.kind === 'row') {
       const it = b.item;
       return `${b.first}${b.last}` + (it.kind === 'series' ? `S${it.open}${it.runs.map(runSig).join(',')}` : `R${it.child}${runSig(it.run)}`);
@@ -263,12 +244,11 @@ export class Center {
 
   html(b) {
     const app = this.app;
-    if (b.kind === 'section') return `<h2 class="sec-head">${esc(b.label)}</h2>`;
+    if (b.kind === 'section') return `<h2 class="sec-head"><span class="sec-name">${esc(b.name)}</span><span class="sec-meta">${esc(b.meta)}</span></h2>`;
     if (b.kind === 'empty') return `<div class="well empty">No runs match these filters.</div>`;
     if (b.kind === 'state') return stateHtml(app, this.state);
     if (b.kind === 'scanning') return scanHtml(app);
     if (b.kind === 'panel') return '';
-    if (b.kind === 'cards') return b.items.map(it => it.kind === 'series' ? seriesCard(app, it) : runCard(app, it)).join('');
     if (b.kind === 'row') return b.item.kind === 'series' ? seriesRow(app, b.item) : runRow(app, b.item);
     if (b.kind === 'missing') return missingRow(b.path);
     return '';
@@ -288,7 +268,6 @@ export class Center {
       if (!node || node.sig !== sig) {
         const el = document.createElement('div');
         el.className = `blk blk-${b.kind}${b.first ? ' first' : ''}${b.last ? ' last' : ''}`;
-        if (b.kind === 'cards') el.style.gridTemplateColumns = `repeat(${this.cols}, minmax(0, 1fr))`;
         el.innerHTML = this.html(b);
         if (node) node.el.replaceWith(el); else this.space.appendChild(el);
         node = { el, sig };
@@ -321,7 +300,7 @@ export class Center {
     const out = [];
     for (const b of this.blocks) {
       if (b.y + b.h < lo || b.y > hi) continue;
-      const its = b.kind === 'cards' ? b.items : b.kind === 'row' ? [b.item] : [];
+      const its = b.kind === 'row' ? [b.item] : [];
       // A series shows its latest run's thumbnail but its total size, so it needs every run's record; latest first.
       for (const it of its) out.push(...(it.kind === 'series'
         ? [it.latest.path, ...it.runs.map(r => r.path).filter(p => p !== it.latest.path)] : [it.run.path]));
@@ -331,13 +310,65 @@ export class Center {
 
   scrollToTop() { this.scroller.scrollTop = 0; }
 
-  // Scroll the selected run's card or row into view, if it is not already (a reload, a shared link, Back).
+  // ── the sort menu (B8) ─────────────────────────────────────────────
+
+  get sortIsOpen() { return !this.sortMenu.hidden; }
+
+  openSort() {
+    this.sortMenu.hidden = false;
+    this.sortKey.setAttribute('aria-expanded', 'true');
+    this.sortKey.classList.add('pressed');
+    (this.sortOpts.find(o => o.classList.contains('on')) || this.sortOpts[0]).focus();
+  }
+
+  closeSort(refocus = true) {
+    if (!this.sortIsOpen) return;
+    this.sortMenu.hidden = true;
+    this.sortKey.setAttribute('aria-expanded', 'false');
+    this.sortKey.classList.remove('pressed');
+    if (refocus) this.sortKey.focus();
+  }
+
+  pickSort(opt) {
+    this.closeSort();
+    this.app.set({ sort: opt.dataset.value || null });
+  }
+
+  wireSort() {
+    this.sortKey.addEventListener('click', () => (this.sortIsOpen ? this.closeSort() : this.openSort()));
+    this.sortKey.addEventListener('keydown', e => {
+      if (['Enter', ' ', 'ArrowDown'].includes(e.key)) { e.preventDefault(); e.stopPropagation(); this.openSort(); }
+    });
+    this.sortMenu.addEventListener('click', e => { const o = e.target.closest('.sort-opt'); if (o) this.pickSort(o); });
+    this.sortMenu.addEventListener('keydown', e => {
+      const i = this.sortOpts.indexOf(document.activeElement);
+      e.stopPropagation();                              // S, Enter: not the page's shortcuts while the menu is open
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const n = this.sortOpts.length, next = (i < 0 ? 0 : i + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
+        this.sortOpts[next].focus();
+      } else if (e.key === 'Home' || e.key === 'End') {
+        e.preventDefault(); this.sortOpts[e.key === 'Home' ? 0 : this.sortOpts.length - 1].focus();
+      } else if ((e.key === 'Enter' || e.key === ' ') && i >= 0) {
+        e.preventDefault(); this.pickSort(this.sortOpts[i]);
+      } else if (e.key === 'Escape') {
+        e.preventDefault(); this.closeSort();
+      } else if (e.key === 'Tab') {
+        this.closeSort(false);
+      }
+    });
+    document.addEventListener('pointerdown', e => {
+      if (this.sortIsOpen && !e.target.closest('.sortbox')) this.closeSort(false);
+    });
+  }
+
+  // Scroll the selected run's row into view, if it is not already (a reload, a shared link, Back).
   revealSelected() {
     const sel = this.app.s.sel;
     if (!sel) return;
     const has = it => it.kind === 'series' ? it.runs.some(r => r.path === sel) : it.run.path === sel;
-    const rows = this.blocks.filter(b => (b.kind === 'cards' ? b.items : b.kind === 'row' ? [b.item] : []).some(has));
-    const b = rows.find(r => (r.kind === 'row' ? r.item : r.items.find(has)).kind !== 'series') || rows[0];
+    const rows = this.blocks.filter(b => b.kind === 'row' && has(b.item));
+    const b = rows.find(r => r.item.kind !== 'series') || rows[0];
     if (!b) return;
     const top = this.scroller.scrollTop, vh = this.scroller.clientHeight;
     if (b.y >= top && b.y + b.h <= top + vh) return;

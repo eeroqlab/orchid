@@ -2,9 +2,9 @@
 // trailing dims, the preview record) from /api/run when a run is selected.
 
 import { getJSON, postJSON } from './api.js';
-import { axisLabel, clock, duration, esc, num, pct, range, size, stamp } from './format.js';
+import { duration, esc, pct, range, size, stamp } from './format.js';
 import { icons } from './icons.js';
-import { drawInto, GRADIENT } from './thumbs.js';
+import { drawInto } from './thumbs.js';
 
 function statusPill(run, w) {
   if (run.status === 'completed') return `<span class="pill">completed</span>`;
@@ -32,20 +32,69 @@ function axisRows(run, detail) {
     `</span><span class="n mono">${a.n}</span></div>`).join('');
 }
 
-function previewNotes(thumb, run) {
-  if (!thumb) return '';
-  const x = thumb.x, y = thumb.y;
-  let out = '';
-  if (x) out += `<div class="pv-x mono"><span>${num(x.min)}</span><span>${esc(x.label)}${x.unit ? ` · ${esc(x.unit)}` : ''}</span><span>${num(x.max)}</span></div>`;
-  out += `<div class="pv-line"><span class="muted">Preview</span> <span class="mono">${esc(thumb.source || '')}${thumb.unit ? ` (${esc(thumb.unit)})` : ''}</span></div>`;
-  if (y) out += `<div class="pv-line mono">↑ ${esc(y.label)} ${num(y.min)} … ${num(y.max)}${y.unit ? ` ${esc(y.unit)}` : ''}</div>`;
-  if (thumb.type === 'map') out += `<div class="cbar"><span class="mono">${num(thumb.min)}</span><span class="bar" style="background:${GRADIENT}"></span><span class="mono">${num(thumb.max)}${thumb.unit ? ` ${esc(thumb.unit)}` : ''}</span></div>`;
-  return out;
+// I3: what the preview shows, as a badge inside it ("current · nA"; a derived preview gives its rule's text) and
+// its data range for the tooltip ("current: -1.29 … 2.96 nA").
+function previewText(rec, thumb) {
+  const src = rec?.source;
+  if (!src || !thumb) return null;
+  const name = String(src.readout || '').split(/ · |, | \(/)[0];
+  const badge = src.rule === 'scalar' ? name + (thumb.unit ? ` · ${thumb.unit}` : '') : src.readout;
+  const span = thumb.min !== null && thumb.min !== undefined ? `${esc(name)}: ${range(thumb.min, thumb.max, thumb.unit)}` : '';
+  return { badge, span };
+}
+
+// I1: "design/data › 2026-12-04/iceox/0001", breakable only after a "/" or the "›": each piece is an inline block
+// (so "2026-12-04" doesn't break at its hyphens), which wraps inside only if it's wider than the pane.
+const seg = text => `<span class="seg">${esc(text)}</span>`;
+const breakable = text => String(text).split('/').map((p, i, all) => seg(i < all.length - 1 ? p + '/' : p)).join('<wbr>');
+
+// I5: Python that opens this run with orchid's open_run (grid order for old snake runs, status and times), naming
+// its readouts and axes.
+const ident = name => { const v = String(name).replace(/\W+/g, '_').replace(/^(\d)/, '_$1'); return v || 'data'; };
+const pyStr = text => /["\n]|\\$/.test(text) ? JSON.stringify(text) : `r"${text}"`;
+export function pythonSnippet(absPath, run, readouts, preview) {
+  const ro = r => {
+    const comp = r.dims.find(d => d.name === 'component' && d.labels);
+    const bits = [r.unit, comp && comp.labels.join('|'), ...r.dims.filter(d => d !== comp).map(d => d.name)].filter(Boolean);
+    return r.name + (bits.length ? ` (${bits.join(', ')})` : '');
+  };
+  const axes = run.kind === 'monitor' ? 'time'
+    : run.axes.map(a => a.ctrls.map(c => `${c.name} (${[c.unit, a.n].filter(v => v !== null && v !== undefined && v !== '').join(', ')})`).join(' = ')).join(', ');
+  const pick = readouts.find(r => r.name === preview) || readouts[0];
+  const comp = pick?.dims.find(d => d.name === 'component' && d.labels);
+  const call = pick ? `run.to_xarray(${JSON.stringify(pick.name)}${comp ? `, component=${JSON.stringify(comp.labels[0])}` : ''})` : '';
+  return [
+    'from orchid.vault import open_run',
+    `run = open_run(${pyStr(absPath)})`,
+    `# readouts: ${readouts.map(ro).join(', ') || '—'}`,
+    `# axes: ${axes || '—'}`,
+    ...(pick ? [`${ident(pick.name)} = ${call}  # xarray.DataArray; ${call.replace('to_xarray', 'read')} gives numpy`] : []),
+    '',
+  ].join('\n');
+}
+
+const MAC = /Mac/.test(navigator.platform || navigator.userAgent);
+const REVEAL = MAC ? 'Reveal in Finder' : /Win/.test(navigator.platform || navigator.userAgent) ? 'Show in Explorer' : 'Show in file manager';
+const COPIED_MS = 1500;
+
+// The async clipboard needs a secure page (https or localhost); a page opened from another machine over http falls back.
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* fall back */ }
+  const ta = Object.assign(document.createElement('textarea'), { value: text });
+  ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
+  const was = document.activeElement;
+  document.body.append(ta); ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch { ok = false; }
+  ta.remove(); was?.focus?.({ preventScroll: true });
+  return ok;
 }
 
 export class Inspector {
   constructor(el, app) {
     this.el = el; this.app = app; this.detail = null; this.detailFor = null; this.loading = null;
+    this.copied = null;                          // the copy key showing its check: "copy" or "python"
+    this.lastPath = null;
   }
 
   async load(path) {
@@ -61,9 +110,15 @@ export class Inspector {
   render() {
     const app = this.app, path = app.s.sel, run = path ? app.byPath.get(path) : null;
     if (!run) {
+      this.lastPath = null;
       this.el.innerHTML = `<div class="pane-body"><div class="well empty">Select a run to see it here.</div></div>`;
       return;
     }
+    // A re-render (poll, preview arriving, copy check) keeps the pane's scroll and the focused key; a new run starts at the top.
+    const same = path === this.lastPath;
+    const top = same ? this.el.querySelector('.pane-body')?.scrollTop || 0 : 0;
+    const fid = this.el.contains(document.activeElement) ? document.activeElement.dataset?.fid : null;
+    if (!same) { this.copied = null; this.lastPath = path; }
     const detail = this.detailFor === path ? this.detail : null;
     if (!detail) this.load(path);
     const rec = app.thumbs.get(path) || detail?.preview || null;
@@ -71,25 +126,32 @@ export class Inspector {
     const thumb = rec?.thumb ? { ...rec.thumb, source: rec.source?.readout } : null;
     const starOn = app.starred.has(path);
     const slice = thumb?.slices?.length ? `<span class="badge dark">${thumb.slices.map(s => `${esc(s.label)} = middle of ${s.n}`).join(', ')}</span>` : '';
+    const pv = previewText(rec, thumb);
     const readouts = (detail?.readouts || run.readouts).map(r => `<div class="ro">
         <div class="ro-head"><span class="mono">${esc(r.name)}</span><span class="muted mono">${esc(r.unit || '')}</span><span class="muted">${esc(r.kind)}</span></div>
         ${r.dims.length ? `<div class="kchips">${r.dims.map(dimChip).join('')}</div>` : ''}</div>`).join('');
     const files = detail ? detail.files.join(', ') : '…';
+    const abs = detail?.abs_path || '';
+    const rootName = app.rootInfo()?.name || '';
+    const done = act => this.copied === act ? icons.check : '';
+    const starTip = starOn ? 'Unstar run' : 'Star run';
     this.el.innerHTML = `<div class="pane-body insp">
-      <div class="crumbs mono">${esc(run.day)} / ${esc(run.fridge)} / ${esc(run.id)} ${statusPill(run, w)}</div>
-      <div class="insp-title"><span class="big mono">${esc(run.id)}</span><span class="pname">${esc(run.name)}</span><span class="muted">${esc(run.kind)}</span></div>
-      <div class="well preview thumb" data-thumb="${esc(path)}">${slice}${thumb ? '' : '<span class="muted wait">preview…</span>'}</div>
-      <div class="pv-notes">${previewNotes(thumb, run)}</div>
+      <div class="insp-head">
+        <div class="crumbs mono">${esc(run.day)} / ${esc(run.fridge)} / ${esc(run.id)} ${statusPill(run, w)}</div>
+        <div class="insp-title"><span class="big mono">${esc(run.id)}</span><span class="pname">${esc(run.name)}</span><span class="muted">${esc(run.kind)}</span></div>
+      </div>
+      <div class="well preview thumb" data-thumb="${esc(path)}" role="img" aria-label="Preview${pv ? `: ${esc(pv.badge)}` : ''}"${pv?.span ? ` title="${pv.span}"` : ''}>${slice}${pv ? `<span class="badge dark ro-badge">${esc(pv.badge)}</span>` : ''}${thumb ? '' : '<span class="muted wait">preview…</span>'}</div>
       <div class="actions">
-        <button type="button" class="key go" data-act="open" data-fid="insp:open">Open in Plot <span class="hint">${icons.enter}</span></button>
-        <button type="button" class="key" data-act="star" data-path="${esc(path)}" data-fid="insp:star" aria-pressed="${starOn}">${starOn ? icons.starFilled : icons.star}${starOn ? 'Starred' : 'Star'}</button>
-        <button type="button" class="key" data-act="copy" data-fid="insp:copy">${icons.copy}Copy path</button>
-        ${detail && detail.can_reveal ? `<button type="button" class="key" data-act="reveal" data-fid="insp:reveal">${icons.reveal}Reveal folder</button>` : ''}
+        <button type="button" class="key go" data-act="open" data-fid="insp:open" title="Open in Plot (Enter)">${icons.plot}<span>Open in Plot</span></button>
+        <button type="button" class="key icon" data-act="star" data-path="${esc(path)}" data-fid="insp:star" aria-pressed="${starOn}" title="${starTip}" aria-label="${starTip}">${starOn ? icons.starFilled : icons.star}</button>
+        <button type="button" class="key icon" data-act="copy" data-fid="insp:copy" title="Copy path" aria-label="Copy path">${done('copy') || icons.copy}</button>
+        <button type="button" class="key icon" data-act="python" data-fid="insp:python" title="Copy Python to open this run" aria-label="Copy Python to open this run"${detail ? '' : ' disabled'}>${done('python') || icons.code}</button>
+        ${detail && detail.can_reveal ? `<button type="button" class="key icon" data-act="reveal" data-fid="insp:reveal" title="${REVEAL}" aria-label="${REVEAL}">${icons.reveal}</button>` : ''}
       </div>
       <h2 class="label">Grid</h2><div class="kvs">${axisRows(run, detail)}</div>
-      <h2 class="label">Readouts · recorded together</h2><div class="ros">${readouts}</div>
+      <h2 class="label">Readouts</h2><div class="ros">${readouts}</div>
       <h2 class="label">Run</h2><div class="kvs">
-        <div class="kv"><span class="k">path</span><span class="v mono wrap">${esc(detail?.abs_path || run.path)}</span></div>
+        <div class="kv"><span class="k">path</span><span class="v mono path"${abs ? ` title="${esc(abs)}"` : ''}><span>${rootName ? `${breakable(rootName)} ${seg('›')}<wbr> ` : ''}${breakable(run.path)}</span></span></div>
         <div class="kv"><span class="k">fridge</span><span class="v">${esc(run.fridge)}</span></div>
         <div class="kv"><span class="k">sample · operator</span><span class="v">${esc(run.sample || '—')} · ${esc(run.operator || '—')}</span></div>
         <div class="kv"><span class="k">started</span><span class="v mono">${stamp(run.started)}</span></div>
@@ -98,6 +160,8 @@ export class Inspector {
         <div class="kv"><span class="k">write mode</span><span class="v mono">${esc(run.settings?.write_mode || (run.kind === 'monitor' ? 'streaming' : '—'))}</span></div>
         <div class="kv"><span class="k">files</span><span class="v mono wrap">${esc(files)}</span></div>
       </div></div>`;
+    if (top) this.el.querySelector('.pane-body').scrollTop = top;
+    if (fid) this.el.querySelector(`[data-fid="${CSS.escape(fid)}"]`)?.focus({ preventScroll: true });
     const well = this.el.querySelector('.preview');
     drawInto(well, thumb, w);
     if (!rec) app.thumbs.want([path, ...app.thumbs._want]);
@@ -107,10 +171,16 @@ export class Inspector {
     const path = app.s.sel;
     if (!path) return;
     if (act === 'open') app.open(path);
-    else if (act === 'copy') {
-      const text = this.detail?.abs_path || path;
-      try { await navigator.clipboard.writeText(text); app.toast('Path copied'); }
-      catch { app.toast(text); }
+    else if (act === 'copy' || act === 'python') {
+      const d = this.detailFor === path ? this.detail : null;
+      if (!d) return;
+      const preview = String(app.thumbs.get(path)?.source?.readout || '').split(/ · |, | \(/)[0];
+      const text = act === 'copy' ? d.abs_path : pythonSnippet(d.abs_path, app.byPath.get(path) || d, d.readouts, preview);
+      if (!await copyText(text)) { app.toast("Couldn't copy: the browser blocked the clipboard"); return; }
+      app.toast('Copied');
+      this.copied = act; this.render();
+      clearTimeout(this._copiedTimer);
+      this._copiedTimer = setTimeout(() => { this.copied = null; this.render(); }, COPIED_MS);
     } else if (act === 'reveal') {
       try { await postJSON('/api/reveal', { root: app.root, path }); } catch { app.toast('Could not reveal the folder'); }
     }

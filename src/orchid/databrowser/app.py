@@ -11,7 +11,7 @@ and thumbnails requested only for what is on screen. Routes:
   when nothing changed since version ``v``), and ``state``: ``ok``, ``scanning``, ``empty`` or ``missing``
 - ``GET /api/run?root=&path=`` the inspector's details for one run
 - ``POST /api/thumbs`` ``{"root", "paths"}``: ready thumbnails now, the rest queued in view order
-- ``GET|POST /api/stars``, ``GET|POST /api/prefs``, ``POST /api/reveal``
+- ``GET|POST /api/stars``, ``POST /api/reveal``
 
 ``root`` is a root's id (``r`` + 7 hex digits); a plain number is read as a position, for links made before ids.
 Adding, checking and removing roots answer only to this machine, addressed as ``127.0.0.1`` or ``localhost``,
@@ -281,13 +281,6 @@ def create_app(roots: list[str | Path] = (), *, store: Store | None = None, work
             idx = index_for(request.args.get("root", 0))
             entries = store.starred(idx.root)
         return jsonify([e["path"] for e in entries])
-
-    @app.route("/api/prefs", methods=["GET", "POST"])
-    def api_prefs():
-        if request.method == "POST":
-            body = request.get_json(silent=True) or {}
-            return jsonify(store.set_prefs(view=body.get("view")))
-        return jsonify(store.prefs())
 
     @app.post("/api/reveal")
     def api_reveal():

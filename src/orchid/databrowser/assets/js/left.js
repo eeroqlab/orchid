@@ -26,15 +26,17 @@ export function buildLeft(el) {
 }
 
 // R2: icon, parent/folder name, then the status dot (NAS only) and the kind; × to forget the root.
+// An unmounted share says "offline" here (B1: "not mounted" cut the name at 236 px); the tooltip says why.
 function rootRow(r, open) {
   const nas = r.kind === 'nas', off = nas && !r.reachable;
-  const kind = nas ? (r.reachable ? 'NAS' : 'not mounted') : 'local';
+  const kind = nas ? (r.reachable ? 'NAS' : 'offline') : 'local';
+  const tip = esc(r.path) + (off ? '&#10;Not mounted' : '');
   const dot = nas ? `<span class="dot ${r.reachable ? 'ok' : 'off'}" aria-hidden="true"></span>` : '';
   return `<div class="root-row ${open ? 'open' : ''} ${off ? 'off' : ''}">` +
     row(`root:${r.id}`, open ? 'sunken' : '',
       `${nas ? icons.server : icons.drive}<span class="tr-name mono">${esc(r.name)}</span>` +
       `<span class="tr-kind">${dot}<span class="tr-sub">${kind}</span></span>`,
-      `data-act="root" data-root="${esc(r.id)}" aria-pressed="${open}" title="${esc(r.path)}" ` +
+      `data-act="root" data-root="${esc(r.id)}" aria-pressed="${open}" title="${tip}" ` +
       `aria-label="${esc(r.name)}, ${kind}" aria-keyshortcuts="Delete"`) +
     `<button type="button" class="root-x" data-act="forget" data-root="${esc(r.id)}" data-fid="forget:${esc(r.id)}" ` +
     `title="Forget this root. The folder is not touched." aria-label="Forget ${esc(r.name)}">${icons.x}</button></div>`;
@@ -86,11 +88,13 @@ export function renderLeft(parts, app) {
   const watch = state === 'missing'
     ? `<span class="dot off"></span><p><span class="mono">${name}</span> doesn't answer. Checking again every few seconds.</p>`
     : `<span class="dot ok pulse"></span><p>Watching <span class="mono">${name}</span>. New runs appear as they start; a run with no <span class="mono">status</span> yet shows as <b>running</b>.</p>`;
-  parts.rest.innerHTML = `
-      <h2 class="label">Quick access</h2><div class="tree">${quick}</div>
+  // B2: Days, Type and Status only while the open root lists runs (not offline, missing, empty or still at 0).
+  const filters = runs.length ? `
       <h2 class="label">Days</h2><div class="tree">${days}</div>
       <h2 class="label">Type</h2><div class="chips">${types}</div>
-      <h2 class="label">Status</h2><div class="chips">${statuses}</div>
+      <h2 class="label">Status</h2><div class="chips">${statuses}</div>` : '';
+  parts.rest.innerHTML = `
+      <h2 class="label">Quick access</h2><div class="tree">${quick}</div>${filters}
       <div class="watch well">${watch}${note}</div>`;
 }
 
