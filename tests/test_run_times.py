@@ -185,3 +185,54 @@ class TestReadingBack:
     def test_an_old_run_has_none(self):
         run = open_run(EXAMPLE)
         assert run.started is None and run.finished is None and run.duration is None and run.fridge is None
+
+
+class TestPointsWritten:
+    """A sweep records how many points it measured and saved (``points_written``), so a browser can show a stopped
+    run's progress without reading its data."""
+
+    def test_completed(self, tmp_path):
+        path = ExperimentRunner().run(sweep(make_bench(tmp_path), n=5), save_plot=False)
+        assert files(path)[1]["points_written"] == 5
+
+    def test_stopped(self, tmp_path):
+        runner = ExperimentRunner()
+
+        def stop(index):
+            if index[0] == 1:
+                runner.stop()
+
+        path = runner.run(sweep(make_bench(tmp_path), n=5, after_point=stop), save_plot=False)
+        procedure, meta = files(path)
+        assert meta["points_written"] == 2 and procedure["total_points"] == 5
+
+    def test_error(self, tmp_path):
+        with pytest.raises(RuntimeError):
+            ExperimentRunner().run(sweep(make_bench(tmp_path, fail_after=3), n=5), save_plot=False)
+        (path,) = [p for p in tmp_path.iterdir() if p.is_dir()]
+        assert files(path)[1]["points_written"] == 3
+
+    def test_interrupted(self, tmp_path):
+        def interrupt(index):
+            if index[0] == 2:
+                raise KeyboardInterrupt
+
+        path = ExperimentRunner().run(sweep(make_bench(tmp_path), n=5, after_point=interrupt), save_plot=False)
+        assert files(path)[1]["points_written"] == 2
+
+    @pytest.mark.parametrize("mode", ["sweepwise", "all"])
+    def test_buffered_modes_count_the_same(self, tmp_path, mode):
+        from orchid import WriteMode
+        runner = ExperimentRunner()
+
+        def stop(index):
+            if index[0] == 2:
+                runner.stop()
+
+        path = runner.run(sweep(make_bench(tmp_path), n=5, after_point=stop, write_mode=WriteMode(mode)), save_plot=False)
+        assert files(path)[1]["points_written"] == 3
+
+    def test_monitors_keep_their_count(self, tmp_path):
+        proc = MonitorProcedure(name="m", bench=make_bench(tmp_path), readouts=["s"], interval=0.01, duration=0.05)
+        meta = files(ExperimentRunner().run_monitor(proc, save_plot=False))[1]
+        assert "points_written" not in meta and meta["count"] >= 1

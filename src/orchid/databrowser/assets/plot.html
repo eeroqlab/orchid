@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orchid · Plot</title>
+<link rel="stylesheet" href="/assets/databrowser.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-left">
+    <a class="mark" href="/" aria-label="Orchid, Browse"><span class="mark-dot"></span>Orchid</a>
+    <nav class="crumbs-top" id="crumbs" aria-label="Where you are"><span>Data</span></nav>
+  </div>
+  <nav class="tabs well" aria-label="Screens">
+    <a class="tab" id="tab-browse" href="/">Browse</a>
+    <a class="tab on" href="#" aria-current="page">Plot</a>
+    <span class="tab off" aria-disabled="true" title="Process comes later">Process</span>
+  </nav>
+  <div class="search well" title="Search comes later" aria-disabled="true"><span>Search</span><kbd class="mono">⌘K</kbd></div>
+</header>
+<main class="panes">
+  <section class="pane placeholder">
+    <div class="pane-body">
+      <p class="label">Plot workspace</p>
+      <h1 class="big mono" id="run">—</h1>
+      <p>The plot workspace comes with the next brief. This page is where <b>Open in Plot</b> leads until then.</p>
+      <p><a class="key go" id="back" href="/">Back to Browse</a></p>
+    </div>
+  </section>
+</main>
+<script type="module">
+  const p = new URLSearchParams(location.search), run = p.get('run');
+  if (run) {
+    document.getElementById('run').textContent = run;
+    const parts = run.split('/');
+    document.getElementById('crumbs').innerHTML = ['Data', ...parts].map(t => `<span class="mono">${t.replace(/[<>&]/g, '')}</span>`).join('<span class="sep">/</span>');
+  }
+  // Back to the Browse view as it was (its state lives in the URL hash).
+  const back = e => { if (history.length > 1 && document.referrer.startsWith(location.origin)) { e.preventDefault(); history.back(); } };
+  document.getElementById('back').addEventListener('click', back);
+  document.getElementById('tab-browse').addEventListener('click', back);
+</script>
+</body>
+</html>

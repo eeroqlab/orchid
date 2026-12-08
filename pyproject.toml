@@ -33,12 +33,14 @@ dependencies = [
 
 [project.scripts]
 orchid-viewer = "orchid.viewer.cli:main"
+orchid-data = "orchid.databrowser.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-orchid = ["assets/*.css", "assets/*.js", "assets/fonts/*"]
+orchid = ["assets/*.css", "assets/*.js", "assets/fonts/*", "databrowser/assets/*.html", "databrowser/assets/*.css",
+          "databrowser/assets/js/*.js", "databrowser/assets/fonts/*"]
 
 [tool.setuptools_scm]
 version_file = "src/orchid/_version.py"

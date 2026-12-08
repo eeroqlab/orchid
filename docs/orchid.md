@@ -895,7 +895,10 @@ started: '2026-12-06T14:02:11+01:00'    # local time with its UTC offset, to the
 finished: '2026-12-06T14:07:43+01:00'
 duration_s: 332.418                      # measured by the runner
 status: completed
+points_written: 41                       # sweeps: grid points measured; monitors record count instead
 ```
+
+`points_written` against `total_points` in `procedure.yaml` says how far a stopped or failed sweep got; the [Data Viewer](#data-viewer-orchid-data) shows it as "stopped · 20%". Runs from before it was recorded don't have it.
 
 `open_run(path)` reads them back as `run.started` and `run.finished` (timezone-aware `datetime`s), `run.duration` (seconds) and `run.fridge`. A run that never recorded its end has `started` from `procedure.yaml` and `finished = None`; runs from before these were recorded have `None` for all four. (The vault's own `date` attribute is when its metadata was last written, which is the end of the run, not its start.)
 
@@ -3721,6 +3724,38 @@ A web page (default `http://127.0.0.1:8054`) that follows the runs of a bench th
 | `heatmap` | the value against `x` and `y` | two dimensions that do not move together | x, y |
 
 A panel is `PanelSpec(id, kind, title, readout, x=None, y=None, component=None, index_axes=(), slices={}, window=None, colormap=None, reverse=False, centre=False, waterfall=False, spacing=None)`. `x` and `y` are dimension ids: `axis:<controller>`, `dim:<name>` (the readout's own dimension; `dim:#<position>` without a name), `stack:<outer>,<inner>` (two sweep axes joined) or `time`. `component` is required for a readout with a `"component"` dimension and refused otherwise. `slices` pins sliders by the same ids (a sweep axis by the first controller on its dimension). `window` (seconds) needs time on an axis; time cannot be an index. `colormap` (one of `COLORMAPS`: Viridis, Cividis, Inferno, Magma, Plasma, Greys, RdBu, Balance, Twilight; None for the theme's scale), `reverse` apply to heatmaps and multi-line plots (the lines' colours), `centre` to heatmaps only; `waterfall` and `spacing` (a positive number in the readout's unit, None for automatic; needs `waterfall`) to multi-line plots only; an unknown name in a saved layout falls back to the theme's scale. A saved layout entry has these fields (format version 2); layouts of the earlier plot types (version 1, `axes` and `layer`) are translated on load.
+
+### Data Viewer (orchid-data)
+
+```bash
+orchid-data [ROOT ...] [--port PORT] [--workers N] [--no-browser] [--quiet]
+python -m orchid.databrowser ...       # the same, without the installed command
+```
+
+A web page (default `http://127.0.0.1:8055`) for finding saved runs: the **Browse** screen. Point it at one or more data roots laid out as `<root>/<date>/<fridge>/<run_id>/` (runs one or two levels down also list). It is a separate app from the live viewer and doesn't need a bench.
+
+- **Data roots:** the page remembers its roots. Add one with **Add root…** (the last row of the list): paste a folder path (quotes from Finder or Explorer's "Copy as path", `~`, `file://` and a trailing slash are fine) and the page says what it found ("local · 3 days, 19 runs found"), or why it can't be added (no folder there, no permission, already a root, inside or around a root you have, a network share that didn't answer within 2 s). Remove one with the `×` on its row (or Delete when the row has focus): that only forgets it, the folder and its thumbnails are left alone, its stars come back if it's added again, and **Undo** in the toast puts it back for 8 s. Each root shows as `parent/folder` (more levels if two read the same) with `local` or `NAS`; a NAS root that isn't mounted says so (grey dot, "not mounted") and comes back by itself once it is. `ROOT`s on the command line are added to the remembered ones, never replace them; with none at all the page opens on "Add a data root". Adding and removing work only from the machine the App runs on.
+- **Left:** the data roots, **Starred**, the days (newest first, with counts; a selected day shows its fridges), and Type and Status chips with counts.
+- **Center:** the runs of the day (or all days) in sections per day and fridge. Up to 10 runs show as cards with thumbnails, more as a list; the toggle overrides that and is remembered. Back-to-back runs with the same procedure and grid fold into one series (`cube × 2`) that opens to show its runs. Stopped and failed runs show how much was written.
+- **Right:** the selected run: preview, grid, readouts, run details, and **Open in Plot** (a placeholder page for now), Star, Copy path, Reveal folder.
+- The URL holds the view (day, fridge, filters, selection, open series), so a link or a reload comes back to the same place. Keys: Tab to move, Enter to open in Plot, S to star.
+
+Listing reads only `procedure.yaml`, `metadata.yaml` and `vault.zarr/zarr.json` of each run. New runs appear within a few seconds; a run with no `status` yet shows as running. Thumbnails are computed in the background for the runs on screen only, from strided reads of one readout, and cached next to the run.
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--port` | `8055` | Port of the page |
+| `--workers` | `2` | Threads that compute thumbnails |
+| `--no-browser` | off | Do not open the page |
+| `--quiet` | off | Log warnings only (the thumbnail queue logs at INFO otherwise, logger `orchid.databrowser.thumbs`) |
+
+| File | Written by | Content |
+|------|-----------|---------|
+| `<run>/.orchid/preview.json` | the Data Viewer | The run's cached thumbnail, recomputed when `zarr.json` or `metadata.yaml` changes; also where a chosen preview is kept. A read-only folder keeps it in memory instead. |
+| `$ORCHID_HOME/databrowser/starred.json` | the Data Viewer | Your starred runs, per root |
+| `$ORCHID_HOME/databrowser/prefs.json` | the Data Viewer | Cards / list / auto, and the data roots in order, each `{"id", "path", "label", "kind"}`: `kind` is `local` or `nas`, decided when the root is added (the mount table on macOS and Linux; a `\\server\share` path or a mapped network drive on Windows) and kept, so an unmounted share still shows as NAS. `id` comes from the path and names the root in the page's URL. Older files with plain paths are read and rewritten in this form. |
+
+From Python: `orchid.databrowser.create_app(roots)` returns the Flask app (`roots` are added to the remembered ones).
 
 ### LiveClient
 

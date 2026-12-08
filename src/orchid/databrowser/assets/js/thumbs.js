@@ -1,0 +1,112 @@
+// Thumbnails: drawing them (maps on a canvas through one colour table, lines as SVG paths) and asking the
+// server for the ones on screen.
+
+import { postJSON } from './api.js';
+
+// The light -> orange -> dark scale for 0..99, and the colour of unwritten cells (-1).
+const STOPS = ['#FBF6EF', '#F7C9A2', '#F4511E', '#8A2410', '#1E1413'];
+const UNWRITTEN = '#D6D6D1';
+const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+export const TABLE = (() => {
+  const stops = STOPS.map(rgb), out = new Uint32Array(101);
+  for (let v = 0; v < 100; v++) {
+    const t = v / 99 * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(t)), f = t - i;
+    const [r, g, b] = stops[i].map((c, k) => Math.round(c + (stops[i + 1][k] - c) * f));
+    out[v] = 0xff000000 | (b << 16) | (g << 8) | r;                    // little-endian RGBA in one word
+  }
+  const [r, g, b] = rgb(UNWRITTEN);
+  out[100] = 0xff000000 | (b << 16) | (g << 8) | r;
+  return out;
+})();
+export const GRADIENT = `linear-gradient(90deg, ${STOPS.join(', ')})`;
+
+// A map as a canvas at its own size (rows x cols); the outer axis increases upward, so row 0 is drawn at the bottom.
+export function mapCanvas(v) {
+  const rows = v.length, cols = rows ? v[0].length : 0;
+  const cv = document.createElement('canvas');
+  cv.width = Math.max(1, cols); cv.height = Math.max(1, rows);
+  cv.className = 'thumb-map';
+  if (!rows || !cols) return cv;
+  const g = cv.getContext('2d'), img = g.createImageData(cols, rows), px = new Uint32Array(img.data.buffer);
+  for (let y = 0; y < rows; y++) {
+    const row = v[rows - 1 - y], o = y * cols;
+    for (let x = 0; x < cols; x++) { const c = row[x]; px[o + x] = TABLE[c < 0 ? 100 : c]; }
+  }
+  g.putImageData(img, 0, 0);
+  return cv;
+}
+
+// A line as an SVG path, broken at unwritten points.
+export function lineSvg(v) {
+  const n = v.length, x = i => (n > 1 ? i / (n - 1) * 1000 : 500).toFixed(1), y = c => (92 - c * 0.84).toFixed(1);
+  let d = '', pen = false, lone = [];
+  for (let i = 0; i < n; i++) {
+    if (v[i] < 0) { pen = false; continue; }
+    const next = i + 1 < n && v[i + 1] >= 0;
+    if (!pen && !next) lone.push(i);
+    d += `${pen ? 'L' : 'M'}${x(i)} ${y(v[i])}`;
+    pen = true;
+  }
+  const dots = lone.map(i => `<circle cx="${x(i)}" cy="${y(v[i])}" r="1.2" vector-effect="non-scaling-stroke"/>`).join('');
+  return `<svg class="thumb-line" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">` +
+    `<path d="${d}" vector-effect="non-scaling-stroke"/>${dots}</svg>`;
+}
+
+// Fill a well element with a thumbnail; `written` (0..1) hatches the unwritten part of a line.
+export function drawInto(well, thumb, written) {
+  well.querySelectorAll('.thumb-map, .thumb-line, .thumb-hatch').forEach(n => n.remove());
+  if (!thumb || !thumb.v) return;
+  if (thumb.type === 'map') well.prepend(mapCanvas(thumb.v));
+  else {
+    well.insertAdjacentHTML('afterbegin', lineSvg(thumb.v));
+    if (written !== null && written !== undefined && written < 1) {
+      const hatch = document.createElement('div');
+      hatch.className = 'thumb-hatch';
+      hatch.style.left = `${(written * 100).toFixed(2)}%`;
+      well.querySelector('.thumb-line').after(hatch);
+    }
+  }
+}
+
+// ── asking for them ──────────────────────────────────────────────────
+
+// Holds the records that came back and asks for the missing ones on screen, in view order.
+export class ThumbStore {
+  constructor(onArrive) {
+    this.records = new Map();                    // run path -> {source, thumb, written, size, status, at}
+    this.onArrive = onArrive;
+    this.root = 0;
+    this._timer = null;
+    this._want = [];
+    this.requests = 0;
+  }
+  reset(root) { this.root = root; this.records.clear(); this._want = []; }
+  get(path) { return this.records.get(path); }
+  // Forget records of runs still going, so the next look asks again (the server keeps its own 10 s rule).
+  expireRunning(runsByPath) {
+    const now = Date.now();
+    for (const [path, rec] of this.records) {
+      const run = runsByPath.get(path);
+      if (run && run.status === 'running' && now - rec.at > 10000) this.records.delete(path);
+    }
+  }
+  want(paths) {
+    this._want = paths;
+    const missing = paths.filter(p => !this.records.has(p));
+    if (!missing.length) return;
+    clearTimeout(this._timer);
+    this._timer = setTimeout(() => this._ask(), 80);
+  }
+  async _ask() {
+    const missing = this._want.filter(p => !this.records.has(p));
+    if (!missing.length) return;
+    this.requests++;
+    let res;
+    try { res = await postJSON('/api/thumbs', { root: this.root, paths: missing }); }
+    catch { this._timer = setTimeout(() => this._ask(), 2000); return; }
+    const arrived = [];
+    for (const [path, rec] of Object.entries(res.ready || {})) { this.records.set(path, { ...rec, at: Date.now() }); arrived.push(path); }
+    if (arrived.length) this.onArrive(arrived);
+    if ((res.pending || []).length) { clearTimeout(this._timer); this._timer = setTimeout(() => this._ask(), 500); }
+  }
+}

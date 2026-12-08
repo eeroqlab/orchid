@@ -261,6 +261,13 @@ class WriteStrategy(abc.ABC):
         self._current_indices: dict[int, int] = {}
         self._current_reversed_map: dict[int, bool] = {}
         self.given: dict = {}          # readout -> value to save instead of reading it (runner.record)
+        self.points_done = 0           # points measured so far (saved with the run as points_written)
+
+    def _point_done(self) -> None:
+        """Count one measured point and move the progress bar."""
+        self.points_done += 1
+        if self.pbar:
+            self.pbar.update(1)
 
     def _check_stop(self) -> None:
         """Raise _StopRequested if runner.stop() was called."""
@@ -443,8 +450,7 @@ class WriteStrategy(abc.ABC):
             buffers[rname][self._pos(index)] = data[rname]
 
         await _acall_hook(self.proc.after_point, index)
-        if self.pbar:
-            self.pbar.update(1)
+        self._point_done()
 
     def _notify_plotter_point(self, index, data):
         """Notify the plotter after a single measurement point."""
@@ -505,8 +511,7 @@ class PointwiseStrategy(WriteStrategy):
             self._notify_plotter_point(pos, data)
 
             await _acall_hook(self.proc.after_point, index)
-            if self.pbar:
-                self.pbar.update(1)
+            self._point_done()
             self._check_stop()
             return
 
@@ -558,8 +563,7 @@ class SweepwiseStrategy(WriteStrategy):
                 self._notify_plotter_point(pos, point_data)
 
                 await _acall_hook(self.proc.after_point, full_index)
-                if self.pbar:
-                    self.pbar.update(1)
+                self._point_done()
                 self._check_stop()
         except BaseException:
             if measured:  # Stop, an error or Ctrl+C: keep the points measured in this row
@@ -629,8 +633,7 @@ class PlanewiseStrategy(WriteStrategy):
                     self._notify_plotter_point(pos, point_data)
 
                     await _acall_hook(self.proc.after_point, full_index)
-                    if self.pbar:
-                        self.pbar.update(1)
+                    self._point_done()
                     self._check_stop()
 
                 # Notify plotter after each completed row
@@ -680,8 +683,7 @@ class AllStrategy(WriteStrategy):
             self._notify_plotter_point(pos, point_data)
 
             await _acall_hook(self.proc.after_point, index)
-            if self.pbar:
-                self.pbar.update(1)
+            self._point_done()
             self._check_stop()
             return
 
@@ -736,15 +738,18 @@ def _started_entries(bench, start: tuple[datetime, float]) -> dict:
     return {"started": _iso(start[0]), "fridge": bench.fridge}
 
 
-def _run_metadata(proc, status: str, start: tuple[datetime, float]) -> dict:
+def _run_metadata(proc, status: str, start: tuple[datetime, float], points: int | None = None) -> dict:
     """metadata.yaml when a run ends: the bench's and the procedure's metadata, the fridge, when it started and
-    finished, how long it took (seconds) and how it ended. A fridge given only in the metadata is kept."""
+    finished, how long it took (seconds), how it ended, and for a sweep how many points it measured and saved
+    (``points_written``, out of procedure.yaml's ``total_points``). A fridge given only in the metadata is kept."""
     meta = {**proc.bench.metadata, **proc.metadata}
     if proc.bench.fridge is not None or "fridge" not in meta:
         meta["fridge"] = proc.bench.fridge
     started, stamp = start
     meta.update(started=_iso(started), finished=_iso(datetime.now().astimezone()),
                 duration_s=round(time.monotonic() - stamp, 3), status=status)
+    if points is not None:
+        meta["points_written"] = int(points)
     return meta
 
 
@@ -868,7 +873,8 @@ class ExperimentRunner:
         if s["pbar"]:
             s["pbar"].close()
         if s["writer"] and s["data_dir"]:
-            meta = _run_metadata(s["proc"], "interrupted", s.get("start") or _run_start(s["proc"].bench))
+            meta = _run_metadata(s["proc"], "interrupted", s.get("start") or _run_start(s["proc"].bench),
+                                 getattr(s.get("strategy"), "points_done", None))
             try:
                 s["writer"].overwrite = True
                 s["writer"].write_metadata(meta=meta)
@@ -1009,6 +1015,8 @@ class ExperimentRunner:
         strategy = strategy_cls(proc, writer, pbar, plotter,
                                 stop_event=self._sweep_stop)
         strategy.given = given or {}
+        if hasattr(self, "_run_state"):
+            self._run_state["strategy"] = strategy
 
         stopped_early = False
         try:
@@ -1020,7 +1028,7 @@ class ExperimentRunner:
             raise
         except Exception:
             if not no_save:
-                meta = _run_metadata(proc, "error", start)
+                meta = _run_metadata(proc, "error", start, strategy.points_done)
                 writer.overwrite = True
                 writer.write_metadata(meta=meta)
             if pbar:
@@ -1032,7 +1040,7 @@ class ExperimentRunner:
 
         status = "stopped" if stopped_early else "completed"
         if not no_save:
-            meta = _run_metadata(proc, status, start)
+            meta = _run_metadata(proc, status, start, strategy.points_done)
             writer.overwrite = True
             writer.write_metadata(meta=meta)
         _end(plotter, status)

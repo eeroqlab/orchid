@@ -778,3 +778,47 @@ Layouts saved before are translated when loaded.
     duration (s), fridge; started falls back to procedure.yaml, and older runs give None. runner.py (_run_start,
     _run_metadata, which also replaces the metadata dict built in four places), bench.py, vault.py,
     tests/test_run_times.py, docs/orchid.md.
+56. runner: a sweep records how many grid points it measured. However it ends (completed, stopped, error,
+    interrupted), metadata.yaml gets points_written, so points_written / total_points says how far a stopped or
+    failed run got without reading its data (sweepwise and every write mode; monitors keep count). The write
+    strategy counts each point (WriteStrategy.points_done, _point_done, which also moves the progress bar);
+    _run_metadata takes it. runner.py, tests/test_run_times.py (TestPointsWritten), docs/orchid.md.
+57. Data Viewer, Browse screen: a new app, orchid-data ROOT... (python -m orchid.databrowser; port 8055), for
+    finding saved runs laid out as <root>/<date>/<fridge>/<run_id>/. Flask serves JSON routes and a page drawn by
+    plain JS modules (no build step, no Dash); the live viewer and DashPlotter.browse() are unchanged. Left: data
+    roots, Starred, the day -> fridge tree, type and status chips with counts. Center: sections per day and
+    fridge, cards with thumbnails up to 10 runs and a list above (the toggle overrides and is remembered),
+    back-to-back repeats folded into a series that opens, stopped and error runs hatched with their written
+    percentage, and a virtualised layout that keeps a day of 500 runs smooth. Right: the selected run's preview,
+    grid, readouts and details, with Open in Plot (a placeholder page), Star, Copy path and Reveal folder. The view
+    lives in the URL hash; a reload or link scrolls to the selected run. Listing reads only procedure.yaml,
+    metadata.yaml and vault.zarr/zarr.json, cached per run by mtime; new runs appear by polling. Thumbnails follow
+    the design brief's rules (saved spec, first scalar, component minimum, frame, trace), are computed from
+    strided reads for the runs on screen only, by a queue each request replaces, and are cached in
+    <run>/.orchid/preview.json (in memory for read-only folders). Stars and the view choice are per person, in
+    $ORCHID_HOME/databrowser/. Geist and Geist Mono are bundled with their licence. src/orchid/databrowser/
+    (index.py, thumbs.py, store.py, app.py, cli.py, assets/), pyproject.toml (orchid-data, package data),
+    tests/test_databrowser_index.py, test_databrowser_thumbs.py, test_databrowser_app.py, docs/orchid.md.
+58. Data Viewer, data roots (polish-02) and one sunken row in the day tree (polish-01 reply). Roots are added on
+    the page by pasting a folder path ("Add root…", checked on the server ~300 ms after typing and on paste: runs
+    and days found, or no folder / no permission / already a root / inside or containing a root / no answer
+    within 2 s) and removed with the row's x or Delete (prefs.json only; stars and thumbnails stay), with an
+    8 s Undo that puts the root back in place with its id. prefs.json keeps roots as {id, path, label, kind}, the
+    kind (local or nas) decided when added and kept, so an unmounted share still shows NAS with a grey dot; older
+    plain-path files are migrated. Each root has its own index (first scan in the background, shown as
+    "Scanning... N runs") and thumbnail queue, created and closed as roots come and go; the URL names a root by
+    id (old position links still work). Names are parent/folder, with more levels on clashes. The center shows
+    not mounted, folder gone (Forget this root), scanning, no runs yet and "Add a data root". orchid-data adds
+    its ROOTs to the remembered ones and starts with none. Check, add and remove answer only to this machine
+    addressed as 127.0.0.1/localhost, JSON POST only; nothing lists folders. With a fridge picked only the fridge
+    row is sunken; its day stays open, flat. src/orchid/databrowser/ (roots.py new; app.py, cli.py, index.py,
+    store.py, thumbs.py; assets/js/addroot.js new, main.js, left.js, center.js, icons.js; databrowser.css),
+    tests/test_databrowser_roots.py (new), test_databrowser_app.py, docs/orchid.md.
+59. Data Viewer roots: the path-shape code uses pathlib's pure paths instead of regexes and string slicing
+    (PureWindowsPath follows Windows rules on any system, so the Mac tests run the code a Windows PC runs):
+    trailing slashes and C:\ / \\server\share\ kept whole in clean_path, is_absolute, the drive in detect_kind,
+    the mount point in is_network, the parts of a name (a share's server and share count, a drive letter
+    doesn't), and already / inside / contains via is_relative_to (no case on Windows, other drives never
+    overlap). os.path stays for ~, resolving real paths (abspath on Windows, so Z:\ isn't turned into
+    \\server\share) and the scan. No change in behaviour. src/orchid/databrowser/roots.py,
+    tests/test_databrowser_roots.py (Windows overlap and share names).
