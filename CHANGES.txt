@@ -858,3 +858,141 @@ Layouts saved before are translated when loaded.
     header pinned at the top, and keeps its scroll and focus when it re-renders. Screenshot 01 retaken.
     src/orchid/databrowser/assets/ (js/inspector.js, js/icons.js, databrowser.css),
     tests/test_snake_scan.py (to_xarray on old snake runs), docs/orchid.md.
+63. Data Viewer, Plot 1D workspace (brief plot-1d, Q003). "Open in Plot" now opens the real Plot screen for runs
+    with one sweep axis and monitors (2+ axes: "2D workspace coming"). Left: plots you define (any single-value
+    quantity against any other, x can be a readout, components as readout.label), rows "Plot N" with a
+    subtitle and a ⋯ menu (Edit, Duplicate, Move up/down, Remove), and the add/edit form (Plot type with only
+    Line enabled in 1D, Readout, Component, X axis with index toggle and swap, 8 colour swatches, Draw as);
+    trace/image readouts greyed "trace · in 2D". Center: run ID, Live badge and hatching while written (1 s
+    polling, a data version answers "unchanged"), Hover (H), nine layouts in a 3 x 3 menu, Reset zoom, Export
+    (one PNG/SVG of all plots, CSV), Copy Python; Plotly.js from the installed plotly package (offline,
+    /vendor/plotly.min.js) with our own HTML layer for the shared cursor point, chips and hatching; axis labels
+    follow the processing; linked x zoom per x quantity. Right: processing per readout (entangled, applied
+    along the sweep axis, also on x) or per plot (its y against its x), steps Smooth, Subtract background,
+    Derivative, Normalize, Offset / scale with the components.md slider, Show raw, Measurements (peak or dip,
+    FWHM, baseline, Δ vs raw, copy as TSV), and "Use selected plot" writing preview.json spec (Browse draws
+    the thumbnail from it, steps included). State in the URL hash, Ctrl+Z undo, Esc back. Processing is Python
+    only, in the new public module orchid.databrowser.process; arrays travel as one binary Float32 body.
+    New routes /api/plot/run, /api/plot/data, /api/plot/python, /api/plot/preview. Screenshots in
+    docs/design/briefs/plot-1d/screenshots/. src/orchid/databrowser/ (process.py, plotdata.py new; app.py,
+    thumbs.py; assets/plot.html, js/plot/ new, js/menu.js, slider.js, clip.js new, js/icons.js, inspector.js
+    (shared copy helper), databrowser.css), tests/test_databrowser_process.py, tests/test_databrowser_plot.py,
+    tests/test_databrowser_app.py, docs/orchid.md.
+64. Data Viewer, Plot 1D polish (brief plot-1d/polish-01). Left pane 264 px; the plot list is one card with
+    rounded rows, a one-line subtitle (`current vs Vgt`, `· points` only when Draw as isn't Auto) and the
+    selection ring inside the row. The form edits the plot live: Edit… and + Add plot (adds `Plot N` at once)
+    apply every pick immediately; Done keeps, Cancel (or Esc) puts it back or removes the new plot. Y axis and
+    X axis selects list Sweep axis and Readouts; a swap key and "Swap x and y" in the ⋯ menu; picking for one
+    axis what the other shows swaps them; index on shows a flat `index` field. Swatches and segmented choices
+    press in. Center: the frame wraps only the data area; plots fill the pane's height; a View menu (eye) with
+    Values under cursor (H), Selection outline (O; off: title underline instead) and Raw data behind (R), all
+    in the URL; exports never draw the selection ring; a derivative against a readout draws points only.
+    Right: `Processing · Plot 2 · current vs phase` with an Entangled | This plot only switch and its note,
+    `N on` only when > 0, a flat Add step row, steps reorder by dragging the grip (lift, slide, orange drop
+    line) or Alt+↑/↓ on it, slider value at the start of the track, Measurements titled with the plot and the
+    Δ vs raw column only when steps are on. "Use selected plot" works for a plot whose y is the sweep axis.
+    Screenshots retaken. src/orchid/databrowser/ (plotdata.py; assets/js/plot/, js/menu.js, js/slider.js,
+    js/icons.js, databrowser.css), tests/test_databrowser_plot.py, docs/orchid.md.
+65. Data Viewer, Plot 1D polish 02 (brief plot-1d/polish-02). The section headings Plots, Processing, Measurements
+    and Preview in Browse are centred, 15 px semibold ink; Processing and Measurements name the selected plot in
+    a muted line underneath, Measurements' copy key stays at the right of its heading. + Add plot is a flat row
+    under the plot list; "Add step" is now "Add transform". Plot titles are ink without a colour swatch; with
+    Selection outline off, the selected plot gets an orange tab on the left edge of its frame (the title
+    underline is gone). Sliders follow the rewritten components.md Slider (Forge style): the setting's name
+    inside the track, the value on the right (`15 %`, `5 pts`), a solid fill that covers the name at the
+    minimum and stops before the value at the maximum, ten fixed dots. Every step's settings share that well
+    on the checkbox's left edge: the background Model chips, and new read-only lines for Derivative (Method)
+    and Normalize (Range), so every step opens. The background summary reads `linear in Vgt · outer 15 %`.
+    Screenshots 01 and 04 retaken. src/orchid/databrowser/assets/ (js/slider.js, js/plot/left.js, right.js,
+    center.js, model.js, js/menu.js, databrowser.css), docs/orchid.md.
+66. Data Viewer, Plot 1D polish 03 (brief plot-1d/polish-03). No "No steps" box: + Add transform follows the
+    Processing header. An empty layout slot is plain with a flat + Add plot row in its middle, which now adds a
+    plot, selects it and opens its form, as the left pane's does (it did nothing before). Measurements folds
+    from its heading (chevron); folded, the server doesn't measure. An Auto / Peak / Dip switch per plot: Auto
+    the largest deviation from the baseline, Peak the highest point, Dip the lowest; raw and processed measured
+    the same way, the TSV header says peak or dip. On a derivative: Zero crossing (nearest the raw peak or dip),
+    Max slope at, Max slope and Baseline, no FWHM and no switch; Δ vs raw is hidden whenever the unit changed.
+    The workspace is saved with the run in <run>/.orchid/workspace.json (version 1; debounced ~1 s, atomic):
+    plots, shared steps, layout, View toggles, Measurements open, find mode and selected plot, not the cursor
+    or zoom. Opening a run restores it (a URL state wins), skipping plots whose quantities are gone with a note;
+    a read-only folder keeps it for the session, said in the View menu. View menu: Reset plots to defaults
+    (Ctrl+Z undoes). The Plot tab returns to the run last opened in Plot; Browse comes back with its selection,
+    filters and scroll. New POST /api/plot/workspace; /api/plot/run returns the saved workspace;
+    /api/plot/data takes "measure" and per-plot "find". Screenshots 01, 04 and 07 retaken.
+    src/orchid/databrowser/ (workspace.py new, app.py, plotdata.py, process.py, assets/js/menu.js, icons.js,
+    main.js, plot/main.js, center.js, right.js, databrowser.css), tests, docs/orchid.md.
+67. Data Viewer: <run>/.orchid/preview.json is written readable by others (644), as workspace.json is, so on a
+    shared data folder other users' Browse reads your chosen preview instead of recomputing it (it was owner-only,
+    from the temp file it is written through). A failed write no longer leaves the temp file behind.
+    src/orchid/databrowser/thumbs.py, tests/test_databrowser_plot.py.
+68. Data Viewer, Plot: clicking a plot selects it again, anywhere on it (title, axes or data); a drag still only
+    zooms. It only worked from the left pane: Plotly covers the page while a drag may start, so the release landed
+    on its cover and the plot never saw it. src/orchid/databrowser/assets/js/plot/center.js, docs/orchid.md.
+69. Data Viewer, Plot 2D workspace (brief plot-2d). A run where a readout has two or more swept dimensions (two
+    sweep axes, or one sweep axis and a trace) opens in a 2D workspace instead of "2D workspace coming".
+    Defaults: a heatmap of the first such readout over its two innermost axes, a line cut along each, a slider
+    per other axis at its middle value (cube: current · Vgt × Vsd at B = 0.5 T; VNA: s21.mag · freq × Vgt, with
+    s21.phase offered). The map is drawn cell by cell on a canvas under Plotly's axes with a colour bar; Auto
+    colours: signed and symmetric when both signs are substantial, the magnitude map reversed when mostly
+    negative (dB: light background, dark resonance), otherwise light → dark. Range menu: Auto, Full, Clip
+    1–99 %, Symmetric, Log (greyed unless all values > 0); bar handles set a custom range. Map cursor with
+    crosshair and chip, followed by every cut; leaving the map hides it; arrows move it, Enter pins, Delete
+    unpins. Pins by click (both cuts), Shift+click (X cut), Alt+click (Y cut), each with its colour; within
+    6 px a pin line turns hot: click unpins that direction, drag moves it; Pinned cuts list with typed values
+    (in the unit shown). Cuts keep a fixed y range over the plane; Detach / Follow; cut greyed in the add menu
+    without a heatmap, and removing the last heatmap makes its cuts independent. Independent plots: any readout
+    against any of its axes with their own timeline-lane sliders (minor ticks ~8 px). Steps run along an axis
+    (along key per step, chips "smoothed along Vsd → d/dVsd", labels dcurrent/dVsd (nA/mV)); Normalize per
+    plane. Map measurements (max, min, where, at the cursor). Export draws heatmaps and colour bars. Copy
+    Python with numpy indexing and axis= per step (freq / 1e9 when shown in GHz). Frequencies in Hz show in GHz.
+    workspace.json version 2 (version 1 still read, its plots as line plots, Design-era b / fix as slider
+    positions). Browse map thumbnails use the same Auto colours (preview cache version 2). process.py: axis=
+    on smooth / subtract_background / derivative / normalize, apply(..., axes=, plane=), measure_map,
+    auto_colours, auto_cells, map_stats. Screenshots in docs/design/briefs/plot-2d/screenshots/; plan, answers
+    and what differs from the brief in docs/design/questions/Q004-plot-2d.md.
+    src/orchid/databrowser/ (plot2d.py new, process.py, plotdata.py, workspace.py, thumbs.py, app.py,
+    assets/js/plot/ map.js, lane.js and the rest, thumbs.js, databrowser.css), tests/test_databrowser_plot2d.py
+    (new), tests/test_databrowser_plot.py, docs/orchid.md.
+
+70. Data Viewer Plot (2D): Colours in the heatmap form is a dropdown like Value / Y / X (name on the left, a strip
+    of the map on the right, Reverse shown in the strips), with the live plotter's maps added: Cividis, Inferno,
+    Magma, Plasma, RdBu and Balance, next to Auto, Viridis, Greys and Twilight, grouped Sequential / Diverging /
+    Cyclic. Value and X axis selects are 34 px tall again, like Y axis (flex: 1 in the column field had dropped
+    their height); the same fix applies to the 1D form. src/orchid/databrowser/assets/js/plot/ (model.js, left.js,
+    main.js), databrowser.css, docs/orchid.md.
+
+71. Data Viewer Plot (2D): swapping a heatmap's X and Y axes redraws the map. The map kept its cell image under a
+    key of the plane's index in the response, the run's data version and the colours; a swap (or a slider or a
+    step that left the colour range as it was) kept all three, so the old image was drawn under the new axes
+    while the Browse preview was right. The image is now redrawn whenever the plane's array is new.
+    src/orchid/databrowser/assets/js/plot/ (map.js, center.js), tests/test_databrowser_plot2d.py.
+
+72. Data Viewer Plot (2D): Pinned cuts in the right pane are one sunken bar per pin, after the Design reference:
+    the pin's colour and "Pin n" in grey, then its Y and X values (axis name grey on the left, value right-aligned
+    in tabular figures, unit grey), split by hairlines, and a delete (bin) button on the right. The old unpin
+    button was there but invisible (it only showed on a processing step's hover). Clicking a value still types
+    one in place. src/orchid/databrowser/assets/js/plot/right.js, assets/js/icons.js (trash), databrowser.css,
+    docs/orchid.md.
+
+73. Data Viewer Plot (2D): hovering a line cut shows its values. The cut ignored the pointer altogether (the brief
+    only asks that hovering a cut not move the map cursor), and its point picker looked only at the live line,
+    which is empty while the pointer is off the map. A cut now has its own hover point, picked by x: a line, a
+    dot on the live line and on each pinned line, and their values in the chip; leaving it shows the map cursor's
+    point again, and the value chip of a cut lists the pinned lines too. Pin bars share their width by content,
+    so "Vsd −2.5 mV" is no longer cut short. src/orchid/databrowser/assets/js/plot/center.js, databrowser.css,
+    docs/orchid.md.
+
+74. Data Viewer Plot: steps belong to each plot; "Entangled" is gone. A step applied to a readout used to apply in
+    every plot of it, and to that readout on a plot's x too, which was hard to follow; deeper analysis belongs in
+    a notebook (Copy Python). Now a plot's steps apply to its y against its x (along the sweep axis, against a
+    readout x as dy/dx, against the index), never to x or another plot. A heatmap's steps run along its X or Y; a
+    line cut is a row of its map, so it shows the map's steps read only with "Edit on Plot N", and Detach gives
+    it a copy that then runs against its x. "Add transform" has "Copy steps from Plot N"; Duplicate copies the
+    steps. The switch, the readout tabs and the unlink icons are removed. Linked hover (2D): hovering a line plot
+    draws a dashed guide at that x in every line plot with the same x (as linked zoom), and the map cursor draws
+    one on independent plots whose x is a map axis; no cursor moves. workspace.json is version 3 (each plot's
+    `steps`, no `stacks`); versions 1-2 and old links copy a readout's shared steps into each plot that used them.
+    The API takes no `stacks`. A saved 2D line preview records what its steps run `against`.
+    src/orchid/databrowser/ (plotdata.py, plot2d.py, workspace.py, app.py), assets/js/plot/ (main.js, model.js,
+    right.js, left.js, center.js), databrowser.css, tests/test_databrowser_plot.py, tests/test_databrowser_plot2d.py,
+    docs/orchid.md.

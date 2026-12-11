@@ -1,0 +1,411 @@
+// The Plot page's model: quantities, plots, defaults, the add/edit form's rules (a draft is never invalid), labels
+// and colours. Pure functions over the run description from /api/plot/run. Same rules and names as the live
+// plotter's sidebar (docs/design/reference/live-plotter-plots.md); titles are "Plot N" here by decision.
+
+export const PALETTE = [
+  ['#257DE0', 'blue'], ['#AD7E00', 'ochre'], ['#D6578F', 'pink'], ['#5E8F2A', 'green'],
+  ['#7B61D9', 'violet'], ['#16998A', 'teal'], ['#9A5B2E', 'brown'], ['#181817', 'ink'],
+];
+export const RAW = '#B9B9B4';
+export const MAX_DEFAULT = 4;
+export const DRAWS = [['auto', 'Auto'], ['lines', 'Lines'], ['points', 'Points'], ['both', 'Both']];
+export const TYPES = [['line', 'Line'], ['multiline', 'Multi-line'], ['heatmap', 'Heatmap']];
+
+export const STEPS = {                      // op -> name, default settings (process.OPS on the server)
+  smooth: { name: 'Smooth', settings: { window: 5 } },
+  background: { name: 'Subtract background', settings: { mode: 'linear', region: 15 } },
+  derivative: { name: 'Derivative', settings: {} },
+  normalize: { name: 'Normalize', settings: {} },
+  offset_scale: { name: 'Offset / scale', settings: { a: 1, b: 0 } },
+};
+
+// ── quantities ───────────────────────────────────────────────────────
+
+// Everything a plot can use, by id: the sweep axis controllers (or time) and the plottable readouts. A 2D run: its
+// swept dimensions (grid axes, a trace's freq) with their values, and readouts with their `dims`.
+export function catalogue(run) {
+  const axis = run.two_d
+    ? run.dims.map(d => ({ id: d.id, name: d.name, unit: d.unit, kind: 'axis', color: '#181817', plot: true, values: d.values, n: d.n }))
+    : run.controllers.map(c => ({ id: c.id, name: c.name, unit: c.unit, kind: 'axis', color: '#181817', plot: true }));
+  const readouts = run.quantities.map(q => ({ ...q, kind: 'readout' }));
+  const byId = new Map([...axis, ...readouts].map(q => [q.id, q]));
+  return { axis, readouts, byId };
+}
+
+export const qName = (cat, id) => cat.byId.get(id)?.name ?? id;
+export const isAxis = (cat, id) => cat.byId.get(id)?.kind === 'axis';
+
+// ── plots ────────────────────────────────────────────────────────────
+
+let serial = 0;
+export const newId = () => `p${Date.now().toString(36)}${(serial++).toString(36)}`;
+
+export function makePlot(y, x, extra = {}) {
+  return { id: newId(), type: 'line', y, x, index: false, draw: 'auto', color: null, steps: [], ...extra };
+}
+
+export function makeHeat(z, x, y, extra = {}) {
+  return { id: newId(), type: 'heat', z, x, y, at: {}, cmap: 'auto', rev: false, range: 'auto', crange: null, pins: [], steps: [], ...extra };
+}
+
+// One plot per single-value quantity in procedure order, against the first controller, at most four.
+export function defaults(run) {
+  if (run.two_d) return defaults2d(run);
+  if (!run.one_d) return [];
+  const cat = catalogue(run);
+  const x = run.controllers[0]?.id;
+  return cat.readouts.filter(q => q.plot).slice(0, MAX_DEFAULT).map(q => makePlot(q.id, x));
+}
+
+export function colorOf(cat, plot) {
+  return plot.color || cat.byId.get(plot.y)?.color || PALETTE[7][0];
+}
+
+// Lines when x is the sweep axis, time or the index; points (with a faint line) when x is a readout.
+export function drawMode(cat, plot) {
+  if (plot.draw !== 'auto') return plot.draw;
+  return plot.index || isAxis(cat, plot.x) ? 'lines' : 'points';
+}
+
+export const xKey = plot => (plot.index ? `index` : plot.x);
+
+export function describe(cat, plot) {
+  if (plot.type === 'heat') return `${qName(cat, plot.z)} · ${qName(cat, plot.x)} × ${qName(cat, plot.y)}`;
+  return `${qName(cat, plot.y)} vs ${plot.index ? 'index' : qName(cat, plot.x)}${plot.cut ? ' · cut' : ''}`;
+}
+
+// `current vs Vgt`, plus the drawing only when it isn't Auto (polish-01 P1).
+export function subtitle(cat, plot) {
+  return `${describe(cat, plot)}${plot.draw && plot.draw !== 'auto' ? ` · ${plot.draw}` : ''}`;
+}
+
+// ── the form ─────────────────────────────────────────────────────────
+
+// A new plot: the next readout not plotted yet, against the first controller.
+export function newPlot(run, plots) {
+  const cat = catalogue(run);
+  const used = new Set(plots.map(p => p.y));
+  const q = cat.readouts.find(r => r.plot && !used.has(r.id)) || cat.readouts.find(r => r.plot);
+  return makePlot(q?.id ?? run.controllers[0]?.id, run.controllers[0]?.id);
+}
+
+// The plot's fields after one pick in the form, kept valid (polish-01 P3). Picking for one axis what the other
+// shows swaps them; the index belongs to x only, so a swap (or picking an x) turns it off.
+export function change(run, plot, field, value) {
+  const cat = catalogue(run);
+  const d = { y: plot.y, x: plot.x, index: plot.index, draw: plot.draw, color: plot.color };
+  if (field === 'swap') {
+    [d.y, d.x] = [d.x, d.y];
+    d.index = false;
+  } else if (field === 'y' || field === 'x') {
+    const q = cat.byId.get(value);
+    if (!q || !q.plot) return d;
+    if (field === 'y') {
+      if (!d.index && d.x === value) d.x = d.y;
+      d.y = value;
+    } else {
+      if (d.y === value) d.y = d.x;
+      d.x = value;
+      d.index = false;
+    }
+  } else if (field === 'index') d.index = !!value;
+  else if (field === 'draw' && DRAWS.some(([k]) => k === value)) d.draw = value;
+  else if (field === 'color') d.color = value || null;
+  if (d.x === d.y) d.x = run.controllers.find(c => c.id !== d.y)?.id ?? cat.readouts.find(r => r.plot && r.id !== d.y)?.id ?? d.x;
+  return d;
+}
+
+// ── steps ────────────────────────────────────────────────────────────
+
+export const newStep = op => ({ op, on: true, ...structuredClone(STEPS[op].settings) });
+
+// Steps belong to a plot. A map's run along its X or Y (`along`); a line's run against its x (no `along`); a cut has
+// none of its own and shows its map's. `stepsFor` copies a list for another plot: Duplicate's copy, Detach, "Copy
+// steps from Plot N" and old workspaces' shared steps.
+export function stepsFor(steps, plot) {
+  const out = structuredClone(steps || []);
+  for (const st of out) {
+    if (plot.type !== 'heat') delete st.along;
+    else if (['smooth', 'background', 'derivative'].includes(st.op) && st.along !== plot.x && st.along !== plot.y) st.along = plot.x;
+  }
+  return out;
+}
+
+// The steps a plot shows: its own, or its map's for a cut.
+export function shownSteps(cat, plots, plot) {
+  if (plot.cut) return mapOf(cat, plots)?.steps || [];
+  return plot.steps || [];
+}
+export const activeCount = steps => (steps || []).filter(s => s.on !== false).length;
+
+// `twoD`: steps on a plane name their axis (`along Vgt · 3 pts`, brief plot-2d §6a).
+export function summary(step, along, twoD = false) {
+  const a = twoD && step.along ? step.along : along;
+  switch (step.op) {
+    case 'smooth': return twoD && step.along ? `along ${a} · ${step.window} pts` : `window ${step.window} pts`;
+    case 'background': return twoD && step.along ? `${step.mode} along ${a} · outer ${step.region} %` : `${step.mode} in ${along} · outer ${step.region} %`;
+    case 'derivative': return `d/d${a}`;
+    case 'normalize': return twoD ? '0 … 1 · whole map' : 'min → 0, max → 1';
+    case 'offset_scale': return `a = ${fmtNum(step.a)}, b = ${fmtNum(step.b)}`;
+    default: return '';
+  }
+}
+
+// ── numbers ──────────────────────────────────────────────────────────
+
+const MINUS = '−';
+// Four significant digits, a real minus sign.
+export function fmtNum(v, digits = 4) {
+  if (v === null || v === undefined || !Number.isFinite(v)) return '—';
+  if (v === 0) return '0';
+  const a = Math.abs(v);
+  const text = a >= 1e5 || a < 1e-3 ? a.toExponential(digits - 1).replace('e+', 'e') : String(+a.toPrecision(digits));
+  return (v < 0 ? MINUS : '') + text;
+}
+export const withUnit = (v, unit) => (Number.isFinite(v) ? `${fmtNum(v)}${unit ? ` ${unit}` : ''}` : '—');
+export const label = (name, unit) => (unit ? `${name} (${unit})` : name);
+
+
+// ── 2D (brief plot-2d) ───────────────────────────────────────────────
+
+// Colour maps (colour.md, the Design's CMAPS): signed and magnitude for Auto, then the live plotter's maps (plotly's
+// stops, sampled at nine points; Viridis, Greys and Twilight keep the Design's).
+export const CMAPS = {
+  signed: ['#123E73', '#257DE0', '#A9C8EF', '#F2F2EF', '#F7C9A2', '#F4511E', '#8A2410'],
+  mag: ['#FBF6EF', '#F7C9A2', '#F4511E', '#8A2410', '#1E1413'],
+  viridis: ['#440154', '#3B528B', '#21918C', '#5EC962', '#FDE725'],
+  cividis: ['#00224E', '#173870', '#424E6C', '#60646F', '#7D7C76', '#9B9476', '#BCAD6C', '#DDC957', '#FEE838'],
+  inferno: ['#000004', '#210C46', '#56106C', '#892268', '#BA3853', '#E25B31', '#F88F0E', '#F8CA36', '#FCFFA4'],
+  magma: ['#000004', '#1E0F44', '#501379', '#832580', '#B63878', '#E45464', '#FA8965', '#FEC488', '#FCFDBF'],
+  plasma: ['#0D0887', '#4C03A0', '#7D07A6', '#A82395', '#CB4778', '#E56C5C', '#F89640', '#FDC528', '#F0F921'],
+  greys: ['#FBFBFA', '#BDBDB8', '#7C7C77', '#3C3C39', '#181817'],
+  rdbu: ['#67001F', '#BB2A34', '#E58267', '#FBCDB6', '#F7F7F7', '#C1DDEC', '#6BACD0', '#2A71B2', '#053061'],
+  balance: ['#171C42', '#1E4AA0', '#3786BA', '#96B9C5', '#DCD5D3', '#D7A491', '#BE573F', '#8C1926', '#3C0911'],
+  twilight: ['#E2D9E2', '#7E8EBF', '#5E3C99', '#2F1436', '#7D2B54', '#C2715B', '#E2D9E2'],
+};
+// The Colours menu: [key, name, group (the first of each), hint].
+export const CMAP_MENU = [['auto', 'Auto', '', 'Orange for one sign; blue–orange centred on 0 when both'],
+  ['viridis', 'Viridis', 'Sequential'], ['cividis', 'Cividis'], ['inferno', 'Inferno'], ['magma', 'Magma'], ['plasma', 'Plasma'],
+  ['greys', 'Greys'], ['rdbu', 'RdBu', 'Diverging', 'For signed data; pick Symmetric around 0 in the range menu'],
+  ['balance', 'Balance', '', 'For signed data; pick Symmetric around 0 in the range menu'], ['twilight', 'Twilight', 'Cyclic', 'For phase']];
+export const cmapStops = (k, rev = false) => {
+  const st = k === 'auto' || !CMAPS[k] ? CMAPS.signed : CMAPS[k];
+  return rev ? [...st].reverse() : st;
+};
+export const UNWRITTEN = '#D6D6D1';
+export const PIN_COLORS = ['#AD7E00', '#D6578F', '#5E8F2A', '#7B61D9', '#16998A', '#9A5B2E'];
+export const MAX_PINS = 6;
+export const RANGES = [['auto', 'Auto'], ['full', 'Full range', 'min – max'], ['clip', 'Clip 1–99 %', 'ignores spikes'],
+  ['sym', 'Symmetric around 0', ''], ['log', 'Log', '']];
+
+export const dimOf = (cat, id) => (cat.byId.get(id)?.kind === 'axis' ? cat.byId.get(id) : null);
+export const dimsOf = (cat, rid) => cat.byId.get(rid)?.dims || [];
+const mid = (cat, d) => Math.floor((dimOf(cat, d)?.n || 1) / 2);
+export const atIndex = (cat, plot, d) => {
+  const n = dimOf(cat, d)?.n || 1, v = plot.at?.[d];
+  return Number.isInteger(v) ? Math.max(0, Math.min(n - 1, v)) : mid(cat, d);
+};
+
+// The first heatmap whose axes fit its readout: the map that cuts follow.
+export function mapOf(cat, plots) {
+  return plots.find(p => p.type === 'heat' && dimsOf(cat, p.z).includes(p.x) && dimsOf(cat, p.z).includes(p.y) && p.x !== p.y) || null;
+}
+
+// The dimension an independent plot runs along: x itself, or for a readout x the map's X (else the innermost).
+export function lineDim(cat, plot, plots) {
+  if (dimOf(cat, plot.x)) return plot.x;
+  const ds = dimsOf(cat, plot.y), m = mapOf(cat, plots);
+  return m && ds.includes(m.x) ? m.x : ds.at(-1);
+}
+
+// The dimensions a plot has a slider for (its `at`).
+export function hiddenOf(cat, plot, plots) {
+  if (plot.type === 'heat') return dimsOf(cat, plot.z).filter(d => d !== plot.x && d !== plot.y);
+  const ds = dimsOf(cat, plot.y);
+  if (plot.cut) { const m = mapOf(cat, plots); return m ? ds.filter(d => d !== m.x && d !== m.y) : []; }
+  const L = lineDim(cat, plot, plots);
+  return ds.filter(d => d !== L);
+}
+
+const mapable = cat => cat.readouts.filter(q => q.plot && q.map);
+
+// Plot 1 the first readout's map over its two innermost dimensions (X the innermost), its two cuts below.
+function defaults2d(run) {
+  const cat = catalogue(run);
+  const q = mapable(cat)[0];
+  if (!q) return [];
+  const [x, y] = q.dims.slice(-2).reverse();
+  return [makeHeat(q.id, x, y), makePlot(q.id, x, { cut: true, at: {} }), makePlot(q.id, y, { cut: true, at: {} })];
+}
+
+// A new plot from the "+ Add plot" menu (§4b). `cursor`: the map cursor ({dim: index}).
+export function newPlot2d(run, plots, kind, cursor = {}) {
+  const cat = catalogue(run), m = mapOf(cat, plots);
+  if (kind === 'heat') {
+    const used = new Set(plots.filter(p => p.type === 'heat').map(p => p.z));
+    const q = mapable(cat).find(r => !used.has(r.id)) || mapable(cat)[0];
+    const [x, y] = q.dims.slice(-2).reverse();
+    return makeHeat(q.id, x, y);
+  }
+  if (kind === 'cut' && m) return makePlot(m.z, m.x, { cut: true, at: { ...m.at } });
+  const used = new Set(plots.map(p => (p.type === 'heat' ? p.z : p.y)));
+  const q = cat.readouts.find(r => r.plot && !used.has(r.id) && (!m || r.dims.includes(m.x))) || (m && cat.byId.get(m.z)) || cat.readouts.find(r => r.plot);
+  const x = m && q.dims.includes(m.x) ? m.x : q.dims.at(-1);
+  const p = makePlot(q.id, x, { cut: false, at: {} });
+  p.at = fixedAt(cat, p, plots, cursor);
+  return p;
+}
+
+// Slider positions for an independent plot: the map cursor on the map's axes, the map's sliders elsewhere.
+export function fixedAt(cat, plot, plots, cursor = {}) {
+  const m = mapOf(cat, plots), at = {};
+  for (const d of hiddenOf(cat, { ...plot, cut: false }, plots)) {
+    if (Number.isInteger(cursor[d])) at[d] = cursor[d];
+    else if (m && Number.isInteger(m.at?.[d])) at[d] = m.at[d];
+    else at[d] = Number.isInteger(plot.at?.[d]) ? plot.at[d] : mid(cat, d);
+  }
+  return at;
+}
+
+// The fields of a 2D plot after one pick in the form, kept valid. `cursor` as for newPlot2d.
+export function change2d(run, plots, plot, field, value, cursor = {}) {
+  const cat = catalogue(run), m = mapOf(cat, plots.filter(p => p !== plot || plot.type === 'heat'));
+  const d = structuredClone(plot);
+  if (field === 'type') {
+    if (value === d.type) return d;
+    if (value === 'heat') {
+      const z = cat.byId.get(d.y)?.map ? d.y : mapable(cat)[0]?.id;
+      const [x, y] = dimsOf(cat, z).slice(-2).reverse();
+      return { ...makeHeat(z, x, y), id: d.id };
+    }
+    const base = makePlot(d.z, d.x, { id: d.id, cut: false, at: {} });
+    if (m && m !== plot && dimsOf(cat, d.z).includes(m.x)) { base.cut = true; base.x = m.x; }
+    base.at = base.cut ? {} : fixedAt(cat, base, plots, cursor);
+    return base;
+  }
+  if (d.type === 'heat') {
+    const ds = () => dimsOf(cat, d.z);
+    if (field === 'z' && cat.byId.get(value)?.map) {
+      d.z = value;
+      if (!ds().includes(d.x) || !ds().includes(d.y) || d.x === d.y) [d.x, d.y] = ds().slice(-2).reverse();
+    } else if (field === 'x' || field === 'y') {
+      if (!ds().includes(value)) return d;
+      const other = field === 'x' ? 'y' : 'x';
+      if (d[other] === value) d[other] = d[field];
+      d[field] = value;
+    } else if (field === 'swap') [d.x, d.y] = [d.y, d.x];
+    else if (field === 'cmap' && (value === 'auto' || CMAP_MENU.some(([k]) => k === value))) d.cmap = value;
+    else if (field === 'rev') d.rev = !d.rev;
+    for (const k of Object.keys(d.at || {})) if (!hiddenOf(cat, d, plots).includes(k)) delete d.at[k];
+    d.steps = stepsFor(d.steps, d);                                   // a step along an axis the map lost: along X
+    return d;
+  }
+  if (field === 'kind') {
+    const cut = value === 'cut';
+    if (cut === !!d.cut) return d;
+    if (cut) {
+      if (!m || !dimsOf(cat, d.y).includes(m.x) || !dimsOf(cat, d.y).includes(m.y)) return d;
+      d.cut = true; d.index = false; d.steps = [];                // the map's steps now
+      if (d.x !== m.x && d.x !== m.y) d.x = m.x;
+      d.at = Object.fromEntries(hiddenOf(cat, d, plots).map(k => [k, Number.isInteger(m.at?.[k]) ? m.at[k] : atIndex(cat, d, k)]));
+    } else {
+      d.cut = false;
+      d.at = fixedAt(cat, d, plots, cursor);
+      d.steps = stepsFor(m?.steps, d);                                // Detach: a copy of the map's steps
+    }
+    return d;
+  }
+  if (field === 'y') {
+    const q = cat.byId.get(value);
+    if (!q || q.kind !== 'readout' || !q.plot) return d;
+    if (d.cut && (!m || !q.dims.includes(m.x) || !q.dims.includes(m.y))) return d;
+    if (d.x === value) d.x = d.y;
+    d.y = value;
+    if (!d.cut && !dimOf(cat, d.x) && dimsOf(cat, d.x).join() !== q.dims.join()) d.x = lineDim(cat, { ...d, x: q.dims.at(-1) }, plots);
+    if (!d.cut && dimOf(cat, d.x) && !q.dims.includes(d.x)) d.x = q.dims.at(-1);
+  } else if (field === 'x') {
+    const q = cat.byId.get(value);
+    if (!q || !q.plot) return d;
+    if (d.cut && (!m || (value !== m.x && value !== m.y))) return d;
+    if (q.kind === 'axis' && !dimsOf(cat, d.y).includes(value)) return d;
+    if (q.kind === 'readout' && (d.cut || q.dims.join() !== dimsOf(cat, d.y).join())) return d;
+    if (value === d.y) return d;
+    d.x = value; d.index = false;
+  } else if (field === 'swap') {
+    if (d.cut || dimOf(cat, d.x)) return d;
+    [d.x, d.y] = [d.y, d.x];
+  } else if (field === 'index') d.index = !!value;
+  else if (field === 'draw' && DRAWS.some(([k]) => k === value)) d.draw = value;
+  else if (field === 'color') d.color = value || null;
+  if (!d.cut) {
+    const keep = hiddenOf(cat, d, plots);
+    d.at = Object.fromEntries(keep.map(k => [k, Number.isInteger(d.at?.[k]) ? d.at[k] : Number.isInteger(cursor[k]) ? cursor[k] : atIndex(cat, d, k)]));
+  }
+  return d;
+}
+
+// A pin colour: the first not used by another pin of this map or by the line of a cut plot (§5a).
+export function pinColor(cat, plots, pins) {
+  const used = new Set([...pins.map(q => q.c), ...plots.filter(p => p.type !== 'heat' && p.cut).map(p => colorOf(cat, p))]);
+  return PIN_COLORS.find(c => !used.has(c)) || PIN_COLORS[pins.length % PIN_COLORS.length];
+}
+
+// The index of the value nearest v.
+export function nearestIndex(values, v) {
+  let best = 0, bd = Infinity;
+  for (let i = 0; i < values.length; i++) { const d = Math.abs(values[i] - v); if (d < bd) { bd = d; best = i; } }
+  return best;
+}
+
+// `Vsd 1 mV`, `freq 6.1 GHz`.
+export function dimText(cat, d, i, sep = ' ') {
+  const q = dimOf(cat, d);
+  if (!q) return d;
+  return `${q.name}${sep}${fmtNum(q.values[i])}${q.unit ? ` ${q.unit}` : ''}`;
+}
+
+// A map's colours (§5a): the stops (Auto by the data's sign, reversed when asked), and the range [lo, hi] with how it
+// was chosen; `log` when on a log scale. `stats`: process.map_stats from the server.
+export function colourScale(plot, stats) {
+  const auto = stats?.auto?.map || 'mag';
+  let stops = plot.cmap && plot.cmap !== 'auto' && CMAPS[plot.cmap] ? CMAPS[plot.cmap] : CMAPS[auto === 'signed' ? 'signed' : 'mag'];
+  if ((plot.cmap === 'auto' || !plot.cmap) && auto === 'mag-r') stops = [...stops].reverse();
+  if (plot.rev) stops = [...stops].reverse();
+  const lo0 = stats?.min, hi0 = stats?.max;
+  if (!Number.isFinite(lo0) || !Number.isFinite(hi0)) return { stops, lo: 0, hi: 1, log: false, label: 'Auto', mode: 'auto' };
+  const m = Math.max(Math.abs(lo0), Math.abs(hi0));
+  if (plot.crange && Number.isFinite(plot.crange[0]) && Number.isFinite(plot.crange[1]) && plot.crange[1] > plot.crange[0]) {
+    return { stops, lo: plot.crange[0], hi: plot.crange[1], log: false, mode: 'custom', label: `${fmtNum(plot.crange[0], 3)} … ${fmtNum(plot.crange[1], 3)}` };
+  }
+  const mode = plot.range === 'log' && !stats.positive ? 'auto' : plot.range || 'auto';
+  if (mode === 'full') return { stops, lo: lo0, hi: hi0, log: false, mode, label: 'Full' };
+  if (mode === 'clip') return { stops, lo: stats.p1, hi: stats.p99 > stats.p1 ? stats.p99 : hi0, log: false, mode, label: 'Clip 1–99 %' };
+  if (mode === 'sym') return { stops, lo: -m, hi: m, log: false, mode, label: 'Symmetric' };
+  if (mode === 'log') return { stops, lo: lo0, hi: hi0, log: true, mode, label: 'Log' };
+  return auto === 'signed' ? { stops, lo: -m, hi: m, log: false, mode: 'auto', label: 'Auto' } : { stops, lo: lo0, hi: hi0, log: false, mode: 'auto', label: 'Auto' };
+}
+
+const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+// 256 colours along the stops, as little-endian RGBA words (for ImageData), plus the unwritten colour at 256.
+export function lut(stops) {
+  const cs = stops.map(rgb), out = new Uint32Array(257);
+  for (let k = 0; k < 256; k++) {
+    const t = k / 255 * (cs.length - 1), i = Math.min(cs.length - 2, Math.floor(t)), f = t - i;
+    const [r, g, b] = cs[i].map((c, j) => Math.round(c + (cs[i + 1][j] - c) * f));
+    out[k] = 0xff000000 | (b << 16) | (g << 8) | r;
+  }
+  const [r, g, b] = rgb(UNWRITTEN);
+  out[256] = 0xff000000 | (b << 16) | (g << 8) | r;
+  return out;
+}
+
+// The colour index (0..255, 256 unwritten) of a value on a scale.
+export function colourIndex(scale, v) {
+  if (!Number.isFinite(v)) return 256;
+  let t;
+  if (scale.log) t = v > 0 ? (Math.log(v) - Math.log(scale.lo)) / (Math.log(scale.hi) - Math.log(scale.lo)) : 0;
+  else t = scale.hi > scale.lo ? (v - scale.lo) / (scale.hi - scale.lo) : 0.5;
+  return Math.max(0, Math.min(255, Math.round(t * 255)));
+}
+
+export const gradient = (stops, dir = '90deg') => `linear-gradient(${dir}, ${stops.join(', ')})`;

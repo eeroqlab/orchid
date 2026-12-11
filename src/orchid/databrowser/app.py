@@ -3,7 +3,7 @@
 The browser draws the three panes itself (``assets/databrowser.js``), so long lists can be virtualised
 and thumbnails requested only for what is on screen. Routes:
 
-- ``GET /`` the Browse page; ``GET /plot`` a placeholder for the plot workspace (a later brief)
+- ``GET /`` the Browse page; ``GET /plot?root=&run=`` the Plot page (1D workspace)
 - ``GET /api/roots`` the data roots, in order, with their names, kind and whether they answer
 - ``POST /api/roots/check`` ``{"path"}``: what adding a pasted path would do (from this machine only)
 - ``POST /api/roots/add`` ``{"path", "at"?, "restore"?}`` and ``POST /api/roots/remove`` ``{"id"}``
@@ -12,6 +12,13 @@ and thumbnails requested only for what is on screen. Routes:
 - ``GET /api/run?root=&path=`` the inspector's details for one run
 - ``POST /api/thumbs`` ``{"root", "paths"}``: ready thumbnails now, the rest queued in view order
 - ``GET|POST /api/stars``, ``POST /api/reveal``
+- Plot page: ``GET /api/plot/run?root=&path=`` (the run's axis and quantities, and its saved ``workspace`` or
+  null), ``POST /api/plot/data`` ``{"root", "path", "v", "plots", "sel", "measure"}`` (one binary body,
+  see :func:`plotdata.pack`, or ``{"unchanged": true}``; ``measure`` false skips the measuring),
+  ``POST /api/plot/python`` (the Copy Python text), ``POST /api/plot/preview`` (writes the selected plot as
+  ``preview.json``'s ``spec``), ``POST /api/plot/workspace`` ``{"root", "path", "workspace"}`` (saves
+  ``<run>/.orchid/workspace.json``; answers ``{"saved", "why"}``, never an error for a read-only folder);
+  ``GET /vendor/plotly.min.js`` the offline Plotly.js bundle
 
 ``root`` is a root's id (``r`` + 7 hex digits); a plain number is read as a position, for links made before ids.
 Adding, checking and removing roots answer only to this machine, addressed as ``127.0.0.1`` or ``localhost``,
@@ -29,13 +36,14 @@ import time
 from pathlib import Path
 
 import numpy as np
-from flask import Flask, abort, jsonify, request, send_from_directory
+from flask import Flask, Response, abort, jsonify, request, send_file, send_from_directory
 
 from ..vault import open_run
 from .index import RootIndex
 from .roots import NoAnswer, check, display_names, make_entry, within
+from . import plot2d, plotdata, workspace
 from .store import Store
-from .thumbs import ThumbQueue
+from .thumbs import ThumbQueue, made_from
 
 ASSETS = Path(__file__).with_name("assets")
 REACH_TTL_S = 2.0              # how long "does this root answer" is remembered
@@ -70,6 +78,14 @@ class Live:
                 ok = False
             self.reach = (time.time(), ok)
         return ok
+
+
+def _version(run_dir: str, run=None) -> str:
+    """Changes whenever the run's data may have changed: the files thumbnails watch, plus the points written so far
+    while the run has no status (writing a point changes a chunk, not ``zarr.json``)."""
+    stamp = made_from(run_dir)
+    live = f"-{plotdata._written(run)[0]}" if run is not None and run.status is None else ""
+    return f"{stamp['zarr_json_mtime']}-{stamp['metadata_mtime']}{live}"
 
 
 def _trim(record: dict) -> dict:
@@ -131,6 +147,75 @@ def create_app(roots: list[str | Path] = (), *, store: Store | None = None, work
     @app.get("/plot")
     def plot():
         return send_from_directory(ASSETS, "plot.html")
+
+    @app.get("/vendor/plotly.min.js")
+    def plotly_js():
+        import plotly
+        bundle = Path(plotly.__file__).with_name("package_data") / "plotly.min.js"
+        if not bundle.is_file():
+            abort(404, "the plotly package has no offline bundle")
+        return send_file(bundle, mimetype="text/javascript", max_age=86400)
+
+    def plot_run(body_or_args):
+        lv = live_for(body_or_args.get("root", 0))
+        rel = body_or_args.get("path")
+        path = run_dir(lv.index, rel)
+        try:
+            return lv, rel, path, open_run(path)
+        except Exception as exc:                  # noqa: BLE001 - a broken run: say why
+            abort(422, f"can't open this run: {exc}")
+
+    @app.get("/api/plot/run")
+    def api_plot_run():
+        _, rel, path, run = plot_run(request.args)
+        return jsonify({**plotdata.describe_run(run, rel), "version": _version(path, run), "workspace": workspace.read(path)})
+
+    @app.post("/api/plot/data")
+    def api_plot_data():
+        body = request.get_json(silent=True) or {}
+        _, rel, path, run = plot_run(body)
+        version = _version(path, run)
+        if body.get("v") == version:
+            return jsonify({"unchanged": True, "version": version})
+        args = (run, body.get("plots") or [], body.get("sel"))
+        if plot2d.is_two_d(run):
+            header, arrays = plot2d.plot_series(*args, measure=body.get("measure") is not False, key=(path, version))
+        else:
+            header, arrays = plotdata.plot_series(*args, measure=body.get("measure") is not False)
+        written, total = plotdata._written(run)
+        header.update(version=version, status=run.status, written=written, total=total)
+        return Response(plotdata.pack(header, arrays), mimetype="application/octet-stream")
+
+    @app.post("/api/plot/python")
+    def api_plot_python():
+        body = request.get_json(silent=True) or {}
+        _, _, path, run = plot_run(body)
+        if plot2d.is_two_d(run):
+            cursor = body.get("cursor") if isinstance(body.get("cursor"), dict) else {}
+            return jsonify({"text": plot2d.python_text(path, run, body.get("plots") or [], cursor)})
+        return jsonify({"text": plotdata.python_text(path, run, body.get("plots") or [])})
+
+    @app.post("/api/plot/preview")
+    def api_plot_preview():
+        body = request.get_json(silent=True) or {}
+        lv, _, path, run = plot_run(body)
+        try:
+            if plot2d.is_two_d(run):
+                spec = plot2d.spec_for(run, body.get("plot") or {}, body.get("plots") or [])
+            else:
+                spec = plotdata.spec_for(run, body.get("plot") or {})
+        except KeyError as exc:
+            abort(400, str(exc))
+        lv.queue.set_spec(path, spec)
+        return jsonify({"spec": spec, "kept": "memory" if path in lv.queue.specs else "run folder"})
+
+    @app.post("/api/plot/workspace")
+    def api_plot_workspace():
+        body = request.get_json(silent=True) or {}
+        lv = live_for(body.get("root", 0))
+        path = run_dir(lv.index, body.get("path"))
+        why = workspace.write(path, body.get("workspace"))
+        return jsonify({"saved": why is None, "why": why})
 
     @app.get("/api/roots")
     def api_roots():

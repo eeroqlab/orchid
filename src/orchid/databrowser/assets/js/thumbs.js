@@ -2,13 +2,13 @@
 // server for the ones on screen.
 
 import { postJSON } from './api.js';
+import { CMAPS, UNWRITTEN } from './plot/model.js';
 
-// The light -> orange -> dark scale for 0..99, and the colour of unwritten cells (-1).
-const STOPS = ['#FBF6EF', '#F7C9A2', '#F4511E', '#8A2410', '#1E1413'];
-const UNWRITTEN = '#D6D6D1';
+// The light -> orange -> dark scale for 0..99 (magnitude), the blue -> grey -> orange one for signed maps
+// (colour.md, "Maps and thumbnails"), and the colour of unwritten cells (-1): the Plot page's stops, so both agree.
 const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
-export const TABLE = (() => {
-  const stops = STOPS.map(rgb), out = new Uint32Array(101);
+function table(list) {
+  const stops = list.map(rgb), out = new Uint32Array(101);
   for (let v = 0; v < 100; v++) {
     const t = v / 99 * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(t)), f = t - i;
     const [r, g, b] = stops[i].map((c, k) => Math.round(c + (stops[i + 1][k] - c) * f));
@@ -17,11 +17,14 @@ export const TABLE = (() => {
   const [r, g, b] = rgb(UNWRITTEN);
   out[100] = 0xff000000 | (b << 16) | (g << 8) | r;
   return out;
-})();
-export const GRADIENT = `linear-gradient(90deg, ${STOPS.join(', ')})`;
+}
+export const TABLE = table(CMAPS.mag);
+const TABLES = { mag: TABLE, signed: table(CMAPS.signed) };
+export const GRADIENT = `linear-gradient(90deg, ${CMAPS.mag.join(', ')})`;
 
 // A map as a canvas at its own size (rows x cols); the outer axis increases upward, so row 0 is drawn at the bottom.
-export function mapCanvas(v) {
+export function mapCanvas(v, cmap = 'mag') {
+  const tab = TABLES[cmap] || TABLE;
   const rows = v.length, cols = rows ? v[0].length : 0;
   const cv = document.createElement('canvas');
   cv.width = Math.max(1, cols); cv.height = Math.max(1, rows);
@@ -30,7 +33,7 @@ export function mapCanvas(v) {
   const g = cv.getContext('2d'), img = g.createImageData(cols, rows), px = new Uint32Array(img.data.buffer);
   for (let y = 0; y < rows; y++) {
     const row = v[rows - 1 - y], o = y * cols;
-    for (let x = 0; x < cols; x++) { const c = row[x]; px[o + x] = TABLE[c < 0 ? 100 : c]; }
+    for (let x = 0; x < cols; x++) { const c = row[x]; px[o + x] = tab[c < 0 ? 100 : c]; }
   }
   g.putImageData(img, 0, 0);
   return cv;
@@ -56,7 +59,7 @@ export function lineSvg(v) {
 export function drawInto(well, thumb, written) {
   well.querySelectorAll('.thumb-map, .thumb-line, .thumb-hatch').forEach(n => n.remove());
   if (!thumb || !thumb.v) return;
-  if (thumb.type === 'map') well.prepend(mapCanvas(thumb.v));
+  if (thumb.type === 'map') well.prepend(mapCanvas(thumb.v, thumb.cmap));       // cmap: plot-2d specs (signed / mag)
   else {
     well.insertAdjacentHTML('afterbegin', lineSvg(thumb.v));
     if (written !== null && written !== undefined && written < 1) {

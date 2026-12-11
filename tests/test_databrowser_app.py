@@ -36,7 +36,7 @@ def test_the_page_and_its_modules_are_served(client):
     for asset in ("/assets/databrowser.css", "/assets/js/main.js", "/assets/js/center.js", "/assets/fonts/Geist-Regular.woff2",
                   "/assets/fonts/OFL.txt"):
         assert client.get(asset).status_code == 200, asset
-    assert b"Plot workspace" in client.get("/plot?root=0&run=2026-12-04/iceox/0001").data
+    assert b'src="/assets/js/plot/main.js"' in client.get("/plot?root=0&run=2026-12-04/iceox/0001").data
 
 
 def test_roots(client, roots):

@@ -3,6 +3,7 @@
 
 import { getJSON, postJSON } from './api.js';
 import { duration, esc, pct, range, size, stamp } from './format.js';
+import { copyText } from './clip.js';
 import { icons } from './icons.js';
 import { drawInto } from './thumbs.js';
 
@@ -77,18 +78,6 @@ const MAC = /Mac/.test(navigator.platform || navigator.userAgent);
 const REVEAL = MAC ? 'Reveal in Finder' : /Win/.test(navigator.platform || navigator.userAgent) ? 'Show in Explorer' : 'Show in file manager';
 const COPIED_MS = 1500;
 
-// The async clipboard needs a secure page (https or localhost); a page opened from another machine over http falls back.
-async function copyText(text) {
-  try { await navigator.clipboard.writeText(text); return true; } catch { /* fall back */ }
-  const ta = Object.assign(document.createElement('textarea'), { value: text });
-  ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
-  const was = document.activeElement;
-  document.body.append(ta); ta.select();
-  let ok = false;
-  try { ok = document.execCommand('copy'); } catch { ok = false; }
-  ta.remove(); was?.focus?.({ preventScroll: true });
-  return ok;
-}
 
 export class Inspector {
   constructor(el, app) {

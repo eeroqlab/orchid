@@ -1,0 +1,362 @@
+"""The Plot page's 2D workspace (brief plot-2d): processing along an axis of a plane, the Auto colour rule shared
+by the page and the Browse thumbnail, map measurements against the fixtures, the run description and plot data of
+the cube and VNA runs, workspace.json versions 1 and 2, and Copy Python run as copied giving the page's arrays."""
+
+import json
+import shutil
+import struct
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from orchid.databrowser import create_app, plot2d, process as P, thumbs
+from orchid.databrowser.store import Store
+from orchid.vault import open_run
+
+REPO = Path(__file__).parents[1]
+DATA = REPO / "docs" / "design" / "data"
+BRIEF = REPO / "docs" / "design" / "briefs" / "plot-2d"
+pytestmark = pytest.mark.skipif(not DATA.is_dir(), reason="docs/design/data (sample runs) is not in this checkout")
+CUBE = "2026-12-04/iceox/0001"
+VNA = "2026-12-04/bluefors/0001"
+
+
+@pytest.fixture(scope="module")
+def root(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("plot2d")
+    for run in (CUBE, VNA, "2026-12-03/iceox/0001"):
+        shutil.copytree(DATA / run, tmp / "data" / run, ignore=shutil.ignore_patterns(".orchid"))
+    return tmp / "data"
+
+
+@pytest.fixture(scope="module")
+def client(root, tmp_path_factory):
+    return create_app([root], store=Store(tmp_path_factory.mktemp("home")), workers=1).test_client()
+
+
+@pytest.fixture(scope="module")
+def cube():
+    return json.loads((BRIEF / "sample-cube-iceox-0001.json").read_text())
+
+
+@pytest.fixture(scope="module")
+def vna():
+    return json.loads((BRIEF / "sample-vna-bluefors-0001.json").read_text())
+
+
+def describe(client, path):
+    r = client.get(f"/api/plot/run?root=0&path={path}")
+    assert r.status_code == 200, r.data
+    return r.get_json()
+
+
+def data(client, plots, sel=0, path=CUBE):
+    r = client.post("/api/plot/data", json={"root": 0, "path": path, "plots": plots, "sel": sel})
+    assert r.status_code == 200, r.data
+    assert not r.is_json, r.get_json()
+    body = r.data
+    n = struct.unpack("<I", body[:4])[0]
+    head = json.loads(body[4:4 + n])
+    flat = np.frombuffer(body[4 + n:], dtype="<f4")
+    return head, [flat[a["offset"]:a["offset"] + a["n"]] for a in head["arrays"]]
+
+
+def plane(arrays, e, key="z"):
+    return arrays[e[key]].reshape(e["ny"], e["nx"])
+
+
+# ── processing along an axis ──────────────────────────────────────────
+
+RNG = np.random.default_rng(7)
+X = np.linspace(-1, 1, 41)
+Y = np.linspace(-5, 5, 21)
+Z = np.sin(3 * X)[None, :] * np.cos(Y)[:, None] + 0.05 * RNG.standard_normal((21, 41))
+
+
+def by_line(fn, z, axis):
+    """The reference: the 1D function run on each line along ``axis``."""
+    z = np.moveaxis(z, axis, -1)
+    return np.moveaxis(np.stack([fn(row) for row in z.reshape(-1, z.shape[-1])]).reshape(z.shape), -1, axis)
+
+
+@pytest.mark.parametrize("gaps", [False, True])
+@pytest.mark.parametrize("axis", [0, 1])
+def test_each_step_along_an_axis_is_the_1d_step_on_every_line(axis, gaps):
+    z = Z.copy()
+    if gaps:
+        z[3, 5:9] = np.nan
+        z[10:13, 20] = np.nan
+    c = (Y, X)[axis]
+    for fast, slow in [
+        (P.smooth(z, 5, axis=axis), by_line(lambda r: P.smooth(r, 5), z, axis)),
+        (P.derivative(z, c, axis=axis), by_line(lambda r: P.derivative(r, c), z, axis)),
+        (P.subtract_background(z, c, "linear", 15, axis=axis), by_line(lambda r: P.subtract_background(r, c, "linear", 15), z, axis)),
+        (P.subtract_background(z, c, "constant", 20, axis=axis), by_line(lambda r: P.subtract_background(r, c, "constant", 20), z, axis)),
+    ]:
+        assert np.allclose(fast, slow, equal_nan=True)
+
+
+def test_apply_runs_each_step_along_its_own_axis_and_normalize_per_plane():
+    steps = [{"op": "smooth", "on": True, "window": 3, "along": "Vgt"}, {"op": "derivative", "on": True, "along": "Vsd"},
+             {"op": "smooth", "on": False, "window": 9, "along": "Vsd"}]                       # switched off
+    got = P.apply(steps, Z, axes={"Vgt": (1, X), "Vsd": (0, Y)}, plane=(0, 1))
+    assert np.allclose(got, P.derivative(P.smooth(Z, 3, axis=1), Y, axis=0), equal_nan=True)
+    block = np.stack([Z, 2 * Z + 1])                                                         # B × Vsd × Vgt
+    norm = P.apply([{"op": "normalize", "on": True}], block, axes={"Vgt": (2, X), "Vsd": (1, Y)}, plane=(1, 2))
+    assert np.allclose([np.nanmin(norm[i]) for i in (0, 1)], 0) and np.allclose([np.nanmax(norm[i]) for i in (0, 1)], 1)
+    # A step naming no axis of the block runs along the first one given (the map's X).
+    assert np.allclose(P.apply([{"op": "smooth", "on": True, "window": 3}], Z, axes={"Vgt": (1, X), "Vsd": (0, Y)}),
+                       P.smooth(Z, 3, axis=1), equal_nan=True)
+
+
+def test_derivative_units_follow_the_axis_it_runs_along():
+    units = {"Vgt": "V", "Vsd": "mV"}
+    assert P.describe([{"op": "derivative", "on": True, "along": "Vsd"}], "current", "nA", "Vgt", "V", units) == ("dcurrent/dVsd", "nA/mV")
+    assert P.describe([{"op": "derivative", "on": True, "along": "Vgt"}], "current", "nA", "Vgt", "V", units) == ("dcurrent/dVgt", "nA/V")
+    assert P.describe([{"op": "derivative", "on": True}], "current", "nA", "Vgt", "V", units) == ("dcurrent/dVgt", "nA/V")
+
+
+# ── the Auto colour rule ──────────────────────────────────────────────
+
+@pytest.mark.parametrize("values, want", [
+    ([-1.29, 2.96], ("signed", -2.96, 2.96)),            # the cube: both signs substantial, symmetric
+    ([-20.2, 0.41], ("mag-r", -20.2, 0.41)),             # |S21| in dB: mostly negative, reversed magnitude
+    ([0.0, 5.0], ("mag", 0.0, 5.0)),                     # positive only
+    ([-0.4, 5.0], ("mag", -0.4, 5.0)),                   # a small negative dip (8 % of the top) isn't signed
+    ([-5.0, 0.6], ("signed", -5.0, 5.0)),                # 12 % on the other side is
+    ([-3.0, -1.0], ("mag-r", -3.0, -1.0)),               # all negative
+])
+def test_the_auto_colour_rule(values, want):
+    a = P.auto_colours(np.array(values + [np.nan]))
+    assert (a["map"], a["lo"], a["hi"]) == pytest.approx(want)
+
+
+def test_auto_cells_put_the_thumbnail_on_the_same_scale():
+    cells, cmap, lo, hi = P.auto_cells(np.array([[-2.0, 0.0, 4.0, np.nan]]))
+    assert cmap == "signed" and (lo, hi) == (-4.0, 4.0) and cells.tolist() == [[25, 50, 99, -1]]
+    cells, cmap, *_ = P.auto_cells(np.array([[-20.0, -10.0, 0.0]]))                      # mag-r: near 0 stays light
+    assert cmap == "mag" and cells.tolist() == [[99, 49, 0]]                                  # 49.5 rounds to even, then flips
+    assert P.auto_colours(np.full(3, np.nan))["map"] == "mag" and P.auto_cells(np.full(2, np.nan))[0].tolist() == [-1, -1]
+
+
+def test_map_stats_give_the_page_every_range():
+    s = P.map_stats(np.r_[np.arange(100.0), np.nan])
+    assert (s["min"], s["max"], s["positive"], s["auto"]["map"]) == (0.0, 99.0, False, "mag")
+    assert s["p1"] == pytest.approx(0.99) and s["p99"] == pytest.approx(98.01)
+    assert P.map_stats(np.arange(1.0, 5.0))["positive"] is True
+
+
+# ── maps on the fixtures ──────────────────────────────────────────────
+
+def where(z, x, y, fn):
+    i = np.unravel_index(fn(z), z.shape)
+    return z[i], x[i[1]], y[i[0]]
+
+
+@pytest.mark.parametrize("b", [0, 2, 4])
+def test_cube_map_and_its_measurements_match_numpy_on_the_fixture(client, cube, b):
+    head, arrays = data(client, [{"type": "heat", "z": "current", "x": "Vgt", "y": "Vsd", "at": {"B": b}}])
+    e = head["plots"][0]
+    want = np.array(cube["current"], dtype=float)[b]                                    # Vsd × Vgt
+    assert (e["ax"], e["ay"], e["nx"], e["ny"]) == ("Vgt", "Vsd", 41, 21)
+    assert np.allclose(plane(arrays, e), want, atol=1e-4)                               # the fixture is rounded
+    assert np.allclose(arrays[e["xs"]], cube["Vgt"]) and np.allclose(arrays[e["ys"]], cube["Vsd"])
+    m = e["map_measure"]
+    hi, hx, hy = where(want, np.array(cube["Vgt"]), np.array(cube["Vsd"]), np.argmax)
+    lo, lx, ly = where(want, np.array(cube["Vgt"]), np.array(cube["Vsd"]), np.argmin)
+    assert m["max"] == pytest.approx(hi, abs=1e-4) and (m["max_x"], m["max_y"]) == pytest.approx((hx, hy))
+    assert m["min"] == pytest.approx(lo, abs=1e-4) and (m["min_x"], m["min_y"]) == pytest.approx((lx, ly))
+    assert e["stats"]["auto"]["map"] == "signed" and e["at_text"] == f"B = {cube['B'][b]:g} T"
+
+
+def test_vna_map_is_freq_in_ghz_with_reversed_magnitude_and_matches_the_fixture(client, vna):
+    k = 2                                                                                # Vsd = 0 mV in the fixture
+    vsd = describe(client, VNA)["dims"]
+    n_vsd = next(d for d in vsd if d["id"] == "Vsd")
+    i = int(np.argmin(np.abs(np.array(n_vsd["values"]) - vna["Vsd"][k])))
+    head, arrays = data(client, [{"type": "heat", "z": "s21.mag", "x": "freq", "y": "Vgt", "at": {"Vsd": i}}], path=VNA)
+    e = head["plots"][0]
+    want = np.array(vna["mag"], dtype=float)[k]                                          # Vgt × freq
+    assert (e["x_unit"], e["z_unit"], e["nx"], e["ny"]) == ("GHz", "dB", 801, 41)
+    assert np.allclose(arrays[e["xs"]], vna["freq"]) and np.allclose(plane(arrays, e), want, atol=0.006)
+    assert e["stats"]["auto"]["map"] == "mag-r"
+    m = e["map_measure"]
+    lo, lx, ly = where(want, np.array(vna["freq"]), np.array(vna["Vgt"]), np.argmin)
+    assert m["min"] == pytest.approx(lo, abs=0.006) and (m["min_x"], m["min_y"]) == pytest.approx((lx, ly))
+    head, arrays = data(client, [{"type": "heat", "z": "s21.phase", "x": "freq", "y": "Vgt", "at": {"Vsd": i}}], path=VNA)
+    assert np.allclose(plane(arrays, head["plots"][0]), np.array(vna["phase"], dtype=float)[k], atol=0.051)   # phase: 0.1° in the fixture
+
+
+def test_swapping_a_maps_axes_sends_the_transposed_plane_under_the_same_array_index(client):
+    # The page must redraw from the new array: entry.z and the run's version stay the same across a swap.
+    heat = {"type": "heat", "z": "s21.mag", "x": "freq", "y": "Vgt", "at": {"Vsd": 10}}
+    head, arrays = data(client, [heat], path=VNA)
+    head2, arrays2 = data(client, [{**heat, "x": "Vgt", "y": "freq"}], path=VNA)
+    a, b = head["plots"][0], head2["plots"][0]
+    assert (a["nx"], a["ny"], b["nx"], b["ny"]) == (801, 41, 41, 801) and a["z"] == b["z"]
+    assert np.allclose(plane(arrays2, b), plane(arrays, a).T, equal_nan=True)
+    assert np.allclose(arrays2[b["xs"]], arrays[a["ys"]]) and np.allclose(arrays2[b["ys"]], arrays[a["xs"]])
+
+
+# ── the run description and the plot kinds ────────────────────────────
+
+def test_the_two_runs_describe_their_dims_and_readouts(client):
+    d = describe(client, CUBE)
+    assert d["two_d"] and [(x["id"], x["n"]) for x in d["dims"]] == [("B", 5), ("Vsd", 21), ("Vgt", 41), ("freq", 61)]
+    q = {x["id"]: x for x in d["quantities"]}
+    assert q["current"]["map"] and q["current"]["dims"] == ["B", "Vsd", "Vgt"]
+    d = describe(client, VNA)
+    assert [(x["id"], x["n"], x["unit"]) for x in d["dims"]] == [("Vsd", 21, "mV"), ("Vgt", 41, "V"), ("freq", 801, "GHz")]
+    assert {x["id"]: x["map"] for x in d["quantities"]} == {"s21.mag": True, "s21.phase": True}
+    assert describe(client, "2026-12-03/iceox/0001")["two_d"] is False                 # a 1D sweep stays 1D
+
+
+def test_cuts_are_rows_or_columns_of_the_processed_plane_and_measure_every_one(client):
+    # A cut has no steps of its own: it shows the map's (its own `steps`, if sent, are ignored).
+    plots = [{"type": "heat", "z": "current", "x": "Vgt", "y": "Vsd", "at": {"B": 1},
+              "steps": [{"op": "smooth", "on": True, "window": 3, "along": "Vgt"}]},
+             {"type": "line", "y": "current", "x": "Vgt", "cut": True, "at": {"B": 1}, "steps": [{"op": "normalize"}]},
+             {"type": "line", "y": "current", "x": "Vsd", "cut": True, "at": {"B": 1}}]
+    head, arrays = data(client, plots, sel=1)
+    m, cx, cy = head["plots"]
+    assert np.allclose(plane(arrays, cx), plane(arrays, m)) and cx["dir"] == "x" and cx["other"] == "Vsd"
+    assert cy["dir"] == "y" and cy["other"] == "Vgt" and np.allclose(arrays[cy["x"]], arrays[m["ys"]])
+    assert len(cx["cut_measure"]) == 21                                                  # one per Vsd row
+    z = plane(arrays, m)
+    lo, hi = cx["y_range"]
+    assert lo <= np.nanmin(z) and hi >= np.nanmax(z)                                     # fixed over the plane
+    assert m["chip"] == ["smoothed along Vgt"]
+
+
+def test_an_independent_plot_is_its_own_line_at_its_own_sliders(client, cube):
+    plots = [{"type": "heat", "z": "current", "x": "Vgt", "y": "Vsd", "at": {"B": 2}},
+             {"type": "line", "y": "current", "x": "Vsd", "at": {"B": 4, "Vgt": 30}}]
+    head, arrays = data(client, plots, sel=1)
+    e = head["plots"][1]
+    assert e["type"] == "line" and e["at_text"] == "B = 1 T, Vgt = 0.5 V"
+    assert np.allclose(arrays[e["y"]], np.array(cube["current"])[4, :, 30], atol=1e-4)
+    assert np.allclose(arrays[e["x"]], cube["Vsd"])
+    # The map's steps don't touch it; its own are 1D steps on its line, against its x (an `along` is ignored).
+    plots[0]["steps"] = [{"op": "normalize", "on": True}]
+    plots[1]["steps"] = [{"op": "derivative", "on": True, "along": "Vgt"}]
+    head, arrays = data(client, plots, sel=1)
+    e = head["plots"][1]
+    assert np.allclose(arrays[e["y"]], P.derivative(np.array(cube["current"], dtype=float)[4, :, 30], np.array(cube["Vsd"])), atol=1e-3)
+    assert (e["y_label"], e["y_unit"]) == ("dcurrent/dVsd", "nA/mV")
+
+
+def test_a_derivative_along_vsd_changes_the_map_label_and_unit(client):
+    steps = [{"op": "derivative", "on": True, "along": "Vsd"}]
+    head, _ = data(client, [{"type": "heat", "z": "current", "x": "Vgt", "y": "Vsd", "at": {}, "steps": steps}])
+    e = head["plots"][0]
+    assert (e["z_label"], e["z_unit"], e["chip"]) == ("dcurrent/dVsd", "nA/mV", ["d/dVsd"])
+
+
+# ── workspace.json ────────────────────────────────────────────────────
+
+def save(client, ws, path=CUBE):
+    r = client.post("/api/plot/workspace", json={"root": 0, "path": path, "workspace": ws})
+    assert r.status_code == 200, r.data
+    return r.get_json()
+
+
+WS1 = {"version": 1, "plots": [{"type": "line", "y": "current", "x": "Vgt", "b": 2, "fix": {"Vsd": 4}}], "stacks": {},
+       "layout": "single", "hover": True, "outline": True, "raw": True, "meas": True, "sel": 0}
+WS2 = {"version": 2, "plots": [
+    {"type": "heat", "z": "current", "x": "Vgt", "y": "Vsd", "at": {"B": 3}, "cmap": "auto", "rev": False, "range": "clip",
+     "crange": None, "pins": [{"c": "#AD7E00", "Vgt": 0.25, "Vsd": -1.0, "h": True, "v": False}], "own": None},
+    {"type": "line", "y": "current", "x": "Vgt", "cut": True, "at": {"B": 3}, "index": False, "draw": "auto", "color": None, "own": None, "find": "auto"}],
+    "stacks": {"current": [{"op": "smooth", "on": True, "window": 3, "along": "Vsd"}]}, "layout": "over2",
+    "hover": True, "outline": True, "raw": True, "meas": True, "sel": 0}
+
+
+WS3 = {"version": 3, "plots": [
+    {**WS2["plots"][0], "steps": [{"op": "smooth", "on": True, "window": 3, "along": "Vsd"}]},
+    {**WS2["plots"][1], "steps": []}], "layout": "over2", "hover": True, "outline": True, "raw": True, "meas": True, "sel": 0}
+for _p in WS3["plots"]:
+    _p.pop("own")
+
+
+def test_workspace_versions_1_to_3_are_saved_and_read_back_as_written(client):
+    # The server keeps the page's words; the page migrates 1D (`b`/`fix` -> `at`) and the shared stacks of
+    # versions 1 and 2 (copied into each plot's `steps`) when it reads them.
+    for ws in (WS1, WS2, WS3):
+        assert save(client, ws) == {"saved": True, "why": None}
+        assert describe(client, CUBE)["workspace"] == ws
+    assert save(client, {**WS3, "version": 4})["saved"] is False
+
+
+# ── Copy Python ───────────────────────────────────────────────────────
+
+def run_copied(client, path, plots, cursor):
+    text = client.post("/api/plot/python", json={"root": 0, "path": path, "plots": plots, "cursor": cursor}).get_json()["text"]
+    assert text.startswith("import numpy as np\nfrom orchid.vault import open_run\n"), text
+    scope: dict = {}
+    exec(compile(text, "<copied>", "exec"), scope)
+    return text, scope
+
+
+def test_copy_python_runs_as_copied_and_gives_the_page_planes_and_lines(client):
+    steps = [{"op": "smooth", "on": True, "window": 3, "along": "Vgt"},
+             {"op": "background", "on": True, "mode": "linear", "region": 15, "along": "Vsd"},
+             {"op": "derivative", "on": True, "along": "Vsd"}]
+    plots = [{"type": "heat", "z": "current", "x": "Vgt", "y": "Vsd", "at": {"B": 3}, "steps": steps},
+             {"type": "line", "y": "current", "x": "Vgt", "cut": True, "at": {"B": 3}},
+             {"type": "line", "y": "current", "x": "Vsd", "cut": True, "at": {"B": 1}},
+             {"type": "line", "y": "current", "x": "Vsd", "at": {"B": 4, "Vgt": 30}},
+             {"type": "line", "y": "current", "x": "Vgt", "at": {"B": 0, "Vsd": 2},
+              "steps": [{"op": "smooth", "on": True, "window": 5}, {"op": "derivative", "on": True}]}]
+    cursor = {"Vgt": 12, "Vsd": 15}
+    text, s = run_copied(client, CUBE, plots, cursor)
+    head, arrays = data(client, plots)
+    m, c1, c2, l1, l2 = head["plots"]
+    close = lambda a, b: np.allclose(np.asarray(a, dtype="f4"), b, rtol=1e-5, atol=1e-6, equal_nan=True)
+    assert close(s["z1"], plane(arrays, m))
+    assert close(s["x2"], arrays[c1["x"]]) and close(s["y2"], plane(arrays, c1)[cursor["Vsd"], :])
+    assert close(s["x3"], arrays[c2["x"]]) and close(s["y3"], plane(arrays, c2)[:, cursor["Vgt"]])
+    assert close(s["x4"], arrays[l1["x"]]) and close(s["y4"], arrays[l1["y"]])
+    assert close(s["x5"], arrays[l2["x"]]) and close(s["y5"], arrays[l2["y"]])
+    assert "axis=0" in text and "# along Vsd" in text
+
+
+def test_copy_python_on_the_vna_scales_freq_to_ghz_like_the_page(client):
+    plots = [{"type": "heat", "z": "s21.mag", "x": "freq", "y": "Vgt", "at": {"Vsd": 10},
+              "steps": [{"op": "derivative", "on": True, "along": "freq"}]},
+             {"type": "line", "y": "s21.mag", "x": "freq", "cut": True, "at": {"Vsd": 10}}]
+    text, s = run_copied(client, VNA, plots, {"freq": 400, "Vgt": 20})
+    head, arrays = data(client, plots, path=VNA)
+    m, c = head["plots"]
+    assert "1e9" in text and m["z_unit"] == "dB/GHz"
+    assert np.allclose(np.asarray(s["z1"], dtype="f4"), plane(arrays, m), rtol=1e-4, atol=1e-4, equal_nan=True)
+    assert np.allclose(np.asarray(s["y2"], dtype="f4"), plane(arrays, c)[20, :], rtol=1e-4, atol=1e-4, equal_nan=True)
+
+
+# ── the preview (Browse thumbnail) ────────────────────────────────────
+
+def test_a_saved_map_preview_and_the_default_thumbnail_use_the_auto_colours(root):
+    run = open_run(str(root / CUBE))
+    spec = plot2d.spec_for(run, {"type": "heat", "z": "current", "x": "Vgt", "y": "Vsd", "at": {"B": 2}}, [])
+    thumb, label = plot2d.spec_thumb(run, spec, thumbs.LINE_POINTS)
+    assert thumb["type"] == "map" and thumb["cmap"] == "signed" and thumb["lo"] == -thumb["hi"]
+    assert label == "current (saved preview)"
+    vna = open_run(str(root / VNA))
+    spec = plot2d.spec_for(vna, {"type": "heat", "z": "s21.mag", "x": "freq", "y": "Vgt", "at": {}}, [])
+    thumb, _ = plot2d.spec_thumb(vna, spec, thumbs.LINE_POINTS)
+    cells = np.array(thumb["v"])
+    assert thumb["cmap"] == "mag" and np.median(cells) < 10 and cells.max() > 90         # light background, dark dip
+    rec = thumbs.compute(str(root / CUBE))                                               # no preview chosen yet
+    assert rec["thumb"]["type"] == "map" and rec["thumb"]["cmap"] == "signed"
+
+
+def test_a_saved_line_preview_runs_its_steps_against_its_x(root, cube):
+    run = open_run(str(root / CUBE))
+    plot = {"type": "line", "y": "current", "x": "Vsd", "at": {"B": 4, "Vgt": 30},
+            "steps": [{"op": "derivative", "on": True, "along": "Vgt"}]}                 # a line's steps have no axis
+    spec = plot2d.spec_for(run, plot, [])
+    assert spec["kind"] == "line2d" and spec["against"] == "Vsd" and spec["steps"] == [{"op": "derivative", "on": True}]
+    thumb, label = plot2d.spec_thumb(run, spec, thumbs.LINE_POINTS)
+    assert thumb["unit"] == "nA/mV" and "d/dVsd" in label
+    want = P.derivative(np.array(cube["current"], dtype=float)[4, :, 30], np.array(cube["Vsd"]))
+    v = np.array(thumb["v"])
+    assert len(v) == len(want) and np.argmax(v) == np.argmax(want)

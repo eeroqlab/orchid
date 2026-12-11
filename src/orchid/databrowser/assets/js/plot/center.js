@@ -1,0 +1,628 @@
+// Center: the run header and its keys, the plots in a layout grid (brief §5, §5a), drawn with Plotly.js, with our
+// own HTML layer over each plot for the cursor, its chips, the steps chip and the hatching of a run still writing.
+// Plotly draws the data and the axes; positions on the layer come from Plotly's axes after every draw or zoom.
+
+import { esc } from '../format.js';
+import { icons } from '../icons.js';
+import { openMenu } from '../menu.js';
+import { drawTicks, laneHtml, wireLanes } from './lane.js';
+import { addMenu } from './left.js';
+import { MAP_MARGIN, barHtml, edges, mapOverlay, paintMap, wireMap } from './map.js';
+import { RAW, atIndex, colorOf, colourScale, dimOf, drawMode, fmtNum, hiddenOf, isAxis, mapOf, nearestIndex, xKey } from './model.js';
+
+const S = (c, r, cs = 1, rs = 1) => [c, r, cs, rs];
+export const LAYOUTS = [
+  { id: 'single', name: 'Single', cols: 1, rows: 1, slots: [S(1, 1)] },
+  { id: 'stack2', name: '2 stacked', cols: 1, rows: 2, slots: [S(1, 1), S(1, 2)] },
+  { id: 'side2', name: '2 side by side', cols: 2, rows: 1, slots: [S(1, 1), S(2, 1)] },
+  { id: 'stack3', name: '3 stacked', cols: 1, rows: 3, slots: [S(1, 1), S(1, 2), S(1, 3)] },
+  { id: 'over2', name: '1 over 2', cols: 2, rows: 2, slots: [S(1, 1, 2, 1), S(1, 2), S(2, 2)] },
+  { id: 'beside2', name: '1 beside 2', cols: 2, rows: 2, slots: [S(1, 1, 1, 2), S(2, 1), S(2, 2)] },
+  { id: 'grid4', name: '2 × 2', cols: 2, rows: 2, slots: [S(1, 1), S(2, 1), S(1, 2), S(2, 2)] },
+  { id: 'side3', name: '3 side by side', cols: 3, rows: 1, slots: [S(1, 1), S(2, 1), S(3, 1)] },
+  { id: 'grid6', name: '3 × 2', cols: 3, rows: 2, slots: [S(1, 1), S(2, 1), S(3, 1), S(1, 2), S(2, 2), S(3, 2)] },
+];
+export const layoutById = id => LAYOUTS.find(l => l.id === id) || LAYOUTS[1];
+
+// A small picture of a layout: blocks with 1.5 px gaps.
+export function diagram(l, w, h, fill) {
+  const g = 1.5, cw = (w - g * (l.cols - 1)) / l.cols, rh = (h - g * (l.rows - 1)) / l.rows;
+  const rects = l.slots.map(([c, r, cs, rs]) => `<rect x="${((c - 1) * (cw + g)).toFixed(2)}" y="${((r - 1) * (rh + g)).toFixed(2)}" width="${(cs * cw + (cs - 1) * g).toFixed(2)}" height="${(rs * rh + (rs - 1) * g).toFixed(2)}" rx="1.5"/>`).join('');
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" fill="${fill}" aria-hidden="true">${rects}</svg>`;
+}
+
+const GRID = 'rgba(24,24,23,.06)';
+const AXIS_FONT = { family: 'Geist, -apple-system, sans-serif', size: 12, color: '#5E5E59' };
+const TICK_FONT = { family: '"Geist Mono", ui-monospace, monospace', size: 11, color: '#6F6F6A' };
+const GL_ABOVE = 100000;
+// Below this center width every layout is stacked. (The brief's 900 px would stack every layout at 1440 px wide,
+// where the center is about 790 px; see Q003.)
+const NARROW = 640;
+const FOOT_1D = 'Click a plot to select it. Hover follows the same measurement point in every plot. Drag to zoom; plots with the same x zoom together.';
+const FOOT_2D = 'Click a plot to select it. Line cuts follow the cursor on the map; an independent plot has its own sliders and cursor. Drag to zoom; line cuts with the same x zoom together.';
+
+export class Center {
+  constructor(el, app) {
+    this.el = el; this.app = app;
+    this.cards = new Map();                    // plot id -> {card, gd, layer, title}
+    this.guard = false;
+    el.innerHTML = `<div class="pane-body ct"><div class="ct-head"></div><p class="note ct-skipped" hidden></p><div class="ct-grid"></div><div class="ct-extra"></div><div class="ct-note" hidden></div>
+      <p class="note ct-foot"></p></div>`;
+    this.head = el.querySelector('.ct-head');
+    this.skipped = el.querySelector('.ct-skipped');
+    this.grid = el.querySelector('.ct-grid');
+    this.extra = el.querySelector('.ct-extra');
+    this.note = el.querySelector('.ct-note');
+    this.foot = el.querySelector('.ct-foot');
+    this.head.addEventListener('click', e => this.headClick(e));
+    this.grid.addEventListener('click', e => {                                   // R2: as the left panel's
+      const b = e.target.closest('[data-act="add"]');
+      if (b) { if (app.run.two_d) addMenu(app, b); else app.addPlot(); }
+    });
+    new ResizeObserver(() => {
+      const narrow = el.clientWidth < NARROW;
+      if (narrow !== this.narrow) { this.narrow = narrow; this.layoutGrid(); }
+      this.resizeAll();
+    }).observe(el);
+    this.laneObs = new ResizeObserver(entries => { for (const en of entries) drawTicks(en.target); });
+  }
+
+  // ── header ─────────────────────────────────────────────────────────
+  renderHead() {
+    const { run, s, data } = this.app;
+    const status = data?.status !== undefined ? data.status : run.status;
+    const written = data?.written ?? run.written, total = data?.total ?? run.total;
+    const ok = run.one_d || run.two_d;
+    const live = status === null && ok
+      ? `<span class="live well"><i class="live-dot"></i>Live <span class="mono">${total ? `${written} / ${total} pts · ${Math.round(100 * written / total)} %` : `${written} samples`}</span></span>` : '';
+    const l = layoutById(s.layout);
+    const keys = ok ? `<div class="ct-keys">
+      <button type="button" class="key view-key" data-act="view" data-fid="view" aria-haspopup="menu" aria-expanded="false" title="View" aria-label="View">${icons.eye}<span class="chev-r">${icons.chevDown}</span></button>
+      <button type="button" class="key layout-key" data-act="layout" data-fid="layout" aria-haspopup="listbox" aria-expanded="false" title="Layout" aria-label="Layout: ${l.name}">${diagram(l, 20, 15, 'currentColor')}<span class="chev-r">${icons.chevDown}</span></button>
+      <button type="button" class="key icon" data-act="reset" data-fid="reset" title="Reset zoom" aria-label="Reset zoom">${icons.zoomReset}</button>
+      <button type="button" class="key icon" data-act="export" data-fid="export" aria-haspopup="listbox" aria-expanded="false" title="Export" aria-label="Export">${icons.download}</button>
+      <button type="button" class="key icon" data-act="python" data-fid="python" title="Copy Python" aria-label="Copy Python">${icons.code}</button>
+    </div>` : '';
+    this.head.innerHTML = `<button type="button" class="key icon" data-act="back" data-fid="back" title="Back to Browse (Esc)" aria-label="Back to Browse">${icons.back}</button>
+      <h1 class="ct-id mono">${esc(run.id)}</h1>${live}${keys}`;
+  }
+
+  headClick(e) {
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    const app = this.app, act = b.dataset.act;
+    if (act === 'back') app.back();
+    else if (act === 'view') {
+      const s = app.s;
+      const items = [['hover', 'Values under cursor', 'H'], ['outline', 'Selection outline', 'O'], ['raw', 'Raw data behind', 'R']]
+        .map(([value, html, kbd]) => ({ value, html, kbd, checked: !!s[value] }));
+      items.push({ sep: true },
+        { value: 'reset-all', action: true, icon: icons.resetAll, html: 'Reset plots to defaults', title: 'Plots, transforms, layout and view back to how a new run opens. Ctrl+Z undoes.' },
+        { note: app.saveTrouble ? 'Can’t save to this run’s folder; changes last until you close the app.' : 'Plots and transforms are saved with the run and come back when you reopen it.' });
+      openMenu(b, items, { checks: true, cls: 'menu-view', align: 'right', label: 'View',
+        onPick: v => (v === 'reset-all' ? app.resetWorkspace() : app.toggleView(v)) });
+    }
+    else if (act === 'reset') app.resetZoom();
+    else if (act === 'python') app.copyPython();
+    else if (act === 'layout') {
+      openMenu(b, LAYOUTS.map(l => ({ value: l.id, current: l.id === app.s.layout,
+        html: `${diagram(l, 56, 40, l.id === app.s.layout ? '#181817' : '#9A9A95')}<span>${l.name}</span>` })),
+      { grid: 3, cls: 'menu-layouts', align: 'right', label: 'Layout', onPick: v => app.setLayout(v) });
+    } else if (act === 'export') {
+      openMenu(b, [{ value: 'png', html: 'PNG' }, { value: 'svg', html: 'SVG' }, { value: 'csv', html: 'CSV' }],
+        { align: 'right', label: 'Export', onPick: v => this.export(v) });
+    }
+  }
+
+  // ── cards and the grid ─────────────────────────────────────────────
+  render() {
+    this.renderHead();
+    const { run, s } = this.app;
+    const ok = run.one_d || run.two_d;
+    this.note.hidden = ok;
+    this.foot.hidden = !ok;
+    this.foot.textContent = run.two_d ? FOOT_2D : FOOT_1D;
+    this.skipped.hidden = !this.app.ui.skipped;
+    this.skipped.innerHTML = this.app.ui.skipped || '';
+    if (!ok) { this.note.textContent = run.note || 'Nothing to plot.'; }
+    const ids = new Set(s.plots.map(p => p.id));
+    for (const [id, c] of this.cards) if (!ids.has(id) || c.kind !== (p => p && (p.type === 'heat' ? 'heat' : 'line'))(s.plots.find(q => q.id === id))) {
+      window.Plotly?.purge(c.gd); c.card.remove(); this.cards.delete(id);
+    }
+    s.plots.forEach((p, i) => {
+      let c = this.cards.get(p.id);
+      if (!c) c = this.makeCard(p);
+      c.i = i;
+      const range = p.type === 'heat' ? `<button type="button" class="key pc-range" data-act="range" data-i="${i}" data-fid="range:${p.id}" aria-haspopup="menu" aria-expanded="false" title="Colour range"><span>${esc(this.rangeLabel(c, p))}</span>${icons.chevDown}</button>` : '';
+      c.title.innerHTML = `<span>Plot ${i + 1}</span>${range}`;
+      c.card.classList.toggle('sel', i === s.sel);
+      c.card.classList.toggle('outline', s.outline !== false);
+      c.card.setAttribute('aria-label', `Plot ${i + 1}`);
+      if (p.type === 'heat') c.area.setAttribute('aria-label', `Plot ${i + 1} map: arrow keys move the cursor one point (Shift: ten), Enter pins both cuts, Delete unpins the nearest pin`);
+      this.renderLanes(c, p);
+    });
+    this.layoutGrid();
+  }
+
+  makeCard(p) {
+    const card = document.createElement('div');
+    card.className = 'pc';
+    card.setAttribute('role', 'group');
+    card.innerHTML = `<div class="pc-title"></div><div class="pc-area"><div class="pc-bg" hidden></div><canvas class="pc-map" hidden></canvas><div class="pc-plot"></div><div class="pc-frame" hidden></div><div class="pc-layer"></div><div class="pc-cbar" hidden>${barHtml()}</div></div><div class="pc-lanes" hidden></div>`;
+    const c = { card, title: card.querySelector('.pc-title'), area: card.querySelector('.pc-area'), gd: card.querySelector('.pc-plot'), layer: card.querySelector('.pc-layer'),
+      bg: card.querySelector('.pc-bg'), frame: card.querySelector('.pc-frame'), canvas: card.querySelector('.pc-map'), cbar: card.querySelector('.pc-cbar'),
+      lanes: card.querySelector('.pc-lanes'), id: p.id, drawn: false, kind: p.type === 'heat' ? 'heat' : 'line', hk: null };
+    card.classList.toggle('heat', c.kind === 'heat');
+    this.cards.set(p.id, c);
+    this.wireCard(c);
+    if (c.kind === 'heat') wireMap(this, c);
+    c.title.addEventListener('click', e => { const b = e.target.closest('[data-act="range"]'); if (b) this.rangeMenu(b, c); });
+    return c;
+  }
+
+  // ── 2D: sliders under a plot, the colour range menu ────────────────
+  renderLanes(c, p) {
+    const { cat, s, run } = this.app;
+    const hidden = run.two_d ? hiddenOf(cat, p, s.plots) : [];
+    const key = `${hidden.join()}|${hidden.map(d => atIndex(cat, p, d)).join()}`;
+    c.lanes.hidden = !hidden.length;
+    if (c.laneKey === key && c.lanes.isConnected) return;
+    c.laneKey = key;
+    c.lanes.innerHTML = hidden.map(d => laneHtml(`lane:${p.id}:${d}`, dimOf(cat, d), atIndex(cat, p, d))).join('');
+    const dims = Object.fromEntries(hidden.map(d => [d, dimOf(cat, d)]));
+    wireLanes(c.lanes, dims, { onStart: () => this.app.checkpoint(), onInput: (d, i) => { c.laneKey = null; this.app.setAt(c.i, d, i); } });
+    this.laneObs.observe(c.lanes);
+  }
+
+  rangeLabel(c, p) {
+    return c.entry?.stats ? colourScale(p, c.entry.stats).label : 'Auto';
+  }
+
+  rangeMenu(b, c) {
+    const app = this.app, p = app.s.plots[c.i], st = c.entry?.stats;
+    const sc = st ? colourScale(p, st) : null, autoHint = st?.auto?.map === 'signed' ? 'symmetric' : 'full';
+    const items = [['auto', 'Auto', autoHint], ['full', 'Full range', 'min – max'], ['clip', 'Clip 1–99 %', 'ignores spikes'], ['sym', 'Symmetric around 0', ''], ['log', 'Log', st?.positive ? '' : 'needs all values > 0']]
+      .map(([value, name, hint]) => ({ value, current: sc && !p.crange && sc.mode === value, disabled: value === 'log' && !st?.positive,
+        title: value === 'log' && !st?.positive ? 'Greyed: some values are 0 or less' : '',
+        html: `<span>${name}</span>${hint ? `<span class="opt-hint">${hint}</span>` : ''}` }));
+    items.push({ note: 'Drag the handles on the colour bar to set your own range.' });
+    openMenu(b, items, { cls: 'menu-range', align: 'right', label: 'Colour range', onPick: v => app.setRange(c.i, v) });
+  }
+
+  layoutGrid() {
+    const { s } = this.app;
+    if (!s) return;                                                   // a resize before the run has loaded
+    const l = layoutById(s.layout);
+    const narrow = this.narrow;
+    this.grid.style.gridTemplateColumns = narrow ? '1fr' : `repeat(${l.cols}, minmax(0, 1fr))`;
+    this.grid.style.gridTemplateRows = narrow ? '' : `repeat(${l.rows}, minmax(0, 1fr))`;
+    this.grid.classList.toggle('narrow', !!narrow);
+    const inGrid = narrow ? s.plots.length : Math.min(s.plots.length, l.slots.length);
+    this.grid.querySelectorAll('.pc-empty').forEach(n => n.remove());
+    s.plots.forEach((p, i) => {
+      const c = this.cards.get(p.id);
+      if (i < inGrid) {
+        const [col, row, cs, rs] = narrow ? [1, i + 1, 1, 1] : l.slots[i];
+        c.card.style.gridArea = `${row} / ${col} / span ${rs} / span ${cs}`;
+        c.card.classList.remove('extra');
+        this.grid.append(c.card);
+      } else {
+        c.card.style.gridArea = '';
+        c.card.classList.add('extra');
+        this.extra.append(c.card);
+      }
+    });
+    const ok = this.app.run.one_d || this.app.run.two_d;
+    this.grid.hidden = !ok;
+    if (!narrow && ok) for (let k = s.plots.length; k < l.slots.length; k++) {
+      const [col, row, cs, rs] = l.slots[k];
+      // R2: a plain slot with a flat + Add plot row centred in it
+      const cell = document.createElement('div');
+      cell.className = 'pc-empty';
+      cell.style.gridArea = `${row} / ${col} / span ${rs} / span ${cs}`;
+      cell.innerHTML = `<button type="button" class="rt-add" data-act="add" data-fid="empty-${k}">${icons.plus}<span>Add plot</span></button>`;
+      this.grid.append(cell);
+    }
+    this.extra.hidden = !this.extra.children.length;
+    this.fitHeight();
+    requestAnimationFrame(() => this.resizeAll());
+  }
+
+  // The layout fills the pane's height, less the header and the footer note (P9); extra plots go below it.
+  fitHeight() {
+    if (this.narrow || !(this.app.run?.one_d || this.app.run?.two_d)) { this.grid.style.height = ''; return; }
+    const body = this.grid.parentElement, cs = getComputedStyle(body), gap = parseFloat(cs.rowGap) || 14;
+    const avail = body.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - this.head.offsetHeight - this.foot.offsetHeight - 2 * gap
+      - (this.skipped.hidden ? 0 : this.skipped.offsetHeight + gap);
+    this.grid.style.height = `${Math.max(320, Math.floor(avail))}px`;
+  }
+
+  resizeAll() {
+    this.fitHeight();
+    if (!window.Plotly) return;
+    for (const c of this.cards.values()) if (c.drawn) window.Plotly.Plots.resize(c.gd);
+  }
+
+  // ── 2D drawing ─────────────────────────────────────────────────────
+  drawHeat(c, p, e) {
+    const { s, data } = this.app;
+    c.Z = data.arrays[e.z]; c.R = data.arrays[e.raw]; c.XS = data.arrays[e.xs]; c.YS = data.arrays[e.ys];
+    c.nx = e.nx; c.ny = e.ny;
+    const ex = edges(c.XS), ey = edges(c.YS);
+    const xr = s.zoom[p.x] || [ex.lo, ex.hi], yr = s.yzoom[p.id] || [ey.lo, ey.hi];
+    const axis = (name, unit, r) => ({ title: { text: axisTitle(name, unit), font: AXIS_FONT, standoff: 8 }, showgrid: false, zeroline: false, showline: false,
+      ticks: '', tickfont: TICK_FONT, automargin: false, range: r, autorange: false });
+    const layout = { margin: MAP_MARGIN, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', font: AXIS_FONT, showlegend: false, hovermode: false,
+      dragmode: 'zoom', xaxis: axis(e.x_label, e.x_unit, xr), yaxis: axis(e.y_label, e.y_unit, yr) };
+    const trace = { type: 'scatter', x: [ex.lo, ex.hi], y: [ey.lo, ey.hi], mode: 'markers', marker: { opacity: 0 }, hoverinfo: 'skip' };
+    this.guard = true;
+    window.Plotly.react(c.gd, [trace], layout, { displayModeBar: false, doubleClick: false, responsive: true, scrollZoom: false, showTips: false });
+    this.guard = false;
+    c.drawn = true;
+    paintMap(c, p);
+    mapOverlay(this, c);
+    const key = c.title.querySelector('.pc-range span');
+    if (key) key.textContent = this.rangeLabel(c, p);
+  }
+
+  // A cut's lines from its plane: the row (or column) at the map cursor, and one per pin in its direction.
+  cutLine(e, plane, j) {
+    const nx = e.nx, ny = e.ny;
+    if (!Number.isInteger(j)) return null;
+    if (e.dir === 'x') return j < ny ? plane.subarray(j * nx, (j + 1) * nx) : null;
+    if (j >= nx) return null;
+    const out = new Float32Array(ny);
+    for (let r = 0; r < ny; r++) out[r] = plane[r * nx + j];
+    return out;
+  }
+
+  cutPins(e) {
+    const { cat, s } = this.app, m = mapOf(cat, s.plots);
+    if (!m) return [];
+    const other = dimOf(cat, e.other), dir = e.dir === 'x' ? 'h' : 'v';
+    return (m.pins || []).filter(q => q[dir] && Number.isFinite(q[e.other])).map(q => ({ c: q.c, j: nearestIndex(other.values, q[e.other]) }));
+  }
+
+  // Redraw the cuts and the maps' layers after the map cursor or the pins moved (no request: slices of planes).
+  cursorMoved() {
+    for (const c of this.cards.values()) {
+      if (!c.drawn || !c.entry) continue;
+      if (c.kind === 'heat') mapOverlay(this, c);
+      else if (c.entry.type === 'cut') this.drawOne(c);
+      else this.overlay(c);                               // an independent plot: the map cursor's guide line
+    }
+  }
+
+  // 2D linked hover: where a guide line goes on this line plot, or null. Another line plot hovered with the same x
+  // (the linked-zoom key) puts one at its x value; the map cursor puts one on an independent plot whose x is a map
+  // axis. A guide marks a value only: it moves no cursor (hovering a plot never moves the map's).
+  guideAt(p) {
+    const { cat, s, mc } = this.app, h = this.hov;
+    if (h && h.id !== p.id && h.key === xKey(p)) return h.v;
+    const m = mapOf(cat, s.plots);
+    if (!p.cut && m && mc.on && (p.x === m.x || p.x === m.y) && Number.isInteger(mc.pos[p.x])) return dimOf(cat, p.x)?.values[mc.pos[p.x]] ?? null;
+    return null;
+  }
+
+  // The hovered line plot changed: redraw the layers of the others with the same x.
+  hovered(c, k) {
+    const p = this.app.s.plots[c.i];
+    const was = this.hov;
+    this.hov = k === null || !p ? null : { id: p.id, key: xKey(p), v: c.X[k] };
+    const keys = new Set([was?.key, this.hov?.key].filter(Boolean));
+    for (const o of this.cards.values()) {
+      const q = this.app.s.plots[o.i];
+      if (o !== c && o.kind !== 'heat' && q && keys.has(xKey(q))) this.overlay(o);
+    }
+  }
+
+  drawOne(c) {
+    const { s, data } = this.app;
+    const p = s.plots[c.i], e = data?.byId.get(p.id);
+    if (!e || !e.ok) return;
+    this.drawLine(c, p, e);
+  }
+
+  // ── drawing ────────────────────────────────────────────────────────
+  draw() {
+    const { s, data, cat } = this.app;
+    if (!data || !window.Plotly) return;
+    s.plots.forEach((p, i) => {
+      const c = this.cards.get(p.id), e = data.byId.get(p.id);
+      if (!c) return;
+      if (!e || !e.ok) { window.Plotly.purge(c.gd); c.drawn = false; c.entry = null; c.bg.hidden = c.frame.hidden = true; c.layer.innerHTML = `<div class="pc-why">${esc(e?.why || 'Waiting for data…')}</div>`; return; }
+      c.entry = e;
+      if (e.type === 'heat') { this.drawHeat(c, p, e); return; }
+      c.canvas.hidden = c.cbar.hidden = true;
+      this.drawLine(c, p, e);
+    });
+  }
+
+  drawLine(c, p, e) {
+    const { s, data, cat, mc } = this.app;
+    {
+      let X = data.arrays[e.x], Y, R, pins = [];
+      if (e.type === 'cut') {
+        const P = data.arrays[e.z], PR = data.arrays[e.raw];
+        const j = mc.on ? mc.pos[e.other] : null;
+        Y = this.cutLine(e, P, j) || new Float32Array(X.length).fill(NaN);
+        R = this.cutLine(e, PR, j) || new Float32Array(X.length).fill(NaN);
+        pins = this.cutPins(e).map(q => ({ c: q.c, y: this.cutLine(e, P, q.j) }));
+      } else { Y = data.arrays[e.y]; R = data.arrays[e.raw]; }
+      c.X = X; c.Y = Y; c.pinYs = pins;
+      const col = colorOf(cat, p);
+      const mode = drawMode(cat, p);
+      const type = X.length > GL_ABOVE ? 'scattergl' : 'scatter';
+      const traces = [];
+      // Auto against a readout: points with a faint line in measurement order, except a derivative, where that line
+      // is spaghetti across a noisy x: points only (P10).
+      const faint = p.draw === 'auto' && mode === 'points' && !e.deriv;
+      const tr = (y, color, width, size, extra = {}) => {
+        const m = mode === 'lines' ? 'lines' : mode === 'points' ? 'markers' : 'lines+markers';
+        return { type, x: X, y, mode: m, line: { color, width }, marker: { color, size }, connectgaps: false, hoverinfo: 'skip', ...extra };
+      };
+      if (s.raw && e.has_steps && !e.unit_changed) {
+        if (faint) traces.push({ type, x: X, y: R, mode: 'lines', line: { color: RAW, width: 1.5 }, opacity: 0.3, connectgaps: false, hoverinfo: 'skip' });
+        traces.push(tr(R, RAW, 1.5, 4));
+      }
+      for (const q of pins) traces.push(tr(q.y, q.c, 2, 4));
+      if (faint) traces.push({ type, x: X, y: Y, mode: 'lines', line: { color: col, width: 1.5 }, opacity: 0.3, connectgaps: false, hoverinfo: 'skip' });
+      traces.push(tr(Y, col, 2, 5));
+      const xk = xKey(p);
+      const sweepAxis = !p.index && isAxis(cat, p.x) && p.x !== 'time';
+      let xr = s.zoom[xk] || null;
+      if (!xr && sweepAxis) xr = finiteRange(X);
+      if (!xr && p.index) xr = [0, Math.max(1, X.length - 1)];
+      const yr = s.yzoom[p.id] || (e.type === 'cut' ? (s.raw && e.has_steps && !e.unit_changed ? e.y_range_raw : e.y_range) : e.y_range) || null;
+      const layout = {
+        margin: { l: 64, r: 12, t: 8, b: 42 }, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', font: AXIS_FONT,
+        showlegend: false, hovermode: false, dragmode: 'zoom',
+        xaxis: { title: { text: axisTitle(e.x_label, e.x_unit), font: AXIS_FONT, standoff: 8 }, gridcolor: GRID, zeroline: false, showline: false,
+          ticks: '', tickfont: TICK_FONT, automargin: false, ...(xr ? { range: xr, autorange: false } : { autorange: true }) },
+        yaxis: { title: { text: axisTitle(e.y_label, e.y_unit), font: AXIS_FONT, standoff: 8 }, gridcolor: GRID, zeroline: false, showline: false,
+          ticks: '', tickfont: TICK_FONT, automargin: false, ...(yr ? { range: yr, autorange: false } : { autorange: true }) },
+      };
+      this.guard = true;
+      window.Plotly.react(c.gd, traces, layout, { displayModeBar: false, doubleClick: false, responsive: true, scrollZoom: false, showTips: false });
+      this.guard = false;
+      c.drawn = true;
+      this.overlay(c);
+    }
+  }
+
+  // ── the HTML layer ─────────────────────────────────────────────────
+  overlays() { for (const c of this.cards.values()) this.overlay(c); }
+
+  overlay(c) {
+    const { s, data, cat } = this.app;
+    const e = c.entry;
+    if (!e || !c.drawn) return;
+    if (c.kind === 'heat') { mapOverlay(this, c); return; }
+    const fl = c.gd._fullLayout;
+    if (!fl || !fl.xaxis || !fl.yaxis) return;
+    const xa = fl.xaxis, ya = fl.yaxis;
+    const L = xa._offset, T = ya._offset, W = xa._length, H = ya._length;
+    // The frame and its fill wrap the data area only; titles, labels and ticks sit outside (P7).
+    const box = `left:${L}px;top:${T}px;width:${W}px;height:${H}px`;
+    c.bg.style.cssText = box; c.frame.style.cssText = box;
+    c.bg.hidden = c.frame.hidden = false;
+    const px = v => xa.l2p(v), py = v => ya.l2p(v);
+    const p = s.plots[c.i];
+    const col = colorOf(cat, p);
+    let html = '';
+    // Hatching: the part of the sweep axis not measured yet.
+    const status = data.status;
+    if (!this.app.run.two_d && status === null && data.total && !p.index && isAxis(cat, p.x) && data.written < c.X.length) {
+      const from = data.written > 0 ? px(c.X[data.written - 1]) : px(c.X[0]);
+      const to = px(c.X[c.X.length - 1]);
+      const a = Math.max(0, Math.min(from, to)), b = Math.min(W, Math.max(from, to));
+      if (b > a) html += `<div class="hatch" style="left:${a}px;width:${b - a}px"></div>`;
+    }
+    // The hovered point: the 1D cursor; on a cut, the pointer over it, else the map cursor; on an independent plot,
+    // the pointer over it.
+    const cut = e.type === 'cut';
+    const k = !this.app.run.two_d ? s.cur : cut ? (c.hk ?? (this.app.mc.on ? this.app.mc.pos[p.x] : null)) : c.hk;
+    if (s.hover && k !== null && k !== undefined && k >= 0 && k < c.X.length) {
+      const xv = c.X[k];
+      // A cut's lines: the live one (empty while the map cursor is off the map) and one per pin.
+      const lines = [{ y: c.Y, c: col }, ...(cut ? (c.pinYs || []).filter(q => q.y) : [])].filter((q, n) => n > 0 || !cut || Number.isFinite(q.y[k]));
+      if (Number.isFinite(xv)) {
+        const x = px(xv);
+        if (e.sweep_x && x >= 0 && x <= W) html += `<div class="cur-line" style="left:${x}px"></div>`;
+        for (const q of lines) {
+          if (!Number.isFinite(q.y[k])) continue;
+          const y = py(q.y[k]);
+          if (x >= -4 && x <= W + 4 && y >= -4 && y <= H + 4) html += `<div class="cur-dot" style="left:${x}px;top:${y}px;background:${q.c}"></div>`;
+        }
+        const xt = `${esc(e.x_label)} ${fmtNum(xv)}${e.x_unit ? ` ${esc(e.x_unit)}` : ''}`;
+        html += `<div class="chip-x mono" style="left:${Math.max(0, Math.min(W, x))}px">${xt}</div>`;
+      }
+      const val = v => (Number.isFinite(v) ? `${fmtNum(v)}${e.y_unit ? ` ${esc(e.y_unit)}` : ''}` : '—');
+      if (lines.length) html += `<div class="chip-v mono">${lines.map(q => `<span class="chip-part"><i style="background:${q.c}"></i>${val(q.y[k])}</span>`).join('')}</div>`;
+    } else if (this.app.run.two_d && s.hover) {
+      const g = this.guideAt(p);
+      const x = Number.isFinite(g) ? px(g) : NaN;
+      if (x >= 0 && x <= W) html += `<div class="cur-guide" style="left:${x}px"></div>`;
+    }
+    if (e.chip.length) html += `<div class="chip-steps mono">${esc(e.chip.join(' → '))}</div>`;
+    c.layer.innerHTML = `<div class="pc-clip" style="left:${L}px;top:${T}px;width:${W}px;height:${H}px">${html}</div>`;
+  }
+
+  // ── pointer, zoom ──────────────────────────────────────────────────
+  wireCard(c) {
+    const app = this.app;
+    let frame = 0;
+    // A click anywhere on the card (title, axes, data) selects the plot; a drag (zoom) doesn't. Plotly covers the
+    // page while a drag may start, so the release lands on its cover, not here: it is caught on the window.
+    c.card.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      const x0 = e.clientX, y0 = e.clientY;
+      window.addEventListener('pointerup', u => {
+        if (Math.hypot(u.clientX - x0, u.clientY - y0) < 4) app.select(c.i);
+      }, { once: true, capture: true });
+    }, true);
+    c.area.addEventListener('pointermove', e => {
+      if (!app.s.hover || !c.drawn || e.buttons || c.kind === 'heat') return;
+      const r = c.area.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const k = this.nearest(c, mx, my);
+        // 2D: the plot's own hover point (a cut's too: hovering a cut doesn't move the map cursor).
+        if (app.run.two_d) { if (k !== c.hk) { c.hk = k; this.overlay(c); this.hovered(c, k); } return; }
+        if (k !== null && k !== app.s.cur) app.setCursor(k);
+      });
+    });
+    c.area.addEventListener('pointerleave', () => {
+      if (!app.run.two_d || c.kind === 'heat' || c.hk === null) return;
+      cancelAnimationFrame(frame);
+      c.hk = null;
+      this.overlay(c);
+      this.hovered(c, null);
+    });
+    c.area.addEventListener('dblclick', () => app.resetZoom(c.i));
+    const hook = () => {
+      if (c.hooked || !c.gd.on) return;
+      c.hooked = true;
+      c.gd.on('plotly_relayout', ev => {
+        if (this.guard) return;
+        const p = app.s.plots[c.i];
+        const xr = ev['xaxis.range[0]'] !== undefined ? [ev['xaxis.range[0]'], ev['xaxis.range[1]']] : ev['xaxis.range'];
+        const yr = ev['yaxis.range[0]'] !== undefined ? [ev['yaxis.range[0]'], ev['yaxis.range[1]']] : ev['yaxis.range'];
+        if (xr) app.zoomTo(xKey(p), xr);
+        if (yr) app.s.yzoom[p.id] = yr;
+        if (c.kind === 'heat') paintMap(c, p);
+        this.overlay(c);
+      });
+      c.gd.on('plotly_afterplot', () => { if (c.kind === 'heat') paintMap(c, app.s.plots[c.i]); this.overlay(c); });
+    };
+    c.hook = hook;
+    const obs = new MutationObserver(() => { if (c.gd.on) { hook(); obs.disconnect(); } });
+    obs.observe(c.gd, { childList: true });
+  }
+
+  // Apply an x range to every plot with this x key (linked zoom), except the one it came from.
+  applyZoom(key, range) {
+    if (!window.Plotly) return;
+    this.guard = true;
+    for (const c of this.cards.values()) {
+      const p = this.app.s.plots[c.i];
+      if (!p || !c.drawn || xKey(p) !== key) continue;
+      const cur = c.gd._fullLayout?.xaxis?.range;
+      if (cur && range && Math.abs(cur[0] - range[0]) < 1e-12 && Math.abs(cur[1] - range[1]) < 1e-12) continue;
+      window.Plotly.relayout(c.gd, range ? { 'xaxis.range': range, 'xaxis.autorange': false } : { 'xaxis.autorange': true });
+    }
+    this.guard = false;
+  }
+
+  // The measurement point nearest the pointer: by x when x is the sweep axis (or time, or the index), by x and y
+  // (on screen) otherwise.
+  nearest(c, mx, my) {
+    const fl = c.gd._fullLayout, xa = fl.xaxis, ya = fl.yaxis;
+    const lx = mx - xa._offset, ly = my - ya._offset;
+    if (lx < 0 || lx > xa._length || ly < 0 || ly > ya._length) return null;
+    const X = c.X, Y = c.Y, cut = c.entry.type === 'cut';
+    let best = null, bd = Infinity;
+    if (c.entry.sweep_x) {
+      const xv = xa.p2l(lx);
+      for (let i = 0; i < X.length; i++) {                 // a cut by x alone: its live line is empty off the map
+        if ((!cut && !Number.isFinite(Y[i])) || !Number.isFinite(X[i])) continue;
+        const d = Math.abs(X[i] - xv);
+        if (d < bd) { bd = d; best = i; }
+      }
+    } else {
+      for (let i = 0; i < X.length; i++) {
+        if (!Number.isFinite(Y[i]) || !Number.isFinite(X[i])) continue;
+        const dx = xa.l2p(X[i]) - lx, dy = ya.l2p(Y[i]) - ly, d = dx * dx + dy * dy;
+        if (d < bd) { bd = d; best = i; }
+      }
+    }
+    return best;
+  }
+
+  // ── export ─────────────────────────────────────────────────────────
+  async export(kind) {
+    const app = this.app;
+    const name = `${app.run.id}-plots`;
+    if (kind === 'csv') { download(new Blob([app.csv()], { type: 'text/csv' }), `${name}.csv`); return; }
+    const cards = [...this.cards.values()].filter(c => c.drawn).sort((a, b) => a.i - b.i);
+    if (!cards.length) return;
+    const box = this.grid.parentElement.getBoundingClientRect();
+    const items = await Promise.all(cards.map(async c => {
+      const r = c.card.getBoundingClientRect(), a = c.area.getBoundingClientRect();
+      const url = await window.Plotly.toImage(c.gd, { format: kind === 'svg' ? 'svg' : 'png', width: Math.round(a.width), height: Math.round(a.height), scale: kind === 'svg' ? 1 : 2 });
+      const xa = c.gd._fullLayout.xaxis, ya = c.gd._fullLayout.yaxis;
+      // A map card: its canvas image goes under Plotly's (transparent) plot area, and the colour bar beside it.
+      const heat = c.kind === 'heat' && !c.canvas.hidden ? { map: c.canvas.toDataURL('image/png'), bar: barExport(c, a) } : null;
+      return { url, title: `Plot ${c.i + 1}`, x: r.left - box.left, y: r.top - box.top, ax: a.left - box.left, ay: a.top - box.top, w: a.width, h: a.height, right: r.right - box.left, bottom: a.bottom - box.top,
+        fx: xa._offset, fy: ya._offset, fw: xa._length, fh: ya._length, heat };
+    }));
+    const W = Math.ceil(Math.max(...items.map(i => i.right)) + 16), H = Math.ceil(Math.max(...items.map(i => i.bottom)) + 16);
+    const ox = 16 - Math.min(...items.map(i => i.x)), oy = 16 - Math.min(...items.map(i => i.y));
+    if (kind === 'svg') {
+      // The frame is the hairline one: exports never draw the selection outline (P8).
+      const body = items.map(i => `<text x="${i.x + ox + 64}" y="${i.y + oy + 14}" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#181817">${i.title}</text>` +
+        `<rect x="${i.ax + ox + i.fx}" y="${i.ay + oy + i.fy}" width="${i.fw}" height="${i.fh}" rx="8" fill="#FBFBFA"/>` +
+        (i.heat ? `<image x="${i.ax + ox + i.fx}" y="${i.ay + oy + i.fy}" width="${i.fw}" height="${i.fh}" preserveAspectRatio="none" style="image-rendering:pixelated" href="${i.heat.map}"/>` + barSvg(i.heat.bar, i.ax + ox, i.ay + oy) : '') +
+        `<image x="${i.ax + ox}" y="${i.ay + oy}" width="${i.w}" height="${i.h}" href="${i.url}"/>` +
+        `<rect x="${i.ax + ox + i.fx + 0.5}" y="${i.ay + oy + i.fy + 0.5}" width="${i.fw - 1}" height="${i.fh - 1}" rx="7.5" fill="none" stroke="rgba(24,24,23,.10)"/>`).join('');
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><rect width="100%" height="100%" fill="#F7F7F5"/>${body}</svg>`;
+      download(new Blob([svg], { type: 'image/svg+xml' }), `${name}.svg`);
+      return;
+    }
+    const k = 2, cv = document.createElement('canvas');
+    cv.width = W * k; cv.height = H * k;
+    const g = cv.getContext('2d');
+    g.scale(k, k);
+    g.fillStyle = '#F7F7F5'; g.fillRect(0, 0, W, H);
+    for (const i of items) {
+      const img = await loadImage(i.url);
+      const fx = i.ax + ox + i.fx, fy = i.ay + oy + i.fy;
+      g.fillStyle = '#181817'; g.font = '600 14px Geist, sans-serif'; g.fillText(i.title, i.x + ox + 64, i.y + oy + 14);
+      g.beginPath(); g.roundRect(fx, fy, i.fw, i.fh, 8); g.fillStyle = '#FBFBFA'; g.fill();
+      if (i.heat) {
+        g.save(); g.beginPath(); g.roundRect(fx, fy, i.fw, i.fh, 8); g.clip(); g.imageSmoothingEnabled = false;
+        g.drawImage(await loadImage(i.heat.map), fx, fy, i.fw, i.fh); g.restore();
+        const b = i.heat.bar, bx = i.ax + ox + b.x, by = i.ay + oy + b.y;
+        g.save(); g.beginPath(); g.roundRect(bx, by, 12, b.h, 3); g.clip(); g.drawImage(await loadImage(b.url), bx, by, 12, b.h); g.restore();
+        g.fillStyle = '#6B6B66'; g.font = '11px "Geist Mono", monospace'; g.textBaseline = 'middle';
+        for (const t of b.ticks) g.fillText(t.text, bx + 18, by + t.y);
+        g.textBaseline = 'alphabetic';
+      }
+      g.drawImage(img, i.ax + ox, i.ay + oy, i.w, i.h);
+      g.beginPath(); g.roundRect(fx + 0.5, fy + 0.5, i.fw - 1, i.fh - 1, 7.5); g.strokeStyle = 'rgba(24,24,23,.10)'; g.lineWidth = 1; g.stroke();
+    }
+    cv.toBlob(b => download(b, `${name}.png`), 'image/png');
+  }
+}
+
+// The colour bar of a map card, for export: its canvas and labels, placed relative to the card's area.
+function barExport(c, a) {
+  const col = c.cbar.querySelector('.cb-col canvas'), cb = col.getBoundingClientRect();
+  const ticks = [...c.cbar.querySelectorAll('.cb-ticks span')].map(t => { const r = t.getBoundingClientRect(); return { text: t.textContent, y: r.top + r.height / 2 - cb.top }; });
+  return { url: col.toDataURL('image/png'), x: cb.left - a.left, y: cb.top - a.top, h: cb.height, ticks };
+}
+
+function barSvg(b, x0, y0) {
+  const x = x0 + b.x, y = y0 + b.y;
+  return `<image x="${x}" y="${y}" width="12" height="${b.h}" preserveAspectRatio="none" href="${b.url}"/>` +
+    `<rect x="${x + 0.5}" y="${y + 0.5}" width="11" height="${b.h - 1}" rx="2.5" fill="none" stroke="rgba(24,24,23,.10)"/>` +
+    b.ticks.map(t => `<text x="${x + 18}" y="${y + t.y}" dominant-baseline="middle" font-family="Geist Mono, monospace" font-size="11" fill="#6B6B66">${esc(t.text)}</text>`).join('');
+}
+
+function finiteRange(a) {
+  let lo = Infinity, hi = -Infinity;
+  for (const v of a) if (Number.isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  return lo < hi ? [lo, hi] : null;
+}
+
+const axisTitle = (name, unit) => esc(unit ? `${name} (${unit})` : name);
+
+function download(blob, name) {
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+function loadImage(src) {
+  return new Promise((ok, fail) => { const i = new Image(); i.onload = () => ok(i); i.onerror = fail; i.src = src; });
+}

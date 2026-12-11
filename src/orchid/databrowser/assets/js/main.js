@@ -32,6 +32,17 @@ function writeHash(s, root) {
   if (h !== location.hash) history.replaceState(null, '', h);
 }
 
+// Browse ↔ Plot (polish-03 R6), this browser tab only: the Plot tab goes back to the run last opened in Plot, and
+// Plot's Browse tab comes back here with the hash (selection, filters) and the scroll as they were.
+const LAST_PLOT = 'orchid.plot', LAST_BROWSE = 'orchid.browse';
+const lastPlot = () => sessionStorage.getItem(LAST_PLOT);
+function keepBrowse() {
+  sessionStorage.setItem(LAST_BROWSE, JSON.stringify({ url: location.href, top: center?.scroller.scrollTop || 0 }));
+}
+function savedTop() {
+  try { const b = JSON.parse(sessionStorage.getItem(LAST_BROWSE)); return b && b.url === location.href ? b.top : null; } catch { return null; }
+}
+
 // ── the app ──────────────────────────────────────────────────────────
 
 const $ = sel => document.querySelector(sel);
@@ -162,7 +173,7 @@ function render() {
   const where = s.day === 'starred' ? 'Starred' : s.day === 'all' ? 'All days' : esc(s.day || '');
   $('#crumbs').innerHTML = !app.root || !s.day ? '<span>Data</span>' : `<span>Data</span><span class="sep">/</span><span class="mono">${where}</span>` +
     (s.day && s.day !== 'all' && s.day !== 'starred' ? `<span class="sep">/</span><span>${s.fridge ? esc(s.fridge) : 'all fridges'}</span>` : '');
-  $('#tab-plot').href = s.sel ? `/plot?root=${app.root}&run=${encodeURIComponent(s.sel)}` : '/plot';
+  $('#tab-plot').href = lastPlot() || (s.sel ? `/plot?root=${app.root}&run=${encodeURIComponent(s.sel)}` : '/plot');
 }
 
 // Re-rendering a pane replaces its buttons; put keyboard focus back on the same control.
@@ -253,8 +264,11 @@ window.addEventListener('hashchange', () => {
   app.roots = await getJSON('/api/roots');
   app.root = app.resolveRoot(fromHash.root);
   app.thumbs.root = app.root;
+  const top = savedTop();
   await refresh(true);
-  center.revealSelected();                       // a reload or a shared link shows the selected run
+  if (top) { center.scroller.scrollTop = top; center.paint(); }   // back from Plot: as it was left
+  else center.revealSelected();                  // a reload or a shared link shows the selected run
+  window.addEventListener('pagehide', keepBrowse);
   setInterval(() => refresh(false), POLL_MS);
   window.__browse = app;                         // for inspection while debugging
 })();

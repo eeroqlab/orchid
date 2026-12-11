@@ -32,10 +32,12 @@ from pathlib import Path
 import numpy as np
 
 from ..vault import open_run
+from . import process
+from .plotdata import spec_thumb
 
 log = logging.getLogger("orchid.databrowser.thumbs")
 
-VERSION = 1
+VERSION = 2                                   # 2: maps carry Auto colours (cmap), plot-2d
 CACHE_DIR = ".orchid"
 CACHE_FILE = "preview.json"
 LINE_POINTS = 120
@@ -85,14 +87,21 @@ def read_cache(run_dir: str) -> dict | None:
 def write_cache(run_dir: str, record: dict) -> bool:
     """Write the record into the run folder; False if the folder can't be written."""
     folder = os.path.join(run_dir, CACHE_DIR)
+    tmp = None
     try:
         os.makedirs(folder, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=folder, prefix=".preview-", suffix=".json")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(record, f, separators=(",", ":"))
+        os.chmod(tmp, 0o644)              # mkstemp makes it owner-only; others opening the run must read it
         os.replace(tmp, cache_path(run_dir))
         return True
     except OSError:
+        if tmp and os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
         return False
 
 
@@ -271,6 +280,16 @@ def extract(run, plan: dict, mask: np.ndarray | None = None) -> dict:
         elif mask.T.shape == data.shape:
             data = np.where(mask.T, data, np.nan)
     v, lo, hi, vmin, vmax = _scale(data)
+    cmap = None
+    if is_map:
+        # A map takes the Plot page's Auto colours when they aren't plain magnitude (signed, or mostly negative
+        # like dB); a magnitude map keeps the 1–99 % scale so one spike doesn't wash it out.
+        auto = process.auto_colours(data)
+        if auto["map"] != "mag":
+            cells, cmap, lo, hi = process.auto_cells(data)
+            v = cells.tolist()
+        else:
+            cmap = "mag"
     xi = roles.index("x") if "x" in roles else None
     yi = roles.index("y") if "y" in roles else None
 
@@ -288,24 +307,38 @@ def extract(run, plan: dict, mask: np.ndarray | None = None) -> dict:
         units = run.trailing_units.get(r.name, {}).get("component")
         if comp is not None and units:
             unit = units[0]
-    return {"type": "map" if is_map else "line", "v": v, "lo": lo, "hi": hi, "min": vmin, "max": vmax,
+    out = {"type": "map" if is_map else "line", "v": v, "lo": lo, "hi": hi, "min": vmin, "max": vmax,
             "unit": unit, "x": axis(xi), "y": axis(yi),
             "slice": ", ".join(f"{s['label']} mid" for s in slices) or None, "slices": slices}
+    if cmap:
+        out["cmap"] = cmap
+    return out
 
 
-def compute(run_dir: str) -> dict:
-    """A fresh preview record for one run (thumbnail, written fraction, size)."""
+def compute(run_dir: str, spec: dict | None = None) -> dict:
+    """A fresh preview record for one run (thumbnail, written fraction, size). ``spec``: the preview chosen on the
+    Plot page, when it can't be kept in the run folder (else it's read from there)."""
     started = time.perf_counter()
     stamp = made_from(run_dir)
     previous = read_cache(run_dir) or {}
-    spec = previous.get("spec") if isinstance(previous.get("spec"), dict) else None
+    if spec is None:
+        spec = previous.get("spec") if isinstance(previous.get("spec"), dict) else None
     record = {"version": VERSION, "made_from": stamp, "made_at": time.time(), "size": size_on_disk(run_dir)}
     if spec:
         record["spec"] = spec
     try:
         run = open_run(run_dir)
-        plan = choose(run, spec)
-        if plan is None:
+        if spec and spec.get("q") and spec.get("kind") in ("map", "line2d"):
+            from . import plot2d
+            made = plot2d.spec_thumb(run, spec, LINE_POINTS)
+        else:
+            made = spec_thumb(run, spec, LINE_POINTS, _scale) if spec and spec.get("q") else None
+        plan = None if made else choose(run, spec)
+        if made:
+            record["thumb"], label = made
+            record["source"] = {"readout": label, "rule": "spec"}
+            record["written"] = 1.0 if run.kind == "monitor" or run.is_complete else None
+        elif plan is None:
             record.update(source=None, thumb=None, written=1.0 if run.is_complete else None)
         else:
             mask = None
@@ -352,11 +385,24 @@ class ThumbQueue:
         self._busy: set[str] = set()
         self._cond = threading.Condition()
         self.read_only: set[str] = set()         # run folders the cache could not be written to
+        self.specs: dict[str, dict] = {}         # run_dir → a chosen preview kept in memory (read-only folders)
         self.computed = 0
         self._closed = False
         self._threads = [threading.Thread(target=self._work, name=f"thumbs-{i}", daemon=True) for i in range(workers)]
         for t in self._threads:
             t.start()
+
+    def set_spec(self, run_dir: str, spec: dict) -> None:
+        """Keep the preview chosen on the Plot page (in the run folder, or in memory if it can't be written there)
+        and forget the thumbnail, so the next request draws it from the spec."""
+        record = read_cache(run_dir) or {}
+        record.pop("made_from", None)
+        record["spec"] = spec
+        if write_cache(run_dir, record):
+            self.specs.pop(run_dir, None)
+        else:
+            self.specs[run_dir] = spec
+        self._memory.pop(run_dir, None)
 
     def cached(self, run_dir: str) -> dict | None:
         record = self._memory.get(run_dir)
@@ -405,7 +451,7 @@ class ThumbQueue:
                 self._busy.add(run_dir)
             try:
                 log.info("queue: computing %s", _short(run_dir))
-                record = compute(run_dir)
+                record = compute(run_dir, self.specs.get(run_dir))
                 if write_cache(run_dir, record):
                     self.read_only.discard(run_dir)
                 else:
