@@ -5,7 +5,7 @@
 // bar sits in the 64 px right gutter with two draggable handles.
 
 import { esc } from '../format.js';
-import { colourIndex, colourScale, dimOf, fmtNum, lut, nearestIndex } from './model.js';
+import { colourIndex, colourScale, dimOf, dimText, fmtNum, lut, nearestIndex } from './model.js';
 
 const CROSS = 'rgba(24,24,23,.55)';
 const HOT_PX = 6;
@@ -138,7 +138,6 @@ export function mapOverlay(center, c) {
   c.bg.style.cssText = box; c.frame.style.cssText = box;
   c.bg.hidden = c.frame.hidden = false;
   let html = '';
-  const X = dimOf(cat, p.x), Y = dimOf(cat, p.y);
   // Pin lines: dashed 2 px; hot (near the pointer, or the row hovered in Pinned cuts) solid 3 px.
   (p.pins || []).forEach((q, k) => {
     const hot = (c.hot && c.hot.k === k) || app.ui.pinHover === k;
@@ -159,7 +158,7 @@ export function mapOverlay(center, c) {
     if (y >= 0 && y <= H) html += `<i class="mx-h" style="top:${y}px;background:${CROSS}"></i>`;
     if (x >= -4 && x <= W + 4 && y >= -4 && y <= H + 4) html += `<i class="mx-dot" style="left:${x}px;top:${y}px"></i>`;
     const v = c.Z[j * c.nx + i];
-    const text = `${X.name} ${fmtNum(X.values[i])}${X.unit ? ` ${X.unit}` : ''} · ${Y.name} ${fmtNum(Y.values[j])}${Y.unit ? ` ${Y.unit}` : ''} · ${Number.isFinite(v) ? `${fmtNum(v)}${e.z_unit ? ` ${e.z_unit}` : ''}` : '—'}`;
+    const text = `${dimText(cat, p.x, i)} · ${dimText(cat, p.y, j)} · ${Number.isFinite(v) ? `${fmtNum(v)}${e.z_unit ? ` ${e.z_unit}` : ''}` : '—'}`;
     html += `<div class="chip-map mono">${esc(text)}</div>`;
   }
   if (e.chip.length) html += `<div class="chip-steps mono">${esc(e.chip.join(' → '))}</div>`;

@@ -303,6 +303,72 @@ def test_workspace_versions_1_to_3_are_saved_and_read_back_as_written(client):
     assert save(client, {**WS3, "version": 4})["saved"] is False
 
 
+# ── stacked axes and multi-line plots ─────────────────────────────────
+
+def test_the_run_lists_both_orders_of_every_stacked_pair_of_grid_axes(client):
+    st = {d["id"]: d for d in describe(client, CUBE)["stacks"]}
+    assert set(st) == {f"stack:{a},{b}" for a in ("B", "Vsd", "Vgt") for b in ("B", "Vsd", "Vgt") if a != b}
+    assert st["stack:Vsd,Vgt"] == {"id": "stack:Vsd,Vgt", "name": "Vsd ▸ Vgt", "n": 21 * 41, "parts": ["Vsd", "Vgt"]}
+    assert [d["id"] for d in describe(client, VNA)["stacks"]] == ["stack:Vsd,Vgt", "stack:Vgt,Vsd"]   # never freq
+
+
+def test_a_stacked_map_is_the_plane_joined_after_its_steps_run_on_each_block(client):
+    # current over (B ▸ Vsd) × Vgt: rows are Vsd within each B, and a derivative along Vgt runs before the join
+    deriv = [{"op": "derivative", "on": True, "along": "Vgt"}]
+    stacked = {"type": "heat", "z": "current", "x": "Vgt", "y": "stack:B,Vsd", "steps": deriv}
+    head, arrays = data(client, [stacked])
+    e = head["plots"][0]
+    assert (e["nx"], e["ny"], e["y_label"], e["y_unit"]) == (41, 5 * 21, "B ▸ Vsd", None)
+    assert np.allclose(arrays[e["ys"]], np.arange(105))
+    z = plane(arrays, e)
+    for b in (0, 3):
+        h2, a2 = data(client, [{"type": "heat", "z": "current", "x": "Vgt", "y": "Vsd", "at": {"B": b}, "steps": deriv}])
+        assert np.allclose(z[b * 21:(b + 1) * 21], plane(a2, h2["plots"][0]), equal_nan=True)
+    assert e["z_label"] == "dcurrent/dVgt"
+    # a step runs along a part of the stacked axis; naming the stacked axis itself falls back to the map's X
+    head, arrays = data(client, [{**stacked, "steps": [{"op": "derivative", "on": True, "along": "Vsd"}]}])
+    assert head["plots"][0]["z_label"] == "dcurrent/dVsd"
+    head, arrays = data(client, [{**stacked, "steps": [{"op": "derivative", "on": True, "along": "stack:B,Vsd"}]}])
+    assert head["plots"][0]["z_label"] == "dcurrent/dVgt"
+
+
+def test_a_line_along_a_stacked_axis_runs_its_steps_per_block_and_measures_each_block(client):
+    steps = [{"op": "derivative", "on": True}]
+    plots = [{"type": "line", "y": "current", "x": "stack:Vsd,Vgt", "at": {"B": 2}, "steps": steps}]
+    head, arrays = data(client, plots, sel=0)
+    e = head["plots"][0]
+    assert e["stacked"] and e["x_label"] == "Vsd ▸ Vgt" and e["hidden"] == ["B"] and e["y_label"] == "dcurrent/dVgt"
+    y = arrays[e["y"]].reshape(21, 41)
+    h2, a2 = data(client, [{"type": "line", "y": "current", "x": "Vgt", "at": {"B": 2, "Vsd": 7}, "steps": steps}])
+    assert np.allclose(y[7], a2[h2["plots"][0]["y"]], equal_nan=True)                       # block 7 = Vsd index 7
+    assert len(e["block_measure"]) == 21 and "measure_raw" in e["block_measure"][0]
+
+
+def test_a_cut_of_a_stacked_map_is_a_row_of_the_joined_plane(client):
+    plots = [{"type": "heat", "z": "s21.mag", "x": "stack:Vsd,Vgt", "y": "freq"},
+             {"type": "line", "y": "s21.mag", "x": "stack:Vsd,Vgt", "cut": True, "map": 0},
+             {"type": "line", "y": "s21.mag", "x": "freq", "cut": True, "map": 0}]
+    head, arrays = data(client, plots, sel=2, path=VNA)
+    m, along, across = head["plots"]
+    assert (m["nx"], m["ny"]) == (21 * 41, 801) and along["dir"] == "x" and along["other"] == "freq"
+    assert across["dir"] == "y" and across["other"] == "stack:Vsd,Vgt" and len(across["cut_measure"]) == 861
+    assert "cut_measure" not in along                                  # along the stacked axis: not measured
+    assert m["hidden"] == [] and m["x_label"] == "Vsd ▸ Vgt"
+
+
+def test_a_multi_line_plot_is_the_plane_of_its_lines_measured_line_by_line(client):
+    multi = {"type": "multi", "y": "s21.mag", "x": "freq", "per": "Vgt", "at": {"Vsd": 4},
+             "steps": [{"op": "smooth", "on": True, "window": 5, "along": "Vgt"}]}       # its steps run along x
+    head, arrays = data(client, [multi], sel=0, path=VNA)
+    e = head["plots"][0]
+    assert (e["type"], e["nx"], e["ny"], e["per"], e["x_unit"]) == ("multi", 801, 41, "Vgt", "GHz")
+    h2, a2 = data(client, [{"type": "heat", "z": "s21.mag", "x": "freq", "y": "Vgt", "at": {"Vsd": 4},
+                            "steps": [{"op": "smooth", "on": True, "window": 5, "along": "freq"}]}], path=VNA)
+    assert np.allclose(plane(arrays, e), plane(a2, h2["plots"][0]), equal_nan=True)
+    assert len(e["row_measure"]) == 41 and e["hidden"] == ["Vsd"] and e["chip"] == ["smoothed along freq"]
+    assert data(client, [{**multi, "per": "freq"}], path=VNA)[0]["plots"][0]["ok"] is False   # per must differ from x
+
+
 # ── Copy Python ───────────────────────────────────────────────────────
 
 def run_copied(client, path, plots, cursor):
@@ -334,6 +400,21 @@ def test_copy_python_runs_as_copied_and_gives_the_page_planes_and_lines(client):
     assert close(s["x4"], arrays[l1["x"]]) and close(s["y4"], arrays[l1["y"]])
     assert close(s["x5"], arrays[l2["x"]]) and close(s["y5"], arrays[l2["y"]])
     assert "axis=0" in text and "# along Vsd" in text
+
+
+def test_copy_python_joins_stacked_axes_and_gives_a_multi_line_plane(client):
+    plots = [{"type": "heat", "z": "current", "x": "Vgt", "y": "stack:B,Vsd",
+              "steps": [{"op": "derivative", "on": True, "along": "Vgt"}]},
+             {"type": "line", "y": "current", "x": "stack:Vsd,Vgt", "at": {"B": 2},
+              "steps": [{"op": "smooth", "on": True, "window": 3}]},
+             {"type": "multi", "y": "current", "x": "Vgt", "per": "Vsd", "at": {"B": 1}}]
+    text, s = run_copied(client, CUBE, plots, {})
+    head, arrays = data(client, plots)
+    m, line, multi = head["plots"]
+    close = lambda a, b: np.allclose(np.asarray(a, dtype="f4"), b, rtol=1e-5, atol=1e-6, equal_nan=True)
+    assert close(s["z1"], plane(arrays, m)) and close(s["y2"], arrays[line["y"]]) and close(s["x2"], arrays[line["x"]])
+    assert close(s["z3"], plane(arrays, multi)) and close(s["Vsd3"], arrays[multi["ys"]])
+    assert "reshape(105, 41)" in text and "# B ▸ Vsd joined" in text
 
 
 def test_copy_python_on_the_vna_scales_freq_to_ghz_like_the_page(client):

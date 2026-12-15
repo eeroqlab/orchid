@@ -9,7 +9,6 @@ export const PALETTE = [
 export const RAW = '#B9B9B4';
 export const MAX_DEFAULT = 4;
 export const DRAWS = [['auto', 'Auto'], ['lines', 'Lines'], ['points', 'Points'], ['both', 'Both']];
-export const TYPES = [['line', 'Line'], ['multiline', 'Multi-line'], ['heatmap', 'Heatmap']];
 
 export const STEPS = {                      // op -> name, default settings (process.OPS on the server)
   smooth: { name: 'Smooth', settings: { window: 5 } },
@@ -23,13 +22,21 @@ export const STEPS = {                      // op -> name, default settings (pro
 
 // Everything a plot can use, by id: the sweep axis controllers (or time) and the plottable readouts. A 2D run: its
 // swept dimensions (grid axes, a trace's freq) with their values, and readouts with their `dims`.
+// Stacked axes (`stack:Vsd,Vgt`, named `Vsd ▸ Vgt`) are axes too, with the combined index as their values and
+// their two dimensions as `parts`.
+const cats = new WeakMap();
 export function catalogue(run) {
+  if (cats.has(run)) return cats.get(run);
   const axis = run.two_d
     ? run.dims.map(d => ({ id: d.id, name: d.name, unit: d.unit, kind: 'axis', color: '#181817', plot: true, values: d.values, n: d.n }))
     : run.controllers.map(c => ({ id: c.id, name: c.name, unit: c.unit, kind: 'axis', color: '#181817', plot: true }));
+  const stacks = (run.stacks || []).map(d => ({ id: d.id, name: d.name, unit: null, kind: 'axis', stack: true, parts: d.parts,
+    color: '#181817', plot: true, n: d.n, values: Float64Array.from({ length: d.n }, (_, i) => i) }));
   const readouts = run.quantities.map(q => ({ ...q, kind: 'readout' }));
-  const byId = new Map([...axis, ...readouts].map(q => [q.id, q]));
-  return { axis, readouts, byId };
+  const byId = new Map([...axis, ...stacks, ...readouts].map(q => [q.id, q]));
+  const cat = { axis, stacks, readouts, byId };
+  cats.set(run, cat);
+  return cat;
 }
 
 export const qName = (cat, id) => cat.byId.get(id)?.name ?? id;
@@ -71,6 +78,7 @@ export const xKey = plot => (plot.index ? `index` : plot.x);
 
 export function describe(cat, plot) {
   if (plot.type === 'heat') return `${qName(cat, plot.z)} · ${qName(cat, plot.x)} × ${qName(cat, plot.y)}`;
+  if (plot.type === 'multi') return `${qName(cat, plot.y)} vs ${qName(cat, plot.x)} · per ${qName(cat, plot.per)}${plot.waterfall ? ' · waterfall' : ''}`;
   return `${qName(cat, plot.y)} vs ${plot.index ? 'index' : qName(cat, plot.x)}${plot.cut ? ' · cut' : ''}`;
 }
 
@@ -93,6 +101,13 @@ export function newPlot(run, plots) {
 // shows swaps them; the index belongs to x only, so a swap (or picking an x) turns it off.
 export function change(run, plot, field, value) {
   const cat = catalogue(run);
+  // The form's Readout and Component pick y: the readout's current component when it has it, else its first.
+  if (field === 'readout' || field === 'component') {
+    const cur = cat.byId.get(plot.y);
+    const q = field === 'readout' ? pickQuantity(cat, value, cur?.component, r => r.plot)
+      : pickQuantity(cat, groupOf(cat, plot.y), value, r => r.plot && r.component === value);
+    return q ? change(run, plot, 'y', q.id) : change(run, plot, null);
+  }
   const d = { y: plot.y, x: plot.x, index: plot.index, draw: plot.draw, color: plot.color };
   if (field === 'swap') {
     [d.y, d.x] = [d.x, d.y];
@@ -122,11 +137,13 @@ export const newStep = op => ({ op, on: true, ...structuredClone(STEPS[op].setti
 // Steps belong to a plot. A map's run along its X or Y (`along`); a line's run against its x (no `along`); a cut has
 // none of its own and shows its map's. `stepsFor` copies a list for another plot: Duplicate's copy, Detach, "Copy
 // steps from Plot N" and old workspaces' shared steps.
-export function stepsFor(steps, plot) {
+export function stepsFor(steps, plot, cat = null) {
   const out = structuredClone(steps || []);
+  const parts = d => cat?.byId.get(d)?.parts || [d];
+  const ok = plot.type === 'heat' ? [...parts(plot.x), ...parts(plot.y)] : [];
   for (const st of out) {
     if (plot.type !== 'heat') delete st.along;
-    else if (['smooth', 'background', 'derivative'].includes(st.op) && st.along !== plot.x && st.along !== plot.y) st.along = plot.x;
+    else if (['smooth', 'background', 'derivative'].includes(st.op) && !ok.includes(st.along)) st.along = parts(plot.x).at(-1);
   }
   return out;
 }
@@ -200,6 +217,17 @@ export const RANGES = [['auto', 'Auto'], ['full', 'Full range', 'min – max'], 
 
 export const dimOf = (cat, id) => (cat.byId.get(id)?.kind === 'axis' ? cat.byId.get(id) : null);
 export const dimsOf = (cat, rid) => cat.byId.get(rid)?.dims || [];
+// The dimensions of an axis: a stacked axis's two, else the axis itself.
+export const partsOf = (cat, d) => cat.byId.get(d)?.parts || [d];
+export const isStack = (cat, d) => !!cat.byId.get(d)?.stack;
+// The axes a readout runs along: its dimensions, then the stacked axes of two of them.
+export const axesOf = (cat, rid) => {
+  const ds = dimsOf(cat, rid);
+  return [...ds, ...cat.stacks.filter(t => t.parts.every(d => ds.includes(d))).map(t => t.id)];
+};
+const fitsAxis = (cat, rid, d) => axesOf(cat, rid).includes(d);
+// Two axes of a readout that share no dimension: a map's X and Y.
+export const apart = (cat, rid, x, y) => fitsAxis(cat, rid, x) && fitsAxis(cat, rid, y) && !partsOf(cat, x).some(d => partsOf(cat, y).includes(d));
 const mid = (cat, d) => Math.floor((dimOf(cat, d)?.n || 1) / 2);
 export const atIndex = (cat, plot, d) => {
   const n = dimOf(cat, d)?.n || 1, v = plot.at?.[d];
@@ -207,7 +235,7 @@ export const atIndex = (cat, plot, d) => {
 };
 
 // A heatmap whose axes fit its readout.
-export const isMap = (cat, p) => p?.type === 'heat' && dimsOf(cat, p.z).includes(p.x) && dimsOf(cat, p.z).includes(p.y) && p.x !== p.y;
+export const isMap = (cat, p) => p?.type === 'heat' && apart(cat, p.z, p.x, p.y);
 export const mapsOf = (cat, plots) => plots.filter(p => isMap(cat, p));
 
 // The first map: where the map cursor starts, and what an independent plot's defaults follow.
@@ -251,11 +279,13 @@ export function lineDim(cat, plot, plots) {
 
 // The dimensions a plot has a slider for (its `at`).
 export function hiddenOf(cat, plot, plots) {
-  if (plot.type === 'heat') return dimsOf(cat, plot.z).filter(d => d !== plot.x && d !== plot.y);
+  const on = (...axes) => axes.flatMap(a => partsOf(cat, a));
+  if (plot.type === 'heat') { const used = on(plot.x, plot.y); return dimsOf(cat, plot.z).filter(d => !used.includes(d)); }
   const ds = dimsOf(cat, plot.y);
-  if (plot.cut) { const m = mapFor(cat, plots, plot); return m ? ds.filter(d => d !== m.x && d !== m.y) : []; }
-  const L = lineDim(cat, plot, plots);
-  return ds.filter(d => d !== L);
+  if (plot.type === 'multi') return ds.filter(d => d !== plot.x && d !== plot.per);
+  if (plot.cut) { const m = mapFor(cat, plots, plot); if (!m) return []; const used = on(m.x, m.y); return ds.filter(d => !used.includes(d)); }
+  const used = on(lineDim(cat, plot, plots));
+  return ds.filter(d => !used.includes(d));
 }
 
 const mapable = cat => cat.readouts.filter(q => q.plot && q.map);
@@ -330,9 +360,43 @@ export function fixedAt(cat, plot, plots, cursor = {}) {
   return at;
 }
 
+// The form's Plot type of a plot: heat, cut, multi or line.
+export const kindOf = p => (p.type === 'heat' || p.type === 'multi' ? p.type : p.cut ? 'cut' : 'line');
+
+// A multi-line plot: one line of `y` against `x` for each value of `per` (two dimensions of y), coloured along a map.
+export function makeMulti(y, x, per, extra = {}) {
+  return { id: newId(), type: 'multi', y, x, per, at: {}, cmap: 'auto', rev: false, waterfall: false, spacing: null, steps: [], ...extra };
+}
+
+// The lines of a multi-line plot by default: along y's innermost dimension (a trace's freq), one per the next.
+function multiOf(cat, q, plot = {}) {
+  const ds = q.dims;
+  const x = ds.includes(plot.x) ? plot.x : ds.at(-1);
+  const per = ds.includes(plot.per) && plot.per !== x ? plot.per : [...ds].reverse().find(d => d !== x);
+  return { x, per };
+}
+
+// More than this many lines: every k-th is drawn (by its place along per), as the live plotter does.
+export const MAX_LINES = 60;
+// A multi-line plot's colour map: its own, else Auto, the readout's colour from light to dark.
+export function lineStops(cat, plot) {
+  if (plot.cmap && plot.cmap !== 'auto' && CMAPS[plot.cmap]) return plot.rev ? [...CMAPS[plot.cmap]].reverse() : CMAPS[plot.cmap];
+  const c = cat.byId.get(plot.y)?.color || PALETTE[0][0];
+  const st = [mix(c, '#FFFFFF', 0.72), c, mix(c, '#000000', 0.55)];
+  return plot.rev ? st.reverse() : st;
+}
+const hex = v => v.toString(16).padStart(2, '0');
+function mix(a, b, t) {
+  const A = rgb(a), B = rgb(b);
+  return `#${A.map((v, i) => hex(Math.round(v + (B[i] - v) * t))).join('')}`;
+}
+// The colour at t (0..1) along stops.
+export function stopAt(stops, t) {
+  const f = Math.max(0, Math.min(1, t)) * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(f));
+  return mix(stops[i], stops[i + 1], f - i);
+}
+
 // The fields of a 2D plot after one pick in the form, kept valid. `cursor` as for newPlot2d.
-// The form's Plot type of a plot: heat, cut or line.
-export const kindOf = p => (p.type === 'heat' ? 'heat' : p.cut ? 'cut' : 'line');
 
 export function change2d(run, plots, plot, field, value, cursor = {}) {
   const cat = catalogue(run);
@@ -344,17 +408,24 @@ export function change2d(run, plots, plot, field, value, cursor = {}) {
     if (d.cut) return d;
     const cur = cat.byId.get(d.type === 'heat' ? d.z : d.y);
     const name = field === 'readout' ? value : groupOf(cat, cur?.id), comp = field === 'component' ? value : cur?.component;
-    const q = pickQuantity(cat, name, comp, d.type === 'heat' ? r => r.map : r => r.plot);
+    const q = pickQuantity(cat, name, comp, d.type === 'heat' || d.type === 'multi' ? r => r.map : r => r.plot);
     if (!q) return d;
     return change2d(run, plots, plot, d.type === 'heat' ? 'z' : 'y', q.id, cursor);
   }
   if (field === 'type' || field === 'kind') {
     const now = kindOf(d);
     if (value === now) return d;
-    if (value === 'heat') {
+    if (value === 'heat' || value === 'multi') {
       const src = cat.byId.get(d.type === 'heat' ? d.z : d.y);
       const q = src?.map ? src : pickQuantity(cat, groupOf(cat, src?.id), src?.component, r => r.map) || mapable(cat)[0];
       if (!q) return d;
+      if (value === 'multi') {
+        // from a map: its X, one line per its Y (when they are dimensions); else y's innermost, per the next
+        const { x, per } = multiOf(cat, q, d.type === 'heat' ? { x: d.x, per: d.y } : { x: d.x });
+        const out = { ...makeMulti(q.id, x, per, { steps: stepsFor(d.steps, { type: 'multi' }) }), id: d.id };
+        out.at = fixedAt(cat, out, plots, cursor);
+        return out;
+      }
       const [x, y] = q.dims.slice(-2).reverse();
       return { ...makeHeat(q.id, x, y), id: d.id };
     }
@@ -362,8 +433,10 @@ export function change2d(run, plots, plot, field, value, cursor = {}) {
       const mm = mapsOf(cat, others)[0];
       return mm ? cutOf(cat, plots, d, mm, d.type === 'heat' ? mm.x : d.x) : d;
     }
-    // an independent line: from a cut (Detach, with a copy of the map's steps), or from a map (its readout)
-    const base = now === 'cut' ? { ...d, cut: false } : makePlot(d.z, d.x, { id: d.id, cut: false, at: {} });
+    // an independent line: from a cut (Detach, with a copy of the map's steps), from a map (its readout), or from
+    // a multi-line plot (its readout against its x, at the middle line)
+    const base = now === 'cut' ? { ...d, cut: false } : now === 'multi' ? makePlot(d.y, d.x, { id: d.id, cut: false, at: { ...d.at }, steps: d.steps || [] })
+      : makePlot(d.z, isStack(cat, d.x) ? partsOf(cat, d.x).at(-1) : d.x, { id: d.id, cut: false, at: {} });
     delete base.map;
     base.at = fixedAt(cat, base, plots, cursor);
     if (now === 'cut') base.steps = stepsFor(m?.steps, base);
@@ -374,20 +447,46 @@ export function change2d(run, plots, plot, field, value, cursor = {}) {
     return d.cut && isMap(cat, mm) ? cutOf(cat, plots, d, mm, d.x === m?.y ? mm.y : mm.x) : d;
   }
   if (d.type === 'heat') {
-    const ds = () => dimsOf(cat, d.z);
     if (field === 'z' && cat.byId.get(value)?.map) {
       d.z = value;
-      if (!ds().includes(d.x) || !ds().includes(d.y) || d.x === d.y) [d.x, d.y] = ds().slice(-2).reverse();
+      if (!apart(cat, d.z, d.x, d.y)) [d.x, d.y] = dimsOf(cat, d.z).slice(-2).reverse();
     } else if (field === 'x' || field === 'y') {
-      if (!ds().includes(value)) return d;
+      if (!axesOf(cat, d.z).includes(value)) return d;
       const other = field === 'x' ? 'y' : 'x';
       if (d[other] === value) d[other] = d[field];
       d[field] = value;
+      // the other axis shares a dimension with a stacked pick (or is one of its parts): the dimension left over
+      if (!apart(cat, d.z, d.x, d.y)) {
+        const used = partsOf(cat, d[field]);
+        const left = dimsOf(cat, d.z).filter(k => !used.includes(k));
+        if (!left.length) return structuredClone(plot);
+        d[other] = left.at(-1);
+      }
     } else if (field === 'swap') [d.x, d.y] = [d.y, d.x];
     else if (field === 'cmap' && (value === 'auto' || CMAP_MENU.some(([k]) => k === value))) d.cmap = value;
     else if (field === 'rev') d.rev = !d.rev;
     for (const k of Object.keys(d.at || {})) if (!hiddenOf(cat, d, plots).includes(k)) delete d.at[k];
-    d.steps = stepsFor(d.steps, d);                                   // a step along an axis the map lost: along X
+    d.pins = (d.pins || []).filter(q => Number.isFinite(q[d.x]) || Number.isFinite(q[d.y]));
+    d.steps = stepsFor(d.steps, d, cat);                              // a step along an axis the map lost: along X
+    return d;
+  }
+  if (d.type === 'multi') {
+    const ds = () => dimsOf(cat, d.y);
+    if (field === 'y' && cat.byId.get(value)?.map) {
+      d.y = value;
+      Object.assign(d, multiOf(cat, cat.byId.get(value), d));
+    } else if (field === 'x' || field === 'per') {
+      if (!ds().includes(value)) return d;
+      const other = field === 'x' ? 'per' : 'x';
+      if (d[other] === value) d[other] = d[field];
+      d[field] = value;
+    } else if (field === 'swap') [d.x, d.per] = [d.per, d.x];
+    else if (field === 'cmap' && (value === 'auto' || CMAP_MENU.some(([k]) => k === value))) d.cmap = value;
+    else if (field === 'rev') d.rev = !d.rev;
+    else if (field === 'waterfall') d.waterfall = !d.waterfall;
+    else if (field === 'spacing') d.spacing = Number.isFinite(value) && value > 0 ? value : null;
+    const keep = hiddenOf(cat, d, plots);
+    d.at = Object.fromEntries(keep.map(k => [k, Number.isInteger(d.at?.[k]) ? d.at[k] : Number.isInteger(cursor[k]) ? cursor[k] : atIndex(cat, d, k)]));
     return d;
   }
   if (field === 'y') {
@@ -396,12 +495,12 @@ export function change2d(run, plots, plot, field, value, cursor = {}) {
     if (d.x === value) d.x = d.y;
     d.y = value;
     if (!d.cut && !dimOf(cat, d.x) && dimsOf(cat, d.x).join() !== q.dims.join()) d.x = lineDim(cat, { ...d, x: q.dims.at(-1) }, plots);
-    if (!d.cut && dimOf(cat, d.x) && !q.dims.includes(d.x)) d.x = q.dims.at(-1);
+    if (!d.cut && dimOf(cat, d.x) && !axesOf(cat, q.id).includes(d.x)) d.x = q.dims.at(-1);
   } else if (field === 'x') {
     const q = cat.byId.get(value);
     if (!q || !q.plot) return d;
     if (d.cut && (!m || (value !== m.x && value !== m.y))) return d;
-    if (q.kind === 'axis' && !dimsOf(cat, d.y).includes(value)) return d;
+    if (q.kind === 'axis' && !axesOf(cat, d.y).includes(value)) return d;
     if (q.kind === 'readout' && (d.cut || q.dims.join() !== dimsOf(cat, d.y).join())) return d;
     if (value === d.y) return d;
     d.x = value; d.index = false;
@@ -435,7 +534,20 @@ export function nearestIndex(values, v) {
 export function dimText(cat, d, i, sep = ' ') {
   const q = dimOf(cat, d);
   if (!q) return d;
+  if (q.stack) return stackText(cat, d, i, sep);
   return `${q.name}${sep}${fmtNum(q.values[i])}${q.unit ? ` ${q.unit}` : ''}`;
+}
+
+// A point of a stacked axis by both its values: `#42 · Vsd −4.5 mV · Vgt 0.1 V`.
+export function stackText(cat, d, i, sep = ' ') {
+  const [o, n] = stackAt(cat, d, i);
+  const [a, b] = partsOf(cat, d);
+  return `#${i} · ${dimText(cat, a, o, sep)} · ${dimText(cat, b, n, sep)}`;
+}
+// The (outer, inner) indices of point i of a stacked axis.
+export function stackAt(cat, d, i) {
+  const inner = dimOf(cat, partsOf(cat, d)[1]).n;
+  return [Math.floor(i / inner), i % inner];
 }
 
 // A map's colours (§5a): the stops (Auto by the data's sign, reversed when asked), and the range [lo, hi] with how it
@@ -459,7 +571,7 @@ export function colourScale(plot, stats) {
   return auto === 'signed' ? { stops, lo: -m, hi: m, log: false, mode: 'auto', label: 'Auto' } : { stops, lo: lo0, hi: hi0, log: false, mode: 'auto', label: 'Auto' };
 }
 
-const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+function rgb(h) { return [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)); }
 // 256 colours along the stops, as little-endian RGBA words (for ImageData), plus the unwritten colour at 256.
 export function lut(stops) {
   const cs = stops.map(rgb), out = new Uint32Array(257);

@@ -188,6 +188,11 @@ def images(bench, sim, quick):
                      sweeps=[Sweep("Vgt", np.linspace(-1, 1, 15 if quick else 61))])
 
 
+def lockin(bench, sim, quick):
+    return Procedure(name="lockin", bench=bench, readouts=["current", "lockin"],
+                     sweeps=[Sweep("Vgt", np.linspace(-1, 1, 41 if quick else 101))])
+
+
 def vna_scan(bench, sim, quick):
     # Vsd outer, Vgt inner: a (2, 801) image per point -> data of shape (Vsd, Vgt, 2, 801)
     n, m = (5, 9) if quick else (21, 41)
@@ -252,6 +257,7 @@ SCENARIOS = {
     "cube": (cube, "3D scan, same name every run (sliders, saved layout)"),
     "parametric": (parametric, "two controllers on one axis, plus an outer axis"),
     "images": (images, "an image with components (VNA mag/phase) and a lock-in trace of components (X, Y)"),
+    "lockin": (lockin, "1D sweep of a scalar and a lock-in trace of components (X, Y), no image"),
     "vna_scan": (vna_scan, "2D scan (Vsd, Vgt) of a VNA: a (2, 801) mag/phase image over frequency per point"),
     "camera": (camera, "a 2-D frame per point: a heatmap of the frame"),
     "layers": (layers, "an image's component plotted directly and through a virtual readout, plus a scalar from it"),

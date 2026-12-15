@@ -6,7 +6,7 @@ import { esc } from '../format.js';
 import { icons } from '../icons.js';
 import { openMenu } from '../menu.js';
 import { sliderHtml, wireSliders } from '../slider.js';
-import { STEPS, activeCount, colourIndex, colourScale, describe, dimOf, fmtNum, isAxis, lut, mapFor, nearestIndex, qName, shownSteps, summary } from './model.js';
+import { STEPS, activeCount, colourIndex, colourScale, describe, dimOf, fmtNum, isAxis, lut, mapFor, nearestIndex, partsOf, qName, shownSteps, summary } from './model.js';
 
 const STEP_GAP = 6;                        // px between step cards (.steps gap)
 
@@ -44,7 +44,8 @@ export class Right {
 
   // What the steps of the selected plot run against: a map's first axis (each step names its own), a line's x.
   against(p) {
-    if (p.type === 'heat') return p.x;
+    if (p.type === 'heat') return partsOf(this.app.cat, p.x).at(-1);
+    if (p.type === 'multi') return qName(this.app.cat, p.x);
     return p.index ? 'index' : qName(this.app.cat, p.x);
   }
 
@@ -81,7 +82,8 @@ export class Right {
     }
     const cuts = p.type === 'heat' ? s.plots.map((q, i) => (q.cut && mapFor(cat, s.plots, q) === p ? `Plot ${i + 1}` : null)).filter(Boolean) : [];
     const note = p.type === 'heat'
-      ? `Steps for ${esc(qName(cat, p.z))} on this map, each along ${esc(p.x)} or ${esc(p.y)}.${cuts.length ? ` Its cuts (${cuts.join(', ')}) show them too.` : ''}`
+      ? `Steps for ${esc(qName(cat, p.z))} on this map, each along ${esc([...partsOf(cat, p.x), ...partsOf(cat, p.y)].join(', ').replace(/, ([^,]*)$/, ' or $1'))}.${cuts.length ? ` Its cuts (${cuts.join(', ')}) show them too.` : ''}`
+      : p.type === 'multi' ? `Steps for ${esc(qName(cat, p.y))} along ${esc(along)} on each line; Normalize over all of them.`
       : `Steps for ${esc(qName(cat, p.y))} against ${esc(along)}, in this plot only.`;
     const steps = this.app.stepsEdited() || [];
     const xReadout = p.type !== 'heat' && !p.index && !isAxis(cat, p.x);
@@ -300,7 +302,8 @@ export class Right {
       `<span class="chev${open ? '' : ' closed'}">${icons.chevDown}</span>Measurements</button>`;
     const sub = `Plot ${s.sel + 1} · ${describe(this.app.cat, p)}`;
     const copy = `<button type="button" class="key icon small" data-act="copy-meas" data-fid="copy-meas" title="Copy as tab-separated text" aria-label="Copy measurements">${icons.copy}</button>`;
-    const ready = e?.ok && (p.type === 'heat' ? e.map_measure : e.type === 'cut' ? e.cut_measure : e.measure || e.slope);
+    const ready = e?.ok && (p.type === 'heat' ? e.map_measure : e.type === 'cut' ? (e.cut_measure || this.app.cat.byId.get(p.x)?.stack)
+      : e.type === 'multi' ? e.row_measure : e.stacked ? e.block_measure : e.measure || e.slope);
     const head = secHead('rt-meas', title, sub, open && ready ? copy : '');
     if (!open) { this.meas.innerHTML = head; return; }
     if (!ready) { this.meas.innerHTML = head + `<p class="note">${e && !e.ok ? esc(e.why) : 'Measuring…'}</p>`; return; }
@@ -315,7 +318,8 @@ export class Right {
     const modes = m.slope ? '' : `<div class="seg meas-find" role="radiogroup" aria-label="Find">${[['auto', 'Auto', 'Largest deviation, up or down'], ['peak', 'Peak', 'Highest point'], ['dip', 'Dip', 'Lowest point']]
       .map(([k, t, tip]) => `<button type="button" class="seg-opt${find === k ? ' on' : ''}" role="radio" aria-checked="${find === k}" data-act="find" data-find="${k}" data-fid="find:${k}" title="${tip}">${t}</button>`).join('')}</div>`;
     const rows = this.app.measureRows(), d = !m.off && this.app.showDelta(m);
-    const note = m.off ? 'Move the cursor over the map to measure its cut.' : `${this.app.measureNote(m, find)} ${this.app.whereText()}`;
+    const note = m.off ? (e.type === 'cut' && !e.cut_measure ? this.app.whereText() : e.type === 'cut' ? 'Move the cursor over the map to measure its cut.' : this.app.whereText())
+      : `${this.app.measureNote(m, find)} ${this.app.whereText()}`;
     this.meas.innerHTML = head + modes +
       `<table class="meas" id="meas-body"><thead><tr><th scope="col">Measure</th><th scope="col">Value</th>${d ? '<th scope="col">Δ vs raw</th>' : ''}</tr></thead><tbody>
       ${rows.map(r => `<tr><th scope="row">${r.name}</th><td class="mono">${r.value}</td>${d ? `<td class="mono dim">${r.delta}</td>` : ''}</tr>`).join('')}
@@ -387,7 +391,10 @@ export class Right {
     const e = p && data?.byId.get(p.id);
     let line = '';
     if (e?.ok && e.type === 'heat') line = '<canvas class="prev-map" aria-hidden="true"></canvas>';
-    else if (e?.ok && e.type === 'cut') line = sparkline(this.app.measureEntry().off ? new Float32Array(0) : (center2dLine(this.app, p, e) || new Float32Array(0)), 120, 40);
+    else if (e?.ok && e.type === 'multi') {                          // the line under the pointer, else the middle one
+      const r = this.app.lineHover?.id === p.id && Number.isInteger(this.app.lineHover.row) ? this.app.lineHover.row : Math.floor(e.ny / 2);
+      line = sparkline(data.arrays[e.z].subarray(r * e.nx, (r + 1) * e.nx), 120, 40);
+    } else if (e?.ok && e.type === 'cut') line = sparkline(this.app.measureEntry().off ? new Float32Array(0) : (center2dLine(this.app, p, e) || new Float32Array(0)), 120, 40);
     else if (e?.ok) {
       const Y = data.arrays[e.y];
       line = sparkline(Y, 120, 40);

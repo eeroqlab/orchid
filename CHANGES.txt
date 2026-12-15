@@ -1009,3 +1009,25 @@ Layouts saved before are translated when loaded.
     map's steps. Cancel puts back every plot the form changed. src/orchid/databrowser/plot2d.py,
     assets/js/plot/ (model.js, left.js, main.js, center.js, right.js), databrowser.css,
     tests/test_databrowser_plot2d.py, docs/orchid.md.
+
+76. Data Viewer Plot: one add/edit form for 1D and 2D runs, the live plotter's. A 1D run's form now has Plot type
+    (Line; Line cut and Heatmap greyed, "Needs two swept dimensions"; Multi-line greyed until stacked axes),
+    Readout (each readout once, traces and images greyed with their reason) and Component (for a readout with
+    components) instead of a Y axis list, then X axis with ⇅ and the index toggle, Colour and Draw as. After ⇅
+    the Readout field shows the sweep axis that is now on y. The form opens on Readout. The two server paths stay
+    as they are. src/orchid/databrowser/assets/js/plot/ (left.js, model.js, main.js), docs/orchid.md.
+77. Data Viewer Plot (2D): Multi-line plots and stacked axes, as in the live plotter. Multi-line: the readout
+    against X, one line per value of another dimension (sliders for the rest), coloured along the readout's
+    colour or a chosen map, a title legend, every k-th line above 60, hover on the nearest line, measurements
+    for the last line hovered, and Lines: waterfall with auto or typed spacing (display only: the y title gives
+    the spacing; hover, measurements, CSV and Copy Python use measured values). Stacked axes (`Vsd ▸ Vgt`, both
+    orders, never a readout's own axis) in the X and Y lists of Line and Heatmap: the combined index with block
+    ticks and separators, chips naming both values, steps run before the join along either part, cuts of a
+    stacked map, a line along a stacked axis drawn per block and measured per block, one map cursor for a stacked
+    axis and its parts. Saved as `type: multi` with `per`, `waterfall`, `spacing`, and `stack:Vsd,Vgt` axis ids
+    (workspace stays version 3). src/orchid/databrowser/plot2d.py, assets/js/plot/ (model.js, main.js,
+    center.js, left.js, right.js, map.js), databrowser.css, tests/test_databrowser_plot2d.py, docs/orchid.md.
+78. examples: new live viewer scenario `lockin`, a 1D sweep of Vgt with `current` and a lock-in trace of components
+    (X, Y), no image, to try Component on a 1D run in the Data Viewer; listed in examples/README.md. The sample-data
+    index test names the 1D lock-in run added to the sample data (20 runs). examples/live_viewer_scenarios.py,
+    examples/README.md, tests/test_databrowser_index.py.

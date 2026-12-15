@@ -7,7 +7,8 @@ import { icons } from '../icons.js';
 import { openMenu } from '../menu.js';
 import { drawTicks, laneHtml, wireLanes } from './lane.js';
 import { MAP_MARGIN, barHtml, edges, mapOverlay, paintMap, wireMap } from './map.js';
-import { RAW, atIndex, colorOf, colourScale, dimOf, drawMode, fmtNum, hiddenOf, isAxis, mapFor, mapsOf, nearestIndex, xKey } from './model.js';
+import { MAX_LINES, RAW, atIndex, colorOf, colourScale, dimOf, drawMode, fmtNum, gradient, hiddenOf, isAxis, lineStops, mapFor, mapsOf, nearestIndex, partsOf,
+  stackText, stopAt, xKey } from './model.js';
 
 const S = (c, r, cs = 1, rs = 1) => [c, r, cs, rs];
 export const LAYOUTS = [
@@ -133,7 +134,8 @@ export class Center {
       if (!c) c = this.makeCard(p);
       c.i = i;
       const range = p.type === 'heat' ? `<button type="button" class="key pc-range" data-act="range" data-i="${i}" data-fid="range:${p.id}" aria-haspopup="menu" aria-expanded="false" title="Colour range"><span>${esc(this.rangeLabel(c, p))}</span>${icons.chevDown}</button>` : '';
-      c.title.innerHTML = `<span>Plot ${i + 1}</span>${range}`;
+      const legend = p.type === 'multi' || isStacked(this.app.cat, p.x) ? '<span class="pc-legend mono"></span>' : '';
+      c.title.innerHTML = `<span>Plot ${i + 1}</span>${legend}${range}`;
       c.card.classList.toggle('sel', i === s.sel);
       c.card.classList.toggle('outline', s.outline !== false);
       c.card.setAttribute('aria-label', `Plot ${i + 1}`);
@@ -249,10 +251,12 @@ export class Center {
     c.nx = e.nx; c.ny = e.ny;
     const ex = edges(c.XS), ey = edges(c.YS);
     const xr = s.zoom[p.x] || [ex.lo, ex.hi], yr = s.yzoom[p.id] || [ey.lo, ey.hi];
-    const axis = (name, unit, r) => ({ title: { text: axisTitle(name, unit), font: AXIS_FONT, standoff: 8 }, showgrid: false, zeroline: false, showline: false,
-      ticks: '', tickfont: TICK_FONT, automargin: false, range: r, autorange: false });
+    const cat = this.app.cat;
+    const axis = (name, unit, r, d) => ({ title: { text: axisTitle(name, unit), font: AXIS_FONT, standoff: 8 }, showgrid: false, zeroline: false, showline: false,
+      ticks: '', tickfont: TICK_FONT, automargin: false, range: r, autorange: false, ...stackTicks(cat, d) });
     const layout = { margin: MAP_MARGIN, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', font: AXIS_FONT, showlegend: false, hovermode: false,
-      dragmode: 'zoom', xaxis: axis(e.x_label, e.x_unit, xr), yaxis: axis(e.y_label, e.y_unit, yr) };
+      dragmode: 'zoom', xaxis: axis(e.x_label, e.x_unit, xr, p.x), yaxis: axis(e.y_label, e.y_unit, yr, p.y),
+      shapes: [...blockLines(cat, p.x, 'x'), ...blockLines(cat, p.y, 'y')] };
     const trace = { type: 'scatter', x: [ex.lo, ex.hi], y: [ey.lo, ey.hi], mode: 'markers', marker: { opacity: 0 }, hoverinfo: 'skip' };
     this.guard = true;
     window.Plotly.react(c.gd, [trace], layout, { displayModeBar: false, doubleClick: false, responsive: true, scrollZoom: false, showTips: false });
@@ -338,7 +342,9 @@ export class Center {
   }
 
   drawLine(c, p, e) {
+    if (e.type === 'multi') { this.drawMulti(c, p, e); return; }
     const { s, data, cat, mc } = this.app;
+    c.rows = null;
     {
       let X = data.arrays[e.x], Y, R, pins = [];
       if (e.type === 'cut') {
@@ -356,9 +362,13 @@ export class Center {
       // Auto against a readout: points with a faint line in measurement order, except a derivative, where that line
       // is spaghetti across a noisy x: points only (P10).
       const faint = p.draw === 'auto' && mode === 'points' && !e.deriv;
+      // Along a stacked axis: a break between blocks, and the line itself one trace per block, coloured along the
+      // readout's ramp by the outer value (light to dark), as the live plotter draws it.
+      const st = isStacked(cat, p.x) ? dimOf(cat, partsOf(cat, p.x)[1]).n : 0;
+      const GX = st ? withGaps(X, st) : X;
       const tr = (y, color, width, size, extra = {}) => {
         const m = mode === 'lines' ? 'lines' : mode === 'points' ? 'markers' : 'lines+markers';
-        return { type, x: X, y, mode: m, line: { color, width }, marker: { color, size }, connectgaps: false, hoverinfo: 'skip', ...extra };
+        return { type, x: GX, y: st ? withGaps(y, st) : y, mode: m, line: { color, width }, marker: { color, size }, connectgaps: false, hoverinfo: 'skip', ...extra };
       };
       if (s.raw && e.has_steps && !e.unit_changed) {
         if (faint) traces.push({ type, x: X, y: R, mode: 'lines', line: { color: RAW, width: 1.5 }, opacity: 0.3, connectgaps: false, hoverinfo: 'skip' });
@@ -366,7 +376,16 @@ export class Center {
       }
       for (const q of pins) traces.push(tr(q.y, q.c, 2, 4));
       if (faint) traces.push({ type, x: X, y: Y, mode: 'lines', line: { color: col, width: 1.5 }, opacity: 0.3, connectgaps: false, hoverinfo: 'skip' });
-      traces.push(tr(Y, col, 2, 5));
+      if (st) {
+        const nOut = Math.ceil(X.length / st), stops = lineStops(cat, { ...p, cmap: 'auto', rev: false });
+        c.blockColours = [];
+        for (let b = 0; b < nOut; b++) {
+          const colour = stopAt(stops, nOut > 1 ? b / (nOut - 1) : 0.5);
+          c.blockColours.push(colour);
+          traces.push({ ...tr(Y, colour, 2, 5), x: X.subarray(b * st, (b + 1) * st), y: Y.subarray(b * st, (b + 1) * st) });
+        }
+        this.legend(c, stops, partsOf(cat, p.x)[0], nOut > 1 ? '' : null);
+      } else traces.push(tr(Y, col, 2, 5));
       const xk = xKey(p);
       const sweepAxis = !p.index && isAxis(cat, p.x) && p.x !== 'time';
       let xr = s.zoom[xk] || null;
@@ -377,9 +396,10 @@ export class Center {
         margin: { l: 64, r: 12, t: 8, b: 42 }, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', font: AXIS_FONT,
         showlegend: false, hovermode: false, dragmode: 'zoom',
         xaxis: { title: { text: axisTitle(e.x_label, e.x_unit), font: AXIS_FONT, standoff: 8 }, gridcolor: GRID, zeroline: false, showline: false,
-          ticks: '', tickfont: TICK_FONT, automargin: false, ...(xr ? { range: xr, autorange: false } : { autorange: true }) },
+          ticks: '', tickfont: TICK_FONT, automargin: false, ...(xr ? { range: xr, autorange: false } : { autorange: true }), ...stackTicks(cat, p.x) },
         yaxis: { title: { text: axisTitle(e.y_label, e.y_unit), font: AXIS_FONT, standoff: 8 }, gridcolor: GRID, zeroline: false, showline: false,
           ticks: '', tickfont: TICK_FONT, automargin: false, ...(yr ? { range: yr, autorange: false } : { autorange: true }) },
+        shapes: blockLines(cat, p.x, 'x'),
       };
       this.guard = true;
       window.Plotly.react(c.gd, traces, layout, { displayModeBar: false, doubleClick: false, responsive: true, scrollZoom: false, showTips: false });
@@ -387,6 +407,74 @@ export class Center {
       c.drawn = true;
       this.overlay(c);
     }
+  }
+
+  // A multi-line plot (§ Multi-line, as the live plotter's): one line per value of `per`, coloured by where the value
+  // sits in all of per; more than MAX_LINES lines: every k-th (by its place along per) and the last. Waterfall lifts
+  // each line by its place along per times the spacing (its own, else half a typical line's height between drawn
+  // neighbours); the y axis then has no tick labels and its title says the spacing.
+  drawMulti(c, p, e) {
+    const { s, data, cat } = this.app;
+    const X = data.arrays[e.x], P = data.arrays[e.z], YS = data.arrays[e.ys], nx = e.nx, ny = e.ny;
+    const stride = Math.max(1, Math.ceil(ny / MAX_LINES)), rows = [];
+    for (let r = 0; r < ny; r += stride) rows.push(r);
+    if (rows.at(-1) !== ny - 1) rows.push(ny - 1);
+    const stops = lineStops(cat, p);
+    let lo = Infinity, hi = -Infinity;
+    for (const v of YS) if (Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    const step = p.waterfall ? (p.spacing > 0 ? p.spacing : autoSpacing(P, rows, nx, stride)) : 0;
+    c.rows = rows.map(r => ({ r, c: stopAt(stops, hi > lo ? (YS[r] - lo) / (hi - lo) : 0.5), y: P.subarray(r * nx, (r + 1) * nx), off: r * step }));
+    c.X = X; c.Y = null; c.pinYs = []; c.step = step;
+    const type = X.length * c.rows.length > GL_ABOVE ? 'scattergl' : 'scatter';
+    const traces = c.rows.map(q => ({ type, x: X, y: step ? q.y.map(v => v + q.off) : q.y, mode: 'lines', line: { color: q.c, width: 1.5 }, connectgaps: false, hoverinfo: 'skip' }));
+    let yr = s.yzoom[p.id] || null;
+    if (!yr && step) {                                                  // the lifted lines' own range
+      let a = Infinity, b = -Infinity;
+      for (const q of c.rows) for (const v of q.y) if (Number.isFinite(v)) { a = Math.min(a, v + q.off); b = Math.max(b, v + q.off); }
+      if (a < b) yr = [a - (b - a) * 0.04, b + (b - a) * 0.04];
+    }
+    if (!yr && !step) yr = e.y_range;
+    const xr = s.zoom[xKey(p)] || finiteRange(X);
+    const per = dimOf(cat, p.per);
+    const title = step ? `${axisTitle(e.y_label, e.y_unit)} · +${esc(fmtNum(step, 3))}${e.y_unit ? ` ${esc(e.y_unit)}` : ''} per ${esc(per?.name || p.per)} step` : axisTitle(e.y_label, e.y_unit);
+    const layout = {
+      margin: { l: 64, r: 12, t: 8, b: 42 }, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', font: AXIS_FONT,
+      showlegend: false, hovermode: false, dragmode: 'zoom',
+      xaxis: { title: { text: axisTitle(e.x_label, e.x_unit), font: AXIS_FONT, standoff: 8 }, gridcolor: GRID, zeroline: false, showline: false,
+        ticks: '', tickfont: TICK_FONT, automargin: false, ...(xr ? { range: xr, autorange: false } : { autorange: true }) },
+      yaxis: { title: { text: title, font: AXIS_FONT, standoff: 8 }, gridcolor: GRID, zeroline: false, showline: false, showticklabels: !step,
+        ticks: '', tickfont: TICK_FONT, automargin: false, ...(yr ? { range: yr, autorange: false } : { autorange: true }) },
+    };
+    this.legend(c, stops, p.per, stride > 1 ? `every ${ordinal(stride)} ${per?.name || p.per}` : '', [lo, hi]);
+    this.guard = true;
+    window.Plotly.react(c.gd, traces, layout, { displayModeBar: false, doubleClick: false, responsive: true, scrollZoom: false, showTips: false });
+    this.guard = false;
+    c.drawn = true;
+    this.overlay(c);
+  }
+
+  // The title's legend for lines coloured along a map: `Vgt −1 ▬▬ 1 V`, and which lines are drawn.
+  legend(c, stops, d, note, range = null) {
+    const el = c.title.querySelector('.pc-legend');
+    if (!el) return;
+    const q = dimOf(this.app.cat, d);
+    const lo = range ? range[0] : q?.values[0], hi = range ? range[1] : q?.values[q.n - 1];
+    if (note === null) { el.innerHTML = ''; return; }
+    el.innerHTML = `<span>${esc(q?.name || d)} ${esc(fmtNum(lo, 3))}</span><i class="pc-ramp" style="background:${gradient(stops)}"></i><span>${esc(fmtNum(hi, 3))}${q?.unit ? ` ${esc(q.unit)}` : ''}</span>${note ? `<span class="muted">· ${esc(note)}</span>` : ''}`;
+  }
+
+  // The line of a multi-line plot nearest the pointer at point k (on screen, lifted as drawn).
+  nearestRow(c, k, my) {
+    if (!c.rows || k === null) return null;
+    const ya = c.gd._fullLayout.yaxis, ly = my - ya._offset;
+    let best = null, bd = Infinity;
+    for (const q of c.rows) {
+      const v = q.y[k];
+      if (!Number.isFinite(v)) continue;
+      const d = Math.abs(ya.l2p(v + q.off) - ly);
+      if (d < bd) { bd = d; best = q.r; }
+    }
+    return best;
   }
 
   // ── the HTML layer ─────────────────────────────────────────────────
@@ -421,10 +509,25 @@ export class Center {
     // the pointer over it.
     const cut = e.type === 'cut';
     const k = !this.app.run.two_d ? s.cur : cut ? (c.hk ?? (this.app.mc.on ? this.app.mc.pos[p.x] : null)) : c.hk;
-    if (s.hover && k !== null && k !== undefined && k >= 0 && k < c.X.length) {
+    const xText = xv => (isStacked(cat, p.x) && Number.isInteger(xv) ? stackText(cat, p.x, xv) : `${e.x_label} ${fmtNum(xv)}${e.x_unit ? ` ${e.x_unit}` : ''}`);
+    const row = c.rows && c.hrow !== null && c.hrow !== undefined ? c.rows.find(q => q.r === c.hrow) : null;
+    if (c.rows && s.hover && row && k !== null && k !== undefined && k >= 0 && k < c.X.length) {
+      // a multi-line plot: the hovered line's point, its value of per and the measured value (not the lift)
+      const xv = c.X[k], v = row.y[k], x = px(xv), y = py(v + row.off);
+      if (x >= 0 && x <= W) html += `<div class="cur-line" style="left:${x}px"></div>`;
+      if (Number.isFinite(v) && x >= -4 && x <= W + 4 && y >= -4 && y <= H + 4) html += `<div class="cur-dot" style="left:${x}px;top:${y}px;background:${row.c}"></div>`;
+      html += `<div class="chip-x mono" style="left:${Math.max(0, Math.min(W, x))}px">${esc(xText(xv))}</div>`;
+      const per = this.app.cat.byId.get(p.per);
+      html += `<div class="chip-v mono"><span class="chip-part"><i style="background:${row.c}"></i>${esc(per.name)} ${esc(fmtNum(per.values[row.r]))}${per.unit ? ` ${esc(per.unit)}` : ''}</span><span class="chip-part">${Number.isFinite(v) ? `${esc(fmtNum(v))}${e.y_unit ? ` ${esc(e.y_unit)}` : ''}` : '—'}</span></div>`;
+    } else if (c.rows) {
+      const g = s.hover ? this.guideAt(p) : null;
+      const x = Number.isFinite(g) ? px(g) : NaN;
+      if (x >= 0 && x <= W) html += `<div class="cur-guide" style="left:${x}px"></div>`;
+    } else if (s.hover && k !== null && k !== undefined && k >= 0 && k < c.X.length) {
       const xv = c.X[k];
       // A cut's lines: the live one (empty while the map cursor is off the map) and one per pin.
-      const lines = [{ y: c.Y, c: col }, ...(cut ? (c.pinYs || []).filter(q => q.y) : [])].filter((q, n) => n > 0 || !cut || Number.isFinite(q.y[k]));
+      const own = c.blockColours && isStacked(cat, p.x) ? c.blockColours[Math.floor(k / dimOf(cat, partsOf(cat, p.x)[1]).n)] || col : col;
+      const lines = [{ y: c.Y, c: own }, ...(cut ? (c.pinYs || []).filter(q => q.y) : [])].filter((q, n) => n > 0 || !cut || Number.isFinite(q.y[k]));
       if (Number.isFinite(xv)) {
         const x = px(xv);
         if (e.sweep_x && x >= 0 && x <= W) html += `<div class="cur-line" style="left:${x}px"></div>`;
@@ -433,7 +536,7 @@ export class Center {
           const y = py(q.y[k]);
           if (x >= -4 && x <= W + 4 && y >= -4 && y <= H + 4) html += `<div class="cur-dot" style="left:${x}px;top:${y}px;background:${q.c}"></div>`;
         }
-        const xt = `${esc(e.x_label)} ${fmtNum(xv)}${e.x_unit ? ` ${esc(e.x_unit)}` : ''}`;
+        const xt = esc(xText(xv));
         html += `<div class="chip-x mono" style="left:${Math.max(0, Math.min(W, x))}px">${xt}</div>`;
       }
       const val = v => (Number.isFinite(v) ? `${fmtNum(v)}${e.y_unit ? ` ${esc(e.y_unit)}` : ''}` : '—');
@@ -466,15 +569,24 @@ export class Center {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const k = this.nearest(c, mx, my);
-        // 2D: the plot's own hover point (a cut's too: hovering a cut doesn't move the map cursor).
-        if (app.run.two_d) { if (k !== c.hk) { c.hk = k; this.overlay(c); this.hovered(c, k); } return; }
+        // 2D: the plot's own hover point (a cut's too: hovering a cut doesn't move the map cursor); a multi-line
+        // plot's, on the line nearest the pointer. Measurements follow the last line (or block) hovered.
+        if (app.run.two_d) {
+          const row = c.rows ? this.nearestRow(c, k, my) : null;
+          if (k !== c.hk || row !== c.hrow) {
+            c.hk = k; c.hrow = row;
+            this.overlay(c); this.hovered(c, k);
+            if (k !== null) app.hoverLine(c.i, row, k);
+          }
+          return;
+        }
         if (k !== null && k !== app.s.cur) app.setCursor(k);
       });
     });
     c.area.addEventListener('pointerleave', () => {
       if (!app.run.two_d || c.kind === 'heat' || c.hk === null) return;
       cancelAnimationFrame(frame);
-      c.hk = null;
+      c.hk = null; c.hrow = null;
       this.overlay(c);
       this.hovered(c, null);
     });
@@ -519,7 +631,7 @@ export class Center {
     const fl = c.gd._fullLayout, xa = fl.xaxis, ya = fl.yaxis;
     const lx = mx - xa._offset, ly = my - ya._offset;
     if (lx < 0 || lx > xa._length || ly < 0 || ly > ya._length) return null;
-    const X = c.X, Y = c.Y, cut = c.entry.type === 'cut';
+    const X = c.X, Y = c.Y || c.rows?.[0]?.y, cut = c.entry.type === 'cut' || !!c.rows;
     let best = null, bd = Infinity;
     if (c.entry.sweep_x) {
       const xv = xa.p2l(lx);
@@ -607,6 +719,53 @@ function barSvg(b, x0, y0) {
     `<rect x="${x + 0.5}" y="${y + 0.5}" width="11" height="${b.h - 1}" rx="2.5" fill="none" stroke="rgba(24,24,23,.10)"/>` +
     b.ticks.map(t => `<text x="${x + 18}" y="${y + t.y}" dominant-baseline="middle" font-family="Geist Mono, monospace" font-size="11" fill="#6B6B66">${esc(t.text)}</text>`).join('');
 }
+
+const isStacked = (cat, d) => !!cat.byId.get(d)?.stack;
+
+// A stacked axis's ticks: at the start of the blocks, naming the outer value (at most about 8 named).
+function stackTicks(cat, d) {
+  const t = cat.byId.get(d);
+  if (!t?.stack) return {};
+  const [a, b] = t.parts.map(k => dimOf(cat, k)), every = Math.max(1, Math.ceil(a.n / 8)), vals = [], text = [];
+  for (let o = 0; o < a.n; o += every) { vals.push(o * b.n); text.push(`${fmtNum(a.values[o], 3)}${a.unit ? ` ${a.unit}` : ''}`); }
+  return { tickmode: 'array', tickvals: vals, ticktext: text };
+}
+
+// Faint lines between the blocks of a stacked axis (`which`: the axis it is on).
+function blockLines(cat, d, which) {
+  const t = cat.byId.get(d);
+  if (!t?.stack) return [];
+  const [a, b] = t.parts.map(k => dimOf(cat, k)), out = [];
+  for (let o = 1; o < a.n; o++) {
+    const v = o * b.n - 0.5;
+    out.push(which === 'x' ? { type: 'line', xref: 'x', yref: 'paper', x0: v, x1: v, y0: 0, y1: 1, line: { color: 'rgba(24,24,23,.14)', width: 1 }, layer: 'above' }
+      : { type: 'line', xref: 'paper', yref: 'y', x0: 0, x1: 1, y0: v, y1: v, line: { color: 'rgba(24,24,23,.14)', width: 1 }, layer: 'above' });
+  }
+  return out;
+}
+
+// A line with a gap (NaN) after every block of n points.
+function withGaps(a, n) {
+  if (!a) return a;
+  const blocks = Math.ceil(a.length / n), out = new Float64Array(a.length + blocks - 1).fill(NaN);
+  for (let b = 0; b < blocks; b++) out.set(a.subarray(b * n, (b + 1) * n), b * (n + 1));
+  return out;
+}
+
+// A waterfall's automatic spacing: drawn neighbours half a typical line's height apart (the median peak-to-peak).
+function autoSpacing(P, rows, nx, stride) {
+  const spans = [];
+  for (const r of rows) {
+    let lo = Infinity, hi = -Infinity;
+    for (let i = r * nx; i < (r + 1) * nx; i++) { const v = P[i]; if (Number.isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; } }
+    if (hi > lo) spans.push(hi - lo);
+  }
+  if (!spans.length) return 1;
+  spans.sort((u, v) => u - v);
+  return 0.5 * spans[Math.floor(spans.length / 2)] / stride;
+}
+
+const ordinal = n => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th'}`;
 
 function finiteRange(a) {
   let lo = Infinity, hi = -Infinity;

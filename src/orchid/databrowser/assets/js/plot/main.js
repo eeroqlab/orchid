@@ -7,8 +7,8 @@ import { esc } from '../format.js';
 import { closeMenu, menuOpen } from '../menu.js';
 import { Center, layoutById } from './center.js';
 import { renderLeft, wireLeft } from './left.js';
-import { CMAPS, MAX_PINS, atIndex, catalogue, change, change2d, defaults, dimOf, dimText, dimsOf, fmtNum, hiddenOf, makeHeat, makePlot, mapFor, mapOf,
-  nearestIndex, newId, newPlot, newPlot2d, newStep, pinColor, qName, settleCuts, stepsFor, xKey } from './model.js';
+import { CMAPS, MAX_PINS, apart, atIndex, catalogue, change, change2d, defaults, dimOf, dimText, dimsOf, fmtNum, hiddenOf, makeHeat, makeMulti, makePlot, mapFor, mapOf,
+  nearestIndex, newId, newPlot, newPlot2d, newStep, partsOf, pinColor, qName, settleCuts, stackAt, stepsFor, xKey } from './model.js';
 import { Right } from './right.js';
 
 const $ = s => document.querySelector(s);
@@ -49,6 +49,7 @@ const isOk = () => app.run.one_d || app.run.two_d;
 // map by the map's index in `plots`.
 function plot2dOut(p, plots = app.s.plots) {
   if (p.type === 'heat') return { type: 'heat', z: p.z, x: p.x, y: p.y, at: p.at || {}, cmap: p.cmap, rev: !!p.rev, range: p.range, crange: p.crange, pins: p.pins || [], steps: p.steps || [] };
+  if (p.type === 'multi') return { type: 'multi', y: p.y, x: p.x, per: p.per, at: p.at || {}, cmap: p.cmap, rev: !!p.rev, waterfall: !!p.waterfall, spacing: p.spacing ?? null, steps: p.steps || [], find: p.find || 'auto' };
   const mi = p.cut ? plots.findIndex(q => q.id === p.map) : -1;
   return { type: 'line', y: p.y, x: p.x, cut: !!p.cut, map: mi >= 0 ? mi : undefined, at: p.at || {}, index: !!p.index, draw: p.draw, color: p.color, steps: p.cut ? [] : p.steps || [], find: p.find || 'auto' };
 }
@@ -66,7 +67,7 @@ function plot2dIn(p, missing) {
   const steps = savedSteps(p);
   if (p.type === 'heat') {
     const gone = [p.z, p.x, p.y].filter(q => !ok(q));
-    if (gone.length || !cat.byId.get(p.z)?.map || !dimsOf(cat, p.z).includes(p.x) || !dimsOf(cat, p.z).includes(p.y)) { missing.push(...gone.filter(q => typeof q === 'string')); return null; }
+    if (gone.length || !cat.byId.get(p.z)?.map || !apart(cat, p.z, p.x, p.y)) { missing.push(...gone.filter(q => typeof q === 'string')); return null; }
     const h = makeHeat(p.z, p.x, p.y, { cmap: CMAPS[p.cmap] && p.cmap !== 'signed' && p.cmap !== 'mag' ? p.cmap : 'auto', rev: !!p.rev,
       range: ['auto', 'full', 'clip', 'sym', 'log'].includes(p.range) ? p.range : 'auto',
       crange: Array.isArray(p.crange) && p.crange.length === 2 && p.crange.every(Number.isFinite) ? p.crange : null, steps });
@@ -75,6 +76,14 @@ function plot2dIn(p, missing) {
       [h.x]: pinValue(h.x, q[h.x]), [h.y]: pinValue(h.y, q[h.y]) }));
     h.at = fixAt(at, hiddenOf(cat, h, []));
     return h;
+  }
+  if (p.type === 'multi') {
+    const gone = [p.y, p.x, p.per].filter(q => !ok(q));
+    const ds = dimsOf(cat, p.y);
+    if (gone.length || !cat.byId.get(p.y)?.map || !ds.includes(p.x) || !ds.includes(p.per) || p.x === p.per) { missing.push(...gone.filter(q => typeof q === 'string')); return null; }
+    return makeMulti(p.y, p.x, p.per, { at, cmap: CMAPS[p.cmap] && p.cmap !== 'signed' && p.cmap !== 'mag' ? p.cmap : 'auto', rev: !!p.rev,
+      waterfall: !!p.waterfall, spacing: Number.isFinite(p.spacing) && p.spacing > 0 ? p.spacing : null, steps,
+      find: ['auto', 'peak', 'dip'].includes(p.find) ? p.find : 'auto' });
   }
   const gone = [p.y, p.x].filter(q => !ok(q));
   if (gone.length || dimOf(cat, p.y)) { missing.push(...gone.filter(q => typeof q === 'string')); return null; }
@@ -112,8 +121,8 @@ function ownSteps(plots, stacks) {
     if (p.cut) p.steps = [];
     else if (!Array.isArray(p.steps)) {
       const list = shared[p.type === 'heat' ? p.z : p.y];
-      p.steps = stepsFor(Array.isArray(list) ? list : [], p);
-    } else if (app.run.two_d) p.steps = stepsFor(p.steps, p);
+      p.steps = stepsFor(Array.isArray(list) ? list : [], p, app.cat);
+    } else if (app.run.two_d) p.steps = stepsFor(p.steps, p, app.cat);
   }
   return plots;
 }
@@ -330,7 +339,7 @@ app.editedUnit = () => app.cat.byId.get(app.editedReadout())?.unit || '';
 // A map's steps run along its X or Y (the Along control); a line's against its x, so null.
 app.alongChoices = () => {
   const p = app.s.plots[app.s.sel];
-  return app.run.two_d && p?.type === 'heat' ? [p.x, p.y] : null;
+  return app.run.two_d && p?.type === 'heat' ? [...partsOf(app.cat, p.x), ...partsOf(app.cat, p.y)] : null;
 };
 
 app.rawSpan = () => {
@@ -462,7 +471,7 @@ app.addPlot = (kind = 'line') => {
   app.s.sel = app.s.plots.length - 1;
   app.ui.form = { target: app.s.sel, isNew: true };
   app.ui.open = null;
-  changed({ focus: 'f-y' });
+  changed({ focus: 'f-readout' });
 };
 
 app.openForm = i => {
@@ -471,7 +480,7 @@ app.openForm = i => {
   const moved = i !== app.s.sel;
   app.s.sel = i;
   app.ui.open = null;
-  changed({ fetch: moved, preview: moved, focus: 'f-y' });
+  changed({ fetch: moved, preview: moved, focus: 'f-readout' });
 };
 
 const FIELDS = ['y', 'x', 'index', 'draw', 'color'];
@@ -484,16 +493,17 @@ app.formChange = (field, value) => {
     for (const k of Object.keys(p)) if (!(k in d)) delete p[k];
     Object.assign(p, d);
     settle(was.type === 'heat' && p.type !== 'heat' ? was : null);     // its cuts follow a map; a map gone frees them
-    const focus = document.activeElement?.dataset?.fid || 'f-y';
+    const focus = document.activeElement?.dataset?.fid || 'f-readout';
     if (before === JSON.stringify(app.s.plots)) { app.focusFid(focus); return; }
-    changed({ fetch: !['color', 'draw', 'cmap', 'rev'].includes(field), focus });
+    changed({ fetch: !['color', 'draw', 'cmap', 'rev', 'waterfall', 'spacing'].includes(field), focus });
     return;
   }
   const before = JSON.stringify(FIELDS.map(k => p[k]));
   Object.assign(p, change(app.run, p, field, value));
-  const focus = { y: 'f-y', x: 'f-x', swap: 'f-swap', index: 'f-index', draw: `f-draw-${value}`, color: document.activeElement?.dataset?.fid || 'f-y' }[field];
+  const focus = { y: 'f-readout', readout: 'f-readout', component: 'f-component', x: 'f-x', swap: 'f-swap', index: 'f-index', draw: `f-draw-${value}` }[field]
+    || document.activeElement?.dataset?.fid || 'f-readout';
   if (before === JSON.stringify(FIELDS.map(k => p[k]))) { app.focusFid(focus); return; }
-  const what = field === 'y' || field === 'x' || field === 'swap' || field === 'index';
+  const what = ['y', 'x', 'swap', 'index', 'readout', 'component'].includes(field);
   changed({ fetch: what, focus });
 };
 
@@ -603,8 +613,33 @@ const mcRedraw = () => { cancelAnimationFrame(mcFrame); mcFrame = requestAnimati
 app.setMapCursor = pos => {
   if (app.mc.on && Object.entries(pos).every(([d, i]) => app.mc.pos[d] === i)) return;
   Object.assign(app.mc.pos, pos);
+  // A stacked axis and its two dimensions are one place: a position on either sets the other, so a map over
+  // Vsd ▸ Vgt and one over Vgt × Vsd show the same point.
+  for (const [d, i] of Object.entries(pos)) {
+    if (!app.cat.byId.get(d)?.stack) continue;
+    const [a, b] = partsOf(app.cat, d), [o, n] = stackAt(app.cat, d, i);
+    app.mc.pos[a] = o; app.mc.pos[b] = n;
+  }
+  for (const t of app.cat.stacks) {
+    const [a, b] = t.parts;
+    if (Number.isInteger(app.mc.pos[a]) && Number.isInteger(app.mc.pos[b])) app.mc.pos[t.id] = app.mc.pos[a] * dimOf(app.cat, b).n + app.mc.pos[b];
+  }
   app.mc.on = true;
   mcRedraw();
+};
+
+// A line plot hovered (2D): Measurements follow the last line of a multi-line plot (or block of a stacked line) the
+// pointer was on, so they stay while the pointer goes to the right pane.
+app.hoverLine = (i, row, k) => {
+  const p = app.s.plots[i];
+  if (!p || (p.type !== 'multi' && !app.cat.byId.get(p.x)?.stack)) return;
+  const was = app.lineHover;
+  app.lineHover = { id: p.id, row, k };
+  if (i !== app.s.sel) return;
+  const block = k2 => (Number.isInteger(k2) && app.cat.byId.get(p.x)?.stack ? Math.floor(k2 / dimOf(app.cat, partsOf(app.cat, p.x)[1]).n) : null);
+  if (was?.id === p.id && was.row === row && block(was.k) === block(k)) return;
+  right.renderMeasure();
+  right.renderPreview();
 };
 
 app.mapLeave = () => {
@@ -737,7 +772,7 @@ app.copySteps = from => {
   const p = app.s.plots[app.s.sel], q = app.s.plots[from];
   if (!p || !q || !app.stepsEdited()) return;
   app.checkpoint();
-  p.steps = stepsFor(q.cut ? mapFor(app.cat, app.s.plots, q)?.steps : q.steps, p);
+  p.steps = stepsFor(q.cut ? mapFor(app.cat, app.s.plots, q)?.steps : q.steps, p, app.cat);
   app.ui.open = null;
   stepsChanged(p.steps.length ? 'step:0' : 'add-step');
   toast(`Copied the steps of Plot ${from + 1}`);
@@ -876,9 +911,11 @@ function csv2d() {
   s.plots.forEach((p, i) => {
     const e = data?.byId.get(p.id), c = center.cards.get(p.id);
     if (!e?.ok) return;
-    if (e.type === 'heat') {
+    if (e.type === 'heat' || e.type === 'multi') {                    // a multi-line plot: one column per line
       const XS = data.arrays[e.xs], YS = data.arrays[e.ys], Z = data.arrays[e.z];
-      const lines = [[q(`Plot ${i + 1} ${e.z_label}${e.z_unit ? ` (${e.z_unit})` : ''}: ${e.x_label} down, ${e.y_label} across`), ...Array.from(YS, v => q(dimVal(e.y_label, v)))].join(',')];
+      const [zl, zu, yl, yd] = e.type === 'multi' ? [e.y_label, e.y_unit, e.per_label, e.per] : [e.z_label, e.z_unit, e.y_label, e.ay];
+      const across = (v, k) => (cat.byId.get(yd)?.stack ? dimText(cat, yd, k) : dimVal(yl, v));
+      const lines = [[q(`Plot ${i + 1} ${zl}${zu ? ` (${zu})` : ''}: ${e.x_label} down, ${yl} across`), ...Array.from(YS, (v, k) => q(across(v, k)))].join(',')];
       for (let a = 0; a < e.nx; a++) {
         const row = [num(XS[a])];
         for (let b = 0; b < e.ny; b++) row.push(num(Z[b * e.nx + a]));
@@ -931,9 +968,20 @@ app.measureNote = (e, find) => {
   return rule + (e.sweep_x ? '' : ' FWHM needs the sweep axis on x.');
 };
 
-// The entry Measurements reads for the selected plot: a cut's at the map cursor (`off` while it is off the map).
+// The entry Measurements reads for the selected plot: a cut's at the map cursor (`off` while it is off the map); a
+// multi-line plot's line under the pointer, a stacked line's block under the pointer (`off` until one is hovered).
 app.measureEntry = () => {
   const p = app.s.plots[app.s.sel], e = p && app.data?.byId.get(p.id);
+  const h = app.lineHover?.id === p?.id ? app.lineHover : null;
+  if (e?.ok && e.type === 'multi') {
+    const m = h && Number.isInteger(h.row) ? e.row_measure?.[h.row] : null;
+    return m ? { ...e, ...m } : { ...e, off: true };
+  }
+  if (e?.ok && e.stacked) {
+    const m = h && Number.isInteger(h.k) ? e.block_measure?.[stackAt(app.cat, e.line, h.k)[0]] : null;
+    const inner = dimOf(app.cat, partsOf(app.cat, e.line)[1]);
+    return m ? { ...e, ...m, x_unit: inner?.unit ?? null } : { ...e, off: true };
+  }
   if (!e?.ok || e.type !== 'cut') return e;
   if (!app.mc.on || !e.cut_measure) return { ...e, off: true };
   const m = e.cut_measure[app.mc.pos[e.other]];
@@ -945,6 +993,18 @@ app.whereText = () => {
   const p = app.s.plots[app.s.sel], cat = app.cat;
   const hidden = hiddenOf(cat, p, app.s.plots);
   if (p.type === 'heat') return `Over this map${hidden.length ? ` at ${hidden.map(d => dimText(cat, d, atIndex(cat, p, d), ' = ')).join(', ')}` : ''}. Select a cut plot for peak and width.`;
+  const h = app.lineHover?.id === p.id ? app.lineHover : null, at = hidden.map(d => dimText(cat, d, atIndex(cat, p, d)));
+  if (p.type === 'multi') {
+    if (!h || !Number.isInteger(h.row)) return 'Hover a line to measure it.';
+    return `On the line at ${[dimText(cat, p.per, h.row), ...at].join(', ')}.`;
+  }
+  const e0 = app.data.byId.get(p.id);
+  if (e0?.stacked) {
+    if (!h || !Number.isInteger(h.k)) return 'Hover a block of the line to measure it.';
+    const [o] = stackAt(cat, e0.line, h.k);
+    return `On the block at ${[dimText(cat, partsOf(cat, e0.line)[0], o), ...at].join(', ')}.`;
+  }
+  if (p.cut && app.cat.byId.get(p.x)?.stack) return 'A cut along a stacked axis isn’t measured: hover a block of a line along it instead.';
   if (p.cut) {
     const e = app.data.byId.get(p.id);
     if (!app.mc.on) return 'Move the cursor over the map to measure its cut.';
@@ -959,7 +1019,9 @@ const dimVal = (d, v) => { const q = dimOf(app.cat, d); return `${d} ${fmtNum(v)
 app.mapRows = () => {
   const p = app.s.plots[app.s.sel], e = app.data.byId.get(p.id), m = e.map_measure || {};
   const show = v => (Number.isFinite(v) ? `${fmtNum(v)}${e.z_unit ? ` ${e.z_unit}` : ''}` : '—');
-  const where = (x, y) => (Number.isFinite(x) ? `${dimVal(p.x, x)}, ${dimVal(p.y, y)}` : '—');
+  // a stacked axis's coordinate is its index: named by both its values
+  const one = (d, v) => (app.cat.byId.get(d)?.stack ? dimText(app.cat, d, Math.round(v)) : dimVal(d, v));
+  const where = (x, y) => (Number.isFinite(x) ? `${one(p.x, x)}, ${one(p.y, y)}` : '—');
   const c = center.cards.get(p.id), i = app.mc.pos[p.x], j = app.mc.pos[p.y];
   const here = app.mc.on && c?.Z && Number.isInteger(i) && Number.isInteger(j) ? c.Z[j * e.nx + i] : NaN;
   return [
