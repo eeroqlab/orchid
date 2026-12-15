@@ -5,7 +5,8 @@
 import { esc } from '../format.js';
 import { icons } from '../icons.js';
 import { openMenu } from '../menu.js';
-import { CMAPS, CMAP_MENU, DRAWS, PALETTE, TYPES, catalogue, cmapStops, colorOf, dimOf, dimsOf, drawMode, gradient, hiddenOf, lineDim, mapOf, subtitle } from './model.js';
+import { CMAPS, CMAP_MENU, DRAWS, PALETTE, TYPES, catalogue, cmapStops, colorOf, dimOf, dimsOf, drawMode, gradient, groupOf, hiddenOf, isMap, kindOf,
+  mapFor, mapsOf, qName, readoutGroups, subtitle } from './model.js';
 
 const swatch = c => `<i class="sw" style="background:${c}"></i>`;
 const AXIS_SWATCH = '#C8C8C3';
@@ -47,63 +48,121 @@ function formHtml(app) {
   </div>`;
 }
 
-// ── 2D (brief plot-2d §4) ────────────────────────────────────────────
+// ── 2D (brief plot-2d §4): the live plotter's form (Plot type, Readout, Component, then the type's fields) ──
 
 const KIND_HINT = {
-  cut: hidden => `Follows the cursor on the map and shows its pinned cuts.${hidden.length ? ` ${hidden.join(', ')} ${hidden.length === 1 ? 'has a slider' : 'have sliders'} under the plot.` : ''}`,
+  cut: hidden => `A row of the map: follows its cursor and shows its pinned cuts and steps.${hidden.length ? ` ${hidden.join(', ')} ${hidden.length === 1 ? 'has a slider' : 'have sliders'} under the plot.` : ''}`,
   line: () => 'On its own: a slider under the plot for each other axis. The map cursor and pins don’t touch it.',
 };
+
+const TYPES_2D = [['line', 'Line'], ['cut', 'Line cut'], ['multiline', 'Multi-line'], ['heat', 'Heatmap']];
 
 function form2dHtml(app) {
   const { cat, ui, s } = app;
   const i = ui.form.target, p = s.plots[i];
   const title = `${ui.form.isNew ? 'New:' : 'Edit'} Plot ${i + 1}`;
-  const m = mapOf(cat, s.plots.filter(q => q !== p));
-  const types = [['line', 'Line', ''], ['multiline', 'Multi-line', 'Next round'], ['heat', 'Heatmap', '']].map(([k, t, why]) => {
-    const on = (p.type === 'heat' ? 'heat' : 'line') === k;
-    return `<button type="button" class="seg-opt${on ? ' on' : ''}" role="radio" aria-checked="${on}"${why ? ` aria-disabled="true" title="${why}"` : ` data-act="f-type" data-type="${k}"`} data-fid="f-type-${k}">${t}</button>`;
+  const kind = kindOf(p), maps = mapsOf(cat, s.plots.filter(q => q.id !== p.id));
+  const why = { multiline: 'Comes with stacked axes, next round', cut: maps.length ? '' : 'Add a heatmap first',
+    heat: cat.readouts.some(q => q.map) ? '' : 'No readout has two dimensions' };
+  const types = TYPES_2D.map(([k, t]) => {
+    const on = kind === k, off = !on && why[k];
+    return `<button type="button" class="seg-opt${on ? ' on' : ''}" role="radio" aria-checked="${on}"${off ? ` aria-disabled="true" title="${off}"` : ` data-act="f-type" data-type="${k}"`} data-fid="f-type-${k}">${t}</button>`;
   }).join('');
+  const key = (act, label, html, aria, flat = false) => `<div class="pf-field"><span class="pf-label">${label}</span>${flat
+    ? `<button type="button" class="key select flat-select" data-fid="${act}" aria-disabled="true" aria-label="${aria}">${html}</button>`
+    : `<button type="button" class="key select" data-act="${act}" data-fid="${act}" aria-haspopup="listbox" aria-expanded="false" aria-label="${aria}">${html}<span class="chev-r">${icons.chevDown}</span></button>`}</div>`;
   const sel = (act, id, color, label) => `<button type="button" class="key select" data-act="${act}" data-fid="${act}" aria-haspopup="listbox" aria-expanded="false" aria-label="${label}: ${esc(cat.byId.get(id)?.name ?? '')}">${choice(cat, id, color)}<span class="chev-r">${icons.chevDown}</span></button>`;
   const swap = `<button type="button" class="key icon swap" data-act="f-swap" data-fid="f-swap" title="Swap x and y" aria-label="Swap x and y">${icons.swap}</button>`;
-  let fields;
-  if (p.type === 'heat') {
-    const k = p.cmap || 'auto', name = CMAP_MENU.find(([c]) => c === k)?.[1] || 'Auto';
-    const cmapSel = `<button type="button" class="key select cmap-sel" data-act="f-cmap" data-fid="f-cmap" aria-haspopup="listbox" aria-expanded="false" aria-label="Colours: ${name}"><span class="sel-name">${name}</span><i class="cmap-snip" style="background:${gradient(cmapStops(k, p.rev))}"></i><span class="chev-r">${icons.chevDown}</span></button>`;
-    fields = `<div class="pf-field"><span class="pf-label">Value</span>${sel('f-z', p.z, cat.byId.get(p.z)?.color, 'Value')}</div>
-      <div class="pf-field"><span class="pf-label">Y axis</span><div class="pf-xrow">${sel('f-y', p.y, AXIS_SWATCH, 'Y axis')}${swap}</div></div>
-      <div class="pf-field"><span class="pf-label">X axis</span>${sel('f-x', p.x, AXIS_SWATCH, 'X axis')}</div>
-      <div class="pf-field"><span class="pf-label">Colours</span>${cmapSel}
-        <button type="button" class="key index${p.rev ? ' pressed' : ''}" data-act="f-rev" data-fid="f-rev" aria-pressed="${!!p.rev}"><span class="idx-box">${p.rev ? icons.check : ''}</span>Reverse</button></div>`;
-  } else {
-    const chosen = colorOf(cat, p), xq = cat.byId.get(p.x);
-    const canCut = !!m && dimsOf(cat, p.y).includes(m.x) && dimsOf(cat, p.y).includes(m.y);
-    const kinds = [['cut', 'Line cut of the map'], ['line', 'Independent']].map(([k, t]) => {
-      const on = (p.cut ? 'cut' : 'line') === k, dis = k === 'cut' && !canCut;
-      return `<button type="button" class="seg-opt${on ? ' on' : ''}" role="radio" aria-checked="${on}"${dis ? ` aria-disabled="true" title="${m ? 'This readout isn’t on the map’s axes' : 'Add a heatmap first'}"` : ` data-act="f-kind" data-kind="${k}"`} data-fid="f-kind-${k}">${t}</button>`;
-    }).join('');
-    const hidden = hiddenOf(cat, p, s.plots);
-    fields = `<div class="pf-field"><span class="pf-label" id="pf-kind">Kind</span><div class="seg" role="radiogroup" aria-labelledby="pf-kind">${kinds}</div>
-        <p class="note pf-hint">${esc(KIND_HINT[p.cut ? 'cut' : 'line'](hidden))}</p></div>
-      <div class="pf-field"><span class="pf-label">Y axis</span><div class="pf-xrow">${sel('f-y', p.y, chosen, 'Y axis')}${!p.cut && !dimOf(cat, p.x) ? swap : ''}</div></div>
-      <div class="pf-field"><span class="pf-label">X axis</span>${sel('f-x', p.x, xq?.kind === 'readout' ? xq.color : AXIS_SWATCH, 'X axis')}</div>
-      <div class="pf-field"><span class="pf-label" id="pf-col">Colour</span>
+  const seg = (label, id, opts) => `<div class="pf-field"><span class="pf-label" id="${id}">${label}</span><div class="seg" role="radiogroup" aria-labelledby="${id}">${opts}</div></div>`;
+  const colour = () => {
+    const chosen = colorOf(cat, p);
+    return `<div class="pf-field"><span class="pf-label" id="pf-col">Colour</span>
         <div class="swatches" role="radiogroup" aria-labelledby="pf-col">${PALETTE.map(([c, n]) => `<button type="button" class="swatch${c === chosen ? ' on' : ''}" role="radio" aria-checked="${c === chosen}" aria-label="${n}" title="${n}" data-act="f-color" data-color="${c}" data-fid="f-color-${n}" style="--c:${c}"></button>`).join('')}</div></div>
-      <div class="pf-field"><span class="pf-label" id="pf-draw">Draw as</span>
-        <div class="seg" role="radiogroup" aria-labelledby="pf-draw">${DRAWS.map(([k, t]) => `<button type="button" class="seg-opt${p.draw === k ? ' on' : ''}" role="radio" aria-checked="${p.draw === k}" data-act="f-draw" data-draw="${k}" data-fid="f-draw-${k}">${t}</button>`).join('')}</div></div>`;
+      ${seg('Draw as', 'pf-draw', DRAWS.map(([k, t]) => `<button type="button" class="seg-opt${p.draw === k ? ' on' : ''}" role="radio" aria-checked="${p.draw === k}" data-act="f-draw" data-draw="${k}" data-fid="f-draw-${k}">${t}</button>`).join(''))}`;
+  };
+  // Readout, and Component when the readout has components; a cut shows its map's, read only.
+  const q = cat.byId.get(kind === 'heat' ? p.z : p.y);
+  const group = readoutGroups(cat).find(g => g.name === groupOf(cat, q?.id));
+  const comps = group && group.items.some(r => r.component !== null && r.component !== undefined);
+  const unit = r => (r?.unit ? ` <span class="muted mono">${esc(r.unit)}</span>` : '');
+  const readoutHtml = `${swatch(group?.color || AXIS_SWATCH)}<span class="mono sel-name">${esc(group?.name ?? '')}</span>${comps ? '' : unit(q)}`;
+  const compHtml = `<span class="mono sel-name">${esc(String(q?.component ?? ''))}</span>${unit(q)}`;
+  let fields;
+  if (kind === 'cut') {
+    const m = mapFor(cat, s.plots, p), mi = s.plots.indexOf(m);
+    const along = [m.x, m.y].map(d => `<button type="button" class="seg-opt mono${p.x === d ? ' on' : ''}" role="radio" aria-checked="${p.x === d}" data-act="f-along" data-along="${esc(d)}" data-fid="f-along-${esc(d)}">${esc(qName(cat, d))}</button>`).join('');
+    fields = `${maps.length > 1 ? key('f-map', 'Map', `<span class="sel-name">Plot ${mi + 1}</span><span class="muted mono">${esc(qName(cat, m.z))}</span>`, `Map: Plot ${mi + 1}`) : ''}
+      ${key('f-readout', 'Readout', `${readoutHtml}<span class="muted">from Plot ${mi + 1}</span>`, `Readout: ${esc(group?.name ?? '')}, the map's`, true)}
+      ${comps ? key('f-component', 'Component', compHtml, `Component: ${esc(String(q?.component ?? ''))}`, true) : ''}
+      ${seg('Along', 'pf-along', along)}
+      <p class="note pf-hint">${esc(KIND_HINT.cut(hiddenOf(cat, p, s.plots)))}</p>
+      ${colour()}`;
+  } else {
+    const head = `${key('f-readout', 'Readout', readoutHtml, `Readout: ${esc(group?.name ?? '')}`)}
+      ${comps ? key('f-component', 'Component', compHtml, `Component: ${esc(String(q?.component ?? ''))}`) : ''}`;
+    if (kind === 'heat') {
+      const k = p.cmap || 'auto', name = CMAP_MENU.find(([c]) => c === k)?.[1] || 'Auto';
+      const cmapSel = `<button type="button" class="key select cmap-sel" data-act="f-cmap" data-fid="f-cmap" aria-haspopup="listbox" aria-expanded="false" aria-label="Colours: ${name}"><span class="sel-name">${name}</span><i class="cmap-snip" style="background:${gradient(cmapStops(k, p.rev))}"></i><span class="chev-r">${icons.chevDown}</span></button>`;
+      fields = `${head}
+        <div class="pf-field"><span class="pf-label">X axis</span><div class="pf-xrow">${sel('f-x', p.x, AXIS_SWATCH, 'X axis')}${swap}</div></div>
+        <div class="pf-field"><span class="pf-label">Y axis</span>${sel('f-y', p.y, AXIS_SWATCH, 'Y axis')}</div>
+        <div class="pf-field"><span class="pf-label">Colours</span>${cmapSel}
+          <button type="button" class="key index${p.rev ? ' pressed' : ''}" data-act="f-rev" data-fid="f-rev" aria-pressed="${!!p.rev}"><span class="idx-box">${p.rev ? icons.check : ''}</span>Reverse</button></div>`;
+    } else {
+      const xq = cat.byId.get(p.x);
+      fields = `${head}
+        <div class="pf-field"><span class="pf-label">X axis</span><div class="pf-xrow">${sel('f-x', p.x, xq?.kind === 'readout' ? xq.color : AXIS_SWATCH, 'X axis')}${!dimOf(cat, p.x) ? swap : ''}</div></div>
+        <p class="note pf-hint">${esc(KIND_HINT.line())}</p>
+        ${colour()}`;
+    }
   }
   return `<div class="pl-form" role="group" aria-label="${title}">
     <div class="pf-title">${title}</div>
-    <div class="pf-field"><span class="pf-label" id="pf-type">Plot type</span><div class="seg" role="radiogroup" aria-labelledby="pf-type">${types}</div></div>
+    <div class="pf-field"><span class="pf-label" id="pf-type">Plot type</span><div class="seg seg-4" role="radiogroup" aria-labelledby="pf-type">${types}</div></div>
     ${fields}
     <div class="pf-actions"><button type="button" class="key go" data-act="f-done" data-fid="f-done">Done</button><button type="button" class="key" data-act="f-cancel" data-fid="f-cancel">Cancel</button></div>
   </div>`;
+}
+
+// Readout and Component lists of the 2D form: a heatmap takes readouts with two dimensions, a line any plottable one.
+function readoutMenu(app, anchor) {
+  const { cat, s, ui } = app;
+  const p = s.plots[ui.form.target], heat = p.type === 'heat', cur = groupOf(cat, heat ? p.z : p.y);
+  const ok = q => (heat ? q.map : q.plot);
+  const items = readoutGroups(cat).map((g, i) => {
+    const can = g.items.some(ok), one = g.items.length === 1 && (g.items[0].component === null || g.items[0].component === undefined);
+    const why = g.items[0].why || (heat ? 'one dimension: no map' : 'not plottable');
+    return { value: g.name, current: g.name === cur, disabled: !can, group: i === 0 ? 'Readouts' : undefined, title: can ? '' : why,
+      html: `${swatch(can ? g.color : AXIS_SWATCH)}<span class="mono">${esc(g.name)}</span>${!can ? `<span class="opt-hint">${esc(why)}</span>` : one && g.items[0].unit ? `<span class="muted mono">${esc(g.items[0].unit)}</span>` : !one ? `<span class="muted">${g.items.length} components</span>` : ''}` };
+  });
+  openMenu(anchor, items, { label: 'Readout', cls: 'menu-select', onPick: v => app.formChange('readout', v) });
+}
+
+function componentMenu(app, anchor) {
+  const { cat, s, ui } = app;
+  const p = s.plots[ui.form.target], heat = p.type === 'heat', q = cat.byId.get(heat ? p.z : p.y);
+  const items = cat.readouts.filter(r => (r.readout ?? r.id) === groupOf(cat, q?.id)).map(r => {
+    const can = heat ? r.map : r.plot;
+    return { value: r.component, current: r.id === q?.id, disabled: !can, title: can ? '' : r.why || '',
+      html: `<span class="mono">${esc(String(r.component))}</span>${r.unit ? `<span class="muted mono">${esc(r.unit)}</span>` : ''}` };
+  });
+  openMenu(anchor, items, { label: 'Component', cls: 'menu-select', onPick: v => app.formChange('component', v) });
+}
+
+// The map a cut belongs to (shown when the page has two or more maps).
+function mapMenu(app, anchor) {
+  const { cat, s, ui } = app;
+  const p = s.plots[ui.form.target], cur = mapFor(cat, s.plots, p);
+  const items = s.plots.map((q, i) => [q, i]).filter(([q]) => isMap(cat, q)).map(([q, i]) => ({ value: q.id, current: q === cur,
+    html: `<span>Plot ${i + 1}</span><span class="muted mono">${esc(qName(cat, q.z))} · ${esc(q.x)} × ${esc(q.y)}</span>` }));
+  openMenu(anchor, items, { label: 'Map', cls: 'menu-select', onPick: v => app.formChange('map', v) });
 }
 
 // The Y / X / Value lists of the 2D form: a heatmap's axes are its readout's dimensions; a cut's x the map's two
 // axes; an independent plot's x any dimension of its readout (hidden ones too) or a readout on the same axes.
 function axisMenu2d(app, anchor, which) {
   const { cat, s, ui } = app;
-  const p = s.plots[ui.form.target], m = mapOf(cat, s.plots.filter(q => q !== p));
+  const p = s.plots[ui.form.target], m = mapFor(cat, s.plots, p);
   const opt = (q, i, group, disabled = false, why = '') => ({
     value: q.id, current: (which === 'z' ? p.z : p[which]) === q.id, disabled, group: i === 0 ? group : undefined, title: disabled ? why : '',
     html: `${swatch(disabled ? AXIS_SWATCH : q.kind === 'axis' ? AXIS_SWATCH : q.color)}<span class="mono">${esc(q.name)}</span>${disabled ? `<span class="opt-hint">${esc(why)}</span>` : q.unit ? `<span class="muted mono">${esc(q.unit)}</span>` : ''}`,
@@ -129,16 +188,6 @@ function cmapMenu(app, anchor) {
   openMenu(anchor, items, { label: 'Colours', cls: 'menu-cmap', onPick: v => app.formChange('cmap', v) });
 }
 
-// "+ Add plot" (§4b): three kinds, each with a hint; the cut greyed until a heatmap exists.
-export function addMenu(app, anchor) {
-  const m = mapOf(app.cat, app.s.plots);
-  openMenu(anchor, [
-    { value: 'cut', disabled: !m, html: `<span class="add-name">Line cut of the map</span><span class="add-hint">${m ? 'Follows the map cursor and its pins' : 'Add a heatmap first'}</span>` },
-    { value: 'line', html: `<span class="add-name">Independent plot</span><span class="add-hint">Any readout against any axis, own sliders</span>` },
-    { value: 'heat', html: `<span class="add-name">Heatmap</span><span class="add-hint">Another map</span>` },
-  ], { label: 'Add plot', cls: 'menu-add', onPick: v => app.addPlot(v) });
-}
-
 export function renderLeft(el, app) {
   const { s, cat, run, ui } = app;
   const head = `<header class="plot-head"><h2 class="plot-title">Plots</h2></header>`;
@@ -162,7 +211,7 @@ export function renderLeft(el, app) {
   el.innerHTML = `<div class="pane-body pl${s.outline === false ? ' no-outline' : ''}">
     ${head}
     <div class="pl-list" role="list">${rows}</div>
-    <button type="button" class="rt-add pl-add" data-act="add" data-fid="add"${run.two_d ? ' aria-haspopup="listbox" aria-expanded="false"' : ''}>${icons.plus}<span>Add plot</span></button>
+    <button type="button" class="rt-add pl-add" data-act="add" data-fid="add">${icons.plus}<span>Add plot</span></button>
     ${ui.form && s.plots[ui.form.target] ? (run.two_d ? form2dHtml(app) : formHtml(app)) : ''}
     ${notIn.length && !run.two_d ? `<div class="pl-not well"><span class="pl-not-title">Not in 1D</span><span>${notIn.map(q => `<span class="mono">${esc(q.name)}</span> is a ${esc(q.why.split(' · ')[0])}`).join('; ')}. ${notIn.length === 1 ? 'It opens' : 'They open'} in the 2D workspace.</span></div>` : ''}
     ${notIn.length && run.two_d ? `<div class="pl-not well"><span class="pl-not-title">Not yet</span><span>${notIn.map(q => `<span class="mono">${esc(q.name)}</span> is ${q.why.startsWith('image') ? 'an image per point' : `a trace per point (× ${esc(q.dims.at(-1))})`}`).join('; ')}. ${notIn.length === 1 ? 'It comes' : 'They come'} in the next round.</span></div>` : ''}
@@ -186,12 +235,10 @@ function axisMenu(app, anchor, which) {
 
 function moreMenu(app, anchor, i) {
   const n = app.s.plots.length, p = app.s.plots[i], cat = app.cat;
-  const m = mapOf(cat, app.s.plots);
-  // 2D: only the Detach / Follow item that applies; Swap for maps only (§4a).
+  void cat;
+  // Swap for 1D plots and maps (§4a); a cut and a line change into each other with the form's Plot type.
   const kindItems = !app.run.two_d ? [{ value: 'swap', html: 'Swap x and y', disabled: p.index, title: p.index ? 'x is the index' : '' }]
-    : p.type === 'heat' ? [{ value: 'swap', html: 'Swap x and y' }]
-    : p.cut ? [{ value: 'detach', html: 'Detach from map', title: 'An independent plot, fixed at the current map cursor' }]
-    : m && (p.x === m.x || p.x === m.y) && dimsOf(cat, p.y).includes(m.x) && dimsOf(cat, p.y).includes(m.y) ? [{ value: 'follow', html: 'Follow the map cursor' }] : [];
+    : p.type === 'heat' ? [{ value: 'swap', html: 'Swap x and y' }] : [];
   openMenu(anchor, [
     { value: 'edit', html: 'Edit…' },
     ...kindItems,
@@ -201,8 +248,6 @@ function moreMenu(app, anchor, i) {
   ], { label: `Plot ${i + 1}`, align: 'right', cls: 'menu-more', onPick: v => {
     if (v === 'edit') app.openForm(i);
     else if (v === 'swap') app.swapAxes(i);
-    else if (v === 'detach') app.setKind(i, 'line');
-    else if (v === 'follow') app.setKind(i, 'cut');
     else if (v === 'dup') app.duplicate(i);
     else if (v === 'up') app.move(i, -1);
     else if (v === 'down') app.move(i, 1);
@@ -218,12 +263,15 @@ export function wireLeft(el, app) {
     const p = app.ui.form && app.s.plots[app.ui.form.target];
     if (act === 'select') app.select(i);
     else if (act === 'more') moreMenu(app, b, i);
-    else if (act === 'add') { if (app.run.two_d) addMenu(app, b); else app.addPlot(); }
+    else if (act === 'add') app.addPlot();
     else if (act === 'f-y') (app.run.two_d ? axisMenu2d : axisMenu)(app, b, 'y');
     else if (act === 'f-x') (app.run.two_d ? axisMenu2d : axisMenu)(app, b, 'x');
     else if (act === 'f-z') axisMenu2d(app, b, 'z');
     else if (act === 'f-type') app.formChange('type', b.dataset.type);
-    else if (act === 'f-kind') app.formChange('kind', b.dataset.kind);
+    else if (act === 'f-readout') readoutMenu(app, b);
+    else if (act === 'f-component') componentMenu(app, b);
+    else if (act === 'f-map') mapMenu(app, b);
+    else if (act === 'f-along') app.formChange('x', b.dataset.along);
     else if (act === 'f-cmap') cmapMenu(app, b);
     else if (act === 'f-rev') app.formChange('rev');
     else if (act === 'f-swap') app.formChange('swap');

@@ -421,6 +421,9 @@ h1, h2, p { margin: 0; }
 .seg-opt { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 8px; border: 0; border-radius: 7px; background: var(--key); box-shadow: var(--key-shadow); color: var(--text); font-size: 12px; font-weight: 500; white-space: nowrap; }
 .seg-opt:active { transform: translateY(1px); }
 .seg-opt.on { background: var(--well); box-shadow: inset 0 1px 2px rgba(24,24,23,.14), 0 1px 0 rgba(255,255,255,.9); }
+.seg-4 { flex-wrap: nowrap; }                                       /* Plot type: four in one row */
+.seg-4 .seg-opt { flex: 1 1 auto; min-width: 0; padding: 0 6px; }
+.key.select .muted { margin-left: 6px; font-size: 12px; }
 .seg-opt[aria-disabled="true"] { background: transparent; box-shadow: inset 0 0 0 1px rgba(24,24,23,.10); color: #A3A39E; cursor: not-allowed; transform: none; }
 .pl-form .seg[aria-labelledby="pf-type"] { flex-wrap: nowrap; }
 .pl-form .seg[aria-labelledby="pf-type"] .seg-opt { flex: 1 1 auto; min-width: 0; height: 30px; padding: 0 6px; border-radius: 8px; }

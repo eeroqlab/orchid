@@ -7,8 +7,8 @@ import { esc } from '../format.js';
 import { closeMenu, menuOpen } from '../menu.js';
 import { Center, layoutById } from './center.js';
 import { renderLeft, wireLeft } from './left.js';
-import { CMAPS, MAX_PINS, atIndex, catalogue, change, change2d, defaults, dimOf, dimText, dimsOf, fmtNum, hiddenOf, makeHeat, makePlot, mapOf,
-  nearestIndex, newId, newPlot, newPlot2d, newStep, pinColor, qName, stepsFor, xKey } from './model.js';
+import { CMAPS, MAX_PINS, atIndex, catalogue, change, change2d, defaults, dimOf, dimText, dimsOf, fmtNum, hiddenOf, makeHeat, makePlot, mapFor, mapOf,
+  nearestIndex, newId, newPlot, newPlot2d, newStep, pinColor, qName, settleCuts, stepsFor, xKey } from './model.js';
 import { Right } from './right.js';
 
 const $ = s => document.querySelector(s);
@@ -45,10 +45,12 @@ function fresh() {
 
 const isOk = () => app.run.one_d || app.run.two_d;
 
-// A 2D plot as saved (hash and workspace.json): what the brief's model has, without the page's id.
-function plot2dOut(p) {
+// A 2D plot as saved (hash and workspace.json): what the brief's model has, without the page's id. A cut names its
+// map by the map's index in `plots`.
+function plot2dOut(p, plots = app.s.plots) {
   if (p.type === 'heat') return { type: 'heat', z: p.z, x: p.x, y: p.y, at: p.at || {}, cmap: p.cmap, rev: !!p.rev, range: p.range, crange: p.crange, pins: p.pins || [], steps: p.steps || [] };
-  return { type: 'line', y: p.y, x: p.x, cut: !!p.cut, at: p.at || {}, index: !!p.index, draw: p.draw, color: p.color, steps: p.cut ? [] : p.steps || [], find: p.find || 'auto' };
+  const mi = p.cut ? plots.findIndex(q => q.id === p.map) : -1;
+  return { type: 'line', y: p.y, x: p.x, cut: !!p.cut, map: mi >= 0 ? mi : undefined, at: p.at || {}, index: !!p.index, draw: p.draw, color: p.color, steps: p.cut ? [] : p.steps || [], find: p.find || 'auto' };
 }
 
 // A saved 2D plot as page state, or null when it doesn't fit the run (named in `missing`). Accepts the Design's
@@ -76,8 +78,22 @@ function plot2dIn(p, missing) {
   }
   const gone = [p.y, p.x].filter(q => !ok(q));
   if (gone.length || dimOf(cat, p.y)) { missing.push(...gone.filter(q => typeof q === 'string')); return null; }
-  return makePlot(p.y, p.x, { cut: !!p.cut, at, index: !!p.index, draw: ['auto', 'lines', 'points', 'both'].includes(p.draw) ? p.draw : 'auto',
+  const out = makePlot(p.y, p.x, { cut: !!p.cut, at, index: !!p.index, draw: ['auto', 'lines', 'points', 'both'].includes(p.draw) ? p.draw : 'auto',
     color: typeof p.color === 'string' ? p.color : null, steps, find: ['auto', 'peak', 'dip'].includes(p.find) ? p.find : 'auto' });
+  if (out.cut && Number.isInteger(p.map)) out.mapAt = p.map;
+  return out;
+}
+
+// Saved 2D plots as page state: each cut's `map` (an index in the saved list) becomes that map's id, then every
+// cut is settled on its map (`settleCuts`) and each line's sliders on its axes.
+function plots2dIn(list, missing) {
+  const ps = (Array.isArray(list) ? list : []).map(p => plot2dIn(p, missing));
+  for (const p of ps) {
+    if (!p || !('mapAt' in p)) continue;
+    if (ps[p.mapAt]?.type === 'heat') p.map = ps[p.mapAt].id;
+    delete p.mapAt;
+  }
+  return settleAt(ps.filter(Boolean));
 }
 
 // A saved plot's steps: `steps` (version 3), else what it had as `own` (versions 1–2), else null: the shared steps
@@ -124,9 +140,9 @@ function fixAt(at, hidden) {
 
 // After loading: each line's `at` holds exactly the axes it needs (the Design's `b` lands on a cut's hidden axis).
 function settleAt(plots) {
-  // A cut with no map on the page (a 1D workspace, or a hand edit) opens as an independent plot, as removing the
-  // last map leaves them.
-  if (!plots.some(p => p.type === 'heat')) for (const p of plots) if (p.cut) p.cut = false;
+  // A cut with no map on the page (a 1D workspace, or a hand edit) opens as an independent plot, as removing its
+  // map leaves it; a cut saved before cuts named their map belongs to the first map.
+  plots = settleCuts(app.run, plots, app.mc.pos);
   for (const p of plots) if (p.type !== 'heat') p.at = fixAt(p.at || {}, hiddenOf(app.cat, p, plots));
   return plots;
 }
@@ -136,7 +152,7 @@ function serial(s = app.s) {
   if (app.run.two_d) {
     const { yzoom, ...rest } = s;
     void yzoom;
-    return JSON.stringify({ ...rest, plots: s.plots.map(plot2dOut) });
+    return JSON.stringify({ ...rest, plots: s.plots.map(p => plot2dOut(p, s.plots)) });
   }
   const plots = s.plots.map(p => {
     const o = { y: p.y, x: p.x };
@@ -158,7 +174,7 @@ function fromHash() {
   try {
     const s = JSON.parse(decodeURIComponent(m[1]));
     const ok = q => app.cat.byId.get(q)?.plot;
-    if (app.run.two_d) s.plots = settleAt((s.plots || []).map(p => plot2dIn(p, [])).filter(Boolean));
+    if (app.run.two_d) s.plots = plots2dIn(s.plots, []);
     else s.plots = (s.plots || []).filter(p => ok(p.y) && ok(p.x)).map(p => makePlot(p.y, p.x, { ...p, id: newId(), steps: savedSteps(p) }));
     ownSteps(s.plots, s.stacks);                       // a link made before steps were per plot
     delete s.stacks;
@@ -187,7 +203,7 @@ function saveHash(now = false) {
 function workspaceOf(s) {
   return {
     version: 3,
-    plots: s.plots.map(p => (app.run.two_d ? plot2dOut(p) : { type: 'line', y: p.y, x: p.x, cut: false, at: {}, index: !!p.index, draw: p.draw, color: p.color, steps: p.steps || [], find: p.find || 'auto' })),
+    plots: s.plots.map(p => (app.run.two_d ? plot2dOut(p, s.plots) : { type: 'line', y: p.y, x: p.x, cut: false, at: {}, index: !!p.index, draw: p.draw, color: p.color, steps: p.steps || [], find: p.find || 'auto' })),
     layout: s.layout, hover: s.hover, outline: s.outline, raw: s.raw, meas: s.meas !== false, sel: s.sel,
   };
 }
@@ -199,9 +215,9 @@ function fromWorkspace(ws) {
   if (!ws || ![1, 2, 3].includes(ws.version) || !Array.isArray(ws.plots)) return null;
   const ok = q => typeof q === 'string' && app.cat.byId.get(q)?.plot;
   const plots = [], missing = [];
-  for (const p of ws.plots) {
+  if (app.run.two_d) plots.push(...plots2dIn(ws.plots, missing));
+  else for (const p of ws.plots) {
     if (!p || typeof p !== 'object') continue;
-    if (app.run.two_d) { const q = plot2dIn(p, missing); if (q) plots.push(q); continue; }
     if (p.type === 'heat') { missing.push(p.z); continue; }
     const gone = [p.y, p.x].filter(q => !ok(q));
     if (gone.length) { missing.push(...gone.filter(q => typeof q === 'string')); continue; }
@@ -218,7 +234,6 @@ function fromWorkspace(ws) {
   }
   const base = fresh();
   const flag = (v, d) => (typeof v === 'boolean' ? v : d);
-  if (app.run.two_d) settleAt(plots);
   ownSteps(plots, ws.version < 3 ? ws.stacks : null);
   return { ...base, plots: plots.length || !isOk() ? plots : base.plots, layout: layoutById(ws.layout).id,
     hover: flag(ws.hover, true), outline: flag(ws.outline, true), raw: flag(ws.raw, true), meas: flag(ws.meas, true),
@@ -269,7 +284,7 @@ function undo() {
   const text = app.undo.pop();
   if (!text) { toast('Nothing to undo'); return; }
   const was = JSON.parse(text);
-  app.s = { ...fresh(), ...was, yzoom: {}, plots: app.run.two_d ? settleAt(was.plots.map(p => plot2dIn(p, [])).filter(Boolean)) : was.plots.map(p => makePlot(p.y, p.x, { ...p, steps: p.steps || [] })) };
+  app.s = { ...fresh(), ...was, yzoom: {}, plots: app.run.two_d ? plots2dIn(was.plots, []) : was.plots.map(p => makePlot(p.y, p.x, { ...p, steps: p.steps || [] })) };
   app.ui.form = null; app.ui.open = null;
   saveHash(true);
   renderAll();
@@ -406,7 +421,7 @@ function writePreview() {
     if (!p) return;
     try {
       const r = await fetch('/api/plot/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ root: ROOT, path: PATH, plot: app.run.two_d ? plot2dOut(p) : p, plots: app.run.two_d ? app.s.plots.map(plot2dOut) : undefined }) });
+        body: JSON.stringify({ root: ROOT, path: PATH, plot: app.run.two_d ? plot2dOut(p) : p, plots: app.run.two_d ? app.s.plots.map(q => plot2dOut(q)) : undefined }) });
       if (!r.ok) throw new Error(await r.text());
     } catch (err) { toast(`Couldn't keep the preview: ${String(err.message || err).slice(0, 100)}`); }
   }, 400);
@@ -452,7 +467,7 @@ app.addPlot = (kind = 'line') => {
 
 app.openForm = i => {
   app.checkpoint();
-  app.ui.form = { target: i, isNew: false, snap: structuredClone(app.s.plots[i]) };
+  app.ui.form = { target: i, isNew: false, snap: structuredClone(app.s.plots[i]), all: structuredClone(app.s.plots) };
   const moved = i !== app.s.sel;
   app.s.sel = i;
   app.ui.open = null;
@@ -464,12 +479,13 @@ const FIELDS = ['y', 'x', 'index', 'draw', 'color'];
 app.formChange = (field, value) => {
   const p = app.s.plots[app.ui.form.target];
   if (app.run.two_d) {
-    const before = JSON.stringify(p);
+    const before = JSON.stringify(app.s.plots), was = structuredClone(p);
     const d = change2d(app.run, app.s.plots, p, field, value, app.mc.pos);
     for (const k of Object.keys(p)) if (!(k in d)) delete p[k];
     Object.assign(p, d);
-      const focus = document.activeElement?.dataset?.fid || 'f-y';
-    if (before === JSON.stringify(p)) { app.focusFid(focus); return; }
+    settle(was.type === 'heat' && p.type !== 'heat' ? was : null);     // its cuts follow a map; a map gone frees them
+    const focus = document.activeElement?.dataset?.fid || 'f-y';
+    if (before === JSON.stringify(app.s.plots)) { app.focusFid(focus); return; }
     changed({ fetch: !['color', 'draw', 'cmap', 'rev'].includes(field), focus });
     return;
   }
@@ -496,7 +512,7 @@ app.cancelForm = () => {
     app.s.plots.splice(f.target, 1);
     app.s.sel = Math.max(0, Math.min(app.s.sel, app.s.plots.length - 1, f.target - 1));
   } else if (app.run.two_d) {
-    app.s.plots[f.target] = structuredClone(f.snap);
+    app.s.plots = structuredClone(f.all);                     // the form may have moved a map's cuts too
   } else {
     const p = app.s.plots[f.target];
     for (const k of FIELDS) p[k] = f.snap[k];
@@ -512,6 +528,7 @@ app.swapAxes = i => {
   app.checkpoint();
   if (app.run.two_d) {
     Object.assign(p, change2d(app.run, app.s.plots, p, 'swap', null, app.mc.pos));
+    settle();
     app.s.zoom = {}; delete app.s.yzoom[p.id];
     changed({ focus: `more:${p.id}` });
     return;
@@ -545,10 +562,9 @@ app.remove = i => {
   if (ps.length <= 1) return;
   app.checkpoint();
   const selId = ps[app.s.sel].id;
-  // The last map going: its cuts become independent plots fixed where the cursor was (as ⋯ Detach), not dead cards.
-  if (ps[i].type === 'heat' && !ps.some((p, k) => k !== i && p.type === 'heat'))
-    ps.forEach(p => { if (p.cut) Object.assign(p, change2d(app.run, ps, p, 'kind', 'line', app.mc.pos)); });
   const gone = ps.splice(i, 1)[0];
+  // A map going: its cuts become independent plots fixed where the cursor was, with a copy of its steps.
+  if (app.run.two_d) settle(gone);
   delete app.s.yzoom[gone.id];
   app.s.sel = Math.max(0, ps.findIndex(p => p.id === selId));
   if (gone.id === selId) app.s.sel = Math.min(i, ps.length - 1);
@@ -560,15 +576,16 @@ app.remove = i => {
 
 // ── actions: 2D ──────────────────────────────────────────────────────
 
-// Detach a cut (an independent plot fixed at the current map cursor) or make an independent plot follow the map.
-app.setKind = (i, kind) => {
-  const p = app.s.plots[i];
-  if (!p || p.type === 'heat') return;
-  app.checkpoint();
-  Object.assign(p, change2d(app.run, app.s.plots, p, 'kind', kind, app.mc.pos));
-  app.s.sel = i;
-  changed({ focus: `more:${p.id}` });
-};
+// Every cut a row of its map again after the maps changed (in place: the page keeps its plot objects). `gone`: a map
+// just removed, whose steps its cuts take with them.
+function settle(gone = null) {
+  const ps = app.s.plots;
+  settleCuts(app.run, ps, app.mc.pos, gone).forEach((q, i) => {
+    if (q === ps[i]) return;
+    for (const k of Object.keys(ps[i])) delete ps[i][k];
+    Object.assign(ps[i], q);
+  });
+}
 
 // A plot's slider moved (a lane): new data for that plot.
 app.setAt = (i, d, idx) => {
@@ -720,7 +737,7 @@ app.copySteps = from => {
   const p = app.s.plots[app.s.sel], q = app.s.plots[from];
   if (!p || !q || !app.stepsEdited()) return;
   app.checkpoint();
-  p.steps = stepsFor(q.cut ? mapOf(app.cat, app.s.plots)?.steps : q.steps, p);
+  p.steps = stepsFor(q.cut ? mapFor(app.cat, app.s.plots, q)?.steps : q.steps, p);
   app.ui.open = null;
   stepsChanged(p.steps.length ? 'step:0' : 'add-step');
   toast(`Copied the steps of Plot ${from + 1}`);
@@ -840,7 +857,7 @@ app.back = () => {
 
 app.copyPython = async () => {
   try {
-    const plots = app.run.two_d ? app.s.plots.map(plot2dOut) : app.s.plots.map(p => ({ y: p.y, x: p.x, index: p.index, steps: p.steps || [] }));
+    const plots = app.run.two_d ? app.s.plots.map(q => plot2dOut(q)) : app.s.plots.map(p => ({ y: p.y, x: p.x, index: p.index, steps: p.steps || [] }));
     const r = await fetch('/api/plot/python', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ root: ROOT, path: PATH, plots, cursor: app.mc.pos }) });
     if (!r.ok) throw new Error(await r.text());

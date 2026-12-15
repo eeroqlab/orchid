@@ -229,6 +229,22 @@ def test_cuts_are_rows_or_columns_of_the_processed_plane_and_measure_every_one(c
     assert m["chip"] == ["smoothed along Vgt"]
 
 
+def test_a_cut_follows_the_map_it_names_and_takes_that_maps_readout(client):
+    # Two maps of the VNA: a cut naming map 1 (its index in `plots`) is a row of the phase plane, with the phase map's
+    # steps, whatever readout it sends; one naming no map, or a plot that isn't a map, belongs to the first map.
+    heat = {"type": "heat", "x": "freq", "y": "Vgt", "at": {"Vsd": 10}}
+    plots = [{**heat, "z": "s21.mag"},
+             {**heat, "z": "s21.phase", "steps": [{"op": "offset", "on": True, "value": 5}]},
+             {"type": "line", "y": "s21.mag", "x": "freq", "cut": True, "map": 1, "at": {"Vsd": 10}},
+             {"type": "line", "y": "s21.mag", "x": "freq", "cut": True, "at": {"Vsd": 10}},
+             {"type": "line", "y": "s21.mag", "x": "freq", "cut": True, "map": 3, "at": {"Vsd": 10}}]
+    head, arrays = data(client, plots, sel=2, path=VNA)
+    mag, phase, on_phase, first, bad = head["plots"]
+    assert np.allclose(plane(arrays, on_phase), plane(arrays, phase)) and on_phase["y_label"] == phase["z_label"]
+    assert np.allclose(plane(arrays, first), plane(arrays, mag)) and np.allclose(plane(arrays, bad), plane(arrays, mag))
+    assert not np.allclose(plane(arrays, phase), plane(arrays, mag))
+
+
 def test_an_independent_plot_is_its_own_line_at_its_own_sliders(client, cube):
     plots = [{"type": "heat", "z": "current", "x": "Vgt", "y": "Vsd", "at": {"B": 2}},
              {"type": "line", "y": "current", "x": "Vsd", "at": {"B": 4, "Vgt": 30}}]

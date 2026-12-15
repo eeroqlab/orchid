@@ -6,9 +6,8 @@ import { esc } from '../format.js';
 import { icons } from '../icons.js';
 import { openMenu } from '../menu.js';
 import { drawTicks, laneHtml, wireLanes } from './lane.js';
-import { addMenu } from './left.js';
 import { MAP_MARGIN, barHtml, edges, mapOverlay, paintMap, wireMap } from './map.js';
-import { RAW, atIndex, colorOf, colourScale, dimOf, drawMode, fmtNum, hiddenOf, isAxis, mapOf, nearestIndex, xKey } from './model.js';
+import { RAW, atIndex, colorOf, colourScale, dimOf, drawMode, fmtNum, hiddenOf, isAxis, mapFor, mapsOf, nearestIndex, xKey } from './model.js';
 
 const S = (c, r, cs = 1, rs = 1) => [c, r, cs, rs];
 export const LAYOUTS = [
@@ -57,7 +56,7 @@ export class Center {
     this.head.addEventListener('click', e => this.headClick(e));
     this.grid.addEventListener('click', e => {                                   // R2: as the left panel's
       const b = e.target.closest('[data-act="add"]');
-      if (b) { if (app.run.two_d) addMenu(app, b); else app.addPlot(); }
+      if (b) app.addPlot();
     });
     new ResizeObserver(() => {
       const narrow = el.clientWidth < NARROW;
@@ -276,8 +275,8 @@ export class Center {
     return out;
   }
 
-  cutPins(e) {
-    const { cat, s } = this.app, m = mapOf(cat, s.plots);
+  cutPins(e, p) {
+    const { cat, s } = this.app, m = mapFor(cat, s.plots, p);
     if (!m) return [];
     const other = dimOf(cat, e.other), dir = e.dir === 'x' ? 'h' : 'v';
     return (m.pins || []).filter(q => q[dir] && Number.isFinite(q[e.other])).map(q => ({ c: q.c, j: nearestIndex(other.values, q[e.other]) }));
@@ -299,8 +298,8 @@ export class Center {
   guideAt(p) {
     const { cat, s, mc } = this.app, h = this.hov;
     if (h && h.id !== p.id && h.key === xKey(p)) return h.v;
-    const m = mapOf(cat, s.plots);
-    if (!p.cut && m && mc.on && (p.x === m.x || p.x === m.y) && Number.isInteger(mc.pos[p.x])) return dimOf(cat, p.x)?.values[mc.pos[p.x]] ?? null;
+    const onMap = mapsOf(cat, s.plots).some(m => p.x === m.x || p.x === m.y);
+    if (!p.cut && onMap && mc.on && Number.isInteger(mc.pos[p.x])) return dimOf(cat, p.x)?.values[mc.pos[p.x]] ?? null;
     return null;
   }
 
@@ -347,7 +346,7 @@ export class Center {
         const j = mc.on ? mc.pos[e.other] : null;
         Y = this.cutLine(e, P, j) || new Float32Array(X.length).fill(NaN);
         R = this.cutLine(e, PR, j) || new Float32Array(X.length).fill(NaN);
-        pins = this.cutPins(e).map(q => ({ c: q.c, y: this.cutLine(e, P, q.j) }));
+        pins = this.cutPins(e, p).map(q => ({ c: q.c, y: this.cutLine(e, P, q.j) }));
       } else { Y = data.arrays[e.y]; R = data.arrays[e.raw]; }
       c.X = X; c.Y = Y; c.pinYs = pins;
       const col = colorOf(cat, p);

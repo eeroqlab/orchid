@@ -6,7 +6,7 @@ import { esc } from '../format.js';
 import { icons } from '../icons.js';
 import { openMenu } from '../menu.js';
 import { sliderHtml, wireSliders } from '../slider.js';
-import { STEPS, activeCount, colourIndex, colourScale, describe, dimOf, fmtNum, isAxis, lut, mapOf, nearestIndex, qName, shownSteps, summary } from './model.js';
+import { STEPS, activeCount, colourIndex, colourScale, describe, dimOf, fmtNum, isAxis, lut, mapFor, nearestIndex, qName, shownSteps, summary } from './model.js';
 
 const STEP_GAP = 6;                        // px between step cards (.steps gap)
 
@@ -65,7 +65,7 @@ export class Right {
     const along = this.against(p);
     // A cut is a row or column of its map: it shows the map's steps, edited on the map.
     if (p.cut) {
-      const mi = s.plots.indexOf(mapOf(cat, s.plots));
+      const mi = s.plots.indexOf(mapFor(cat, s.plots, p));
       const m = s.plots[mi];
       const steps = (m?.steps || []).filter(st => STEPS[st.op]);
       const cards = steps.length ? `<ol class="steps ro" aria-label="The map's steps">${steps.map(st => `<li class="step${st.on === false ? ' off' : ''}"><div class="step-row">
@@ -79,7 +79,7 @@ export class Right {
       this.proc.innerHTML = `${title}<p class="note rt-note">y is the sweep axis here, so there is nothing to process.</p>`;
       return;
     }
-    const cuts = p.type === 'heat' && mapOf(cat, s.plots) === p ? s.plots.map((q, i) => (q.cut ? `Plot ${i + 1}` : null)).filter(Boolean) : [];
+    const cuts = p.type === 'heat' ? s.plots.map((q, i) => (q.cut && mapFor(cat, s.plots, q) === p ? `Plot ${i + 1}` : null)).filter(Boolean) : [];
     const note = p.type === 'heat'
       ? `Steps for ${esc(qName(cat, p.z))} on this map, each along ${esc(p.x)} or ${esc(p.y)}.${cuts.length ? ` Its cuts (${cuts.join(', ')}) show them too.` : ''}`
       : `Steps for ${esc(qName(cat, p.y))} against ${esc(along)}, in this plot only.`;

@@ -133,7 +133,7 @@ export function stepsFor(steps, plot) {
 
 // The steps a plot shows: its own, or its map's for a cut.
 export function shownSteps(cat, plots, plot) {
-  if (plot.cut) return mapOf(cat, plots)?.steps || [];
+  if (plot.cut) return mapFor(cat, plots, plot)?.steps || [];
   return plot.steps || [];
 }
 export const activeCount = steps => (steps || []).filter(s => s.on !== false).length;
@@ -206,9 +206,40 @@ export const atIndex = (cat, plot, d) => {
   return Number.isInteger(v) ? Math.max(0, Math.min(n - 1, v)) : mid(cat, d);
 };
 
-// The first heatmap whose axes fit its readout: the map that cuts follow.
+// A heatmap whose axes fit its readout.
+export const isMap = (cat, p) => p?.type === 'heat' && dimsOf(cat, p.z).includes(p.x) && dimsOf(cat, p.z).includes(p.y) && p.x !== p.y;
+export const mapsOf = (cat, plots) => plots.filter(p => isMap(cat, p));
+
+// The first map: where the map cursor starts, and what an independent plot's defaults follow.
 export function mapOf(cat, plots) {
-  return plots.find(p => p.type === 'heat' && dimsOf(cat, p.z).includes(p.x) && dimsOf(cat, p.z).includes(p.y) && p.x !== p.y) || null;
+  return plots.find(p => isMap(cat, p)) || null;
+}
+
+// The map a cut belongs to: the heatmap it names (`map`, a plot id), else the first map.
+export function mapFor(cat, plots, plot) {
+  const named = plot?.map && plots.find(q => q.id === plot.map);
+  return isMap(cat, named) ? named : mapOf(cat, plots);
+}
+
+// ── readouts and components (the form's Readout and Component) ───────
+
+// The readouts by name, in run order, each with its quantities (one per component, or the readout itself).
+export function readoutGroups(cat) {
+  const out = new Map();
+  for (const q of cat.readouts) {
+    const k = q.readout ?? q.id;
+    if (!out.has(k)) out.set(k, { name: k, color: q.color, items: [] });
+    out.get(k).items.push(q);
+  }
+  return [...out.values()];
+}
+
+export const groupOf = (cat, id) => cat.byId.get(id)?.readout ?? id;
+
+// A quantity of readout `name` that passes `ok`: the component `comp` when it does, else the first that does.
+export function pickQuantity(cat, name, comp, ok = () => true) {
+  const items = cat.readouts.filter(q => (q.readout ?? q.id) === name && ok(q));
+  return items.find(q => q.component === comp) || items[0] || null;
 }
 
 // The dimension an independent plot runs along: x itself, or for a readout x the map's X (else the innermost).
@@ -222,7 +253,7 @@ export function lineDim(cat, plot, plots) {
 export function hiddenOf(cat, plot, plots) {
   if (plot.type === 'heat') return dimsOf(cat, plot.z).filter(d => d !== plot.x && d !== plot.y);
   const ds = dimsOf(cat, plot.y);
-  if (plot.cut) { const m = mapOf(cat, plots); return m ? ds.filter(d => d !== m.x && d !== m.y) : []; }
+  if (plot.cut) { const m = mapFor(cat, plots, plot); return m ? ds.filter(d => d !== m.x && d !== m.y) : []; }
   const L = lineDim(cat, plot, plots);
   return ds.filter(d => d !== L);
 }
@@ -235,7 +266,39 @@ function defaults2d(run) {
   const q = mapable(cat)[0];
   if (!q) return [];
   const [x, y] = q.dims.slice(-2).reverse();
-  return [makeHeat(q.id, x, y), makePlot(q.id, x, { cut: true, at: {} }), makePlot(q.id, y, { cut: true, at: {} })];
+  const h = makeHeat(q.id, x, y);
+  return [h, makePlot(q.id, x, { cut: true, map: h.id, at: {} }), makePlot(q.id, y, { cut: true, map: h.id, at: {} })];
+}
+
+// A cut of map `m` (keeping the plot's id, colour and drawing): the map's readout along `x` (its X by default),
+// the map's sliders, no steps of its own.
+function cutOf(cat, plots, plot, m, x) {
+  const d = makePlot(m.z, x === m.y ? m.y : m.x, { id: plot.id, cut: true, map: m.id, at: {}, color: plot.color ?? null, draw: plot.draw || 'auto', find: plot.find || 'auto' });
+  d.at = Object.fromEntries(hiddenOf(cat, d, plots).map(k => [k, Number.isInteger(m.at?.[k]) ? m.at[k] : atIndex(cat, d, k)]));
+  return d;
+}
+
+// Keep every cut a row of its map (after the maps changed): the map's readout, along its X or Y, sliders for the
+// rest. A cut whose map is gone becomes an independent plot at the cursor, with a copy of the map's steps.
+export function settleCuts(run, plots, cursor = {}, gone = null) {
+  const cat = catalogue(run);
+  return plots.map(p => {
+    if (!p.cut) return p;
+    const named = p.map && plots.find(q => q.id === p.map);
+    const m = isMap(cat, named) ? named : !p.map ? mapOf(cat, plots) : null;
+    if (!m) {
+      const d = { ...p, cut: false, map: undefined };
+      delete d.map;
+      d.at = fixedAt(cat, d, plots, cursor);
+      d.steps = stepsFor(gone?.steps, d);
+      return d;
+    }
+    const x = p.x === m.y ? m.y : m.x;
+    if (p.y === m.z && p.x === x && p.map === m.id) return p;
+    const d = { ...p, y: m.z, x, map: m.id, index: false, steps: [] };
+    d.at = Object.fromEntries(hiddenOf(cat, d, plots).map(k => [k, Number.isInteger(p.at?.[k]) ? p.at[k] : Number.isInteger(m.at?.[k]) ? m.at[k] : atIndex(cat, d, k)]));
+    return d;
+  });
 }
 
 // A new plot from the "+ Add plot" menu (§4b). `cursor`: the map cursor ({dim: index}).
@@ -247,7 +310,7 @@ export function newPlot2d(run, plots, kind, cursor = {}) {
     const [x, y] = q.dims.slice(-2).reverse();
     return makeHeat(q.id, x, y);
   }
-  if (kind === 'cut' && m) return makePlot(m.z, m.x, { cut: true, at: { ...m.at } });
+  if (kind === 'cut' && m) return cutOf(cat, plots, { id: newId() }, m, m.x);
   const used = new Set(plots.map(p => (p.type === 'heat' ? p.z : p.y)));
   const q = cat.readouts.find(r => r.plot && !used.has(r.id) && (!m || r.dims.includes(m.x))) || (m && cat.byId.get(m.z)) || cat.readouts.find(r => r.plot);
   const x = m && q.dims.includes(m.x) ? m.x : q.dims.at(-1);
@@ -268,20 +331,47 @@ export function fixedAt(cat, plot, plots, cursor = {}) {
 }
 
 // The fields of a 2D plot after one pick in the form, kept valid. `cursor` as for newPlot2d.
+// The form's Plot type of a plot: heat, cut or line.
+export const kindOf = p => (p.type === 'heat' ? 'heat' : p.cut ? 'cut' : 'line');
+
 export function change2d(run, plots, plot, field, value, cursor = {}) {
-  const cat = catalogue(run), m = mapOf(cat, plots.filter(p => p !== plot || plot.type === 'heat'));
+  const cat = catalogue(run);
+  const others = plots.filter(p => p.id !== plot.id);
+  const m = plot.cut ? mapFor(cat, plots, plot) : mapOf(cat, others);
   const d = structuredClone(plot);
-  if (field === 'type') {
-    if (value === d.type) return d;
+  // Readout and Component pick a quantity, then act as Value (a map) or Y axis (a line). A cut's is its map's.
+  if (field === 'readout' || field === 'component') {
+    if (d.cut) return d;
+    const cur = cat.byId.get(d.type === 'heat' ? d.z : d.y);
+    const name = field === 'readout' ? value : groupOf(cat, cur?.id), comp = field === 'component' ? value : cur?.component;
+    const q = pickQuantity(cat, name, comp, d.type === 'heat' ? r => r.map : r => r.plot);
+    if (!q) return d;
+    return change2d(run, plots, plot, d.type === 'heat' ? 'z' : 'y', q.id, cursor);
+  }
+  if (field === 'type' || field === 'kind') {
+    const now = kindOf(d);
+    if (value === now) return d;
     if (value === 'heat') {
-      const z = cat.byId.get(d.y)?.map ? d.y : mapable(cat)[0]?.id;
-      const [x, y] = dimsOf(cat, z).slice(-2).reverse();
-      return { ...makeHeat(z, x, y), id: d.id };
+      const src = cat.byId.get(d.type === 'heat' ? d.z : d.y);
+      const q = src?.map ? src : pickQuantity(cat, groupOf(cat, src?.id), src?.component, r => r.map) || mapable(cat)[0];
+      if (!q) return d;
+      const [x, y] = q.dims.slice(-2).reverse();
+      return { ...makeHeat(q.id, x, y), id: d.id };
     }
-    const base = makePlot(d.z, d.x, { id: d.id, cut: false, at: {} });
-    if (m && m !== plot && dimsOf(cat, d.z).includes(m.x)) { base.cut = true; base.x = m.x; }
-    base.at = base.cut ? {} : fixedAt(cat, base, plots, cursor);
+    if (value === 'cut') {
+      const mm = mapsOf(cat, others)[0];
+      return mm ? cutOf(cat, plots, d, mm, d.type === 'heat' ? mm.x : d.x) : d;
+    }
+    // an independent line: from a cut (Detach, with a copy of the map's steps), or from a map (its readout)
+    const base = now === 'cut' ? { ...d, cut: false } : makePlot(d.z, d.x, { id: d.id, cut: false, at: {} });
+    delete base.map;
+    base.at = fixedAt(cat, base, plots, cursor);
+    if (now === 'cut') base.steps = stepsFor(m?.steps, base);
     return base;
+  }
+  if (field === 'map') {
+    const mm = plots.find(q => q.id === value);
+    return d.cut && isMap(cat, mm) ? cutOf(cat, plots, d, mm, d.x === m?.y ? mm.y : mm.x) : d;
   }
   if (d.type === 'heat') {
     const ds = () => dimsOf(cat, d.z);
@@ -300,25 +390,9 @@ export function change2d(run, plots, plot, field, value, cursor = {}) {
     d.steps = stepsFor(d.steps, d);                                   // a step along an axis the map lost: along X
     return d;
   }
-  if (field === 'kind') {
-    const cut = value === 'cut';
-    if (cut === !!d.cut) return d;
-    if (cut) {
-      if (!m || !dimsOf(cat, d.y).includes(m.x) || !dimsOf(cat, d.y).includes(m.y)) return d;
-      d.cut = true; d.index = false; d.steps = [];                // the map's steps now
-      if (d.x !== m.x && d.x !== m.y) d.x = m.x;
-      d.at = Object.fromEntries(hiddenOf(cat, d, plots).map(k => [k, Number.isInteger(m.at?.[k]) ? m.at[k] : atIndex(cat, d, k)]));
-    } else {
-      d.cut = false;
-      d.at = fixedAt(cat, d, plots, cursor);
-      d.steps = stepsFor(m?.steps, d);                                // Detach: a copy of the map's steps
-    }
-    return d;
-  }
   if (field === 'y') {
     const q = cat.byId.get(value);
-    if (!q || q.kind !== 'readout' || !q.plot) return d;
-    if (d.cut && (!m || !q.dims.includes(m.x) || !q.dims.includes(m.y))) return d;
+    if (!q || q.kind !== 'readout' || !q.plot || d.cut) return d;
     if (d.x === value) d.x = d.y;
     d.y = value;
     if (!d.cut && !dimOf(cat, d.x) && dimsOf(cat, d.x).join() !== q.dims.join()) d.x = lineDim(cat, { ...d, x: q.dims.at(-1) }, plots);

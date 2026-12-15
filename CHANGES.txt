@@ -996,3 +996,16 @@ Layouts saved before are translated when loaded.
     src/orchid/databrowser/ (plotdata.py, plot2d.py, workspace.py, app.py), assets/js/plot/ (main.js, model.js,
     right.js, left.js, center.js), databrowser.css, tests/test_databrowser_plot.py, tests/test_databrowser_plot2d.py,
     docs/orchid.md.
+
+75. Data Viewer Plot (2D): the add/edit form follows the live plotter's. Plot type (Line, Line cut, Multi-line,
+    Heatmap) comes first, then Readout and Component (only for a readout with components, `s21` -> `mag`), then
+    the type's fields: Line has X axis, Colour, Draw as; Line cut has Map (with two or more heatmaps), its map's
+    readout read only, Along the map's X or Y, Colour, Draw as; Heatmap has X, Y, Colours, Reverse. Line cut is
+    greyed without a heatmap; Multi-line is greyed until stacked axes come with it. One "+ Add plot" adds a line
+    and opens the form (the add menu is gone), and Detach / Follow left the ⋯ menu: they are the Plot type. A
+    cut now names its heatmap (`map`, the heatmap's index in `plots`, in the hash and workspace.json; none means
+    the first heatmap, as before), so two maps can each have cuts; it takes its map's readout and follows a
+    change of it, and removing a heatmap turns only its cuts into independent plots, each with a copy of the
+    map's steps. Cancel puts back every plot the form changed. src/orchid/databrowser/plot2d.py,
+    assets/js/plot/ (model.js, left.js, main.js, center.js, right.js), databrowser.css,
+    tests/test_databrowser_plot2d.py, docs/orchid.md.

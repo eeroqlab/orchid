@@ -13,15 +13,15 @@ more axes (4+ dimensions) and images wait for a later round.
 Plots (as the page keeps them)::
 
     heat: {"type": "heat", "z": id, "x": dim, "y": dim, "at": {dim: index}, "steps": [...]}
-    line: {"type": "line", "y": id, "x": dim | id, "cut": bool, "at": {dim: index}, "steps": [...]}
+    line: {"type": "line", "y": id, "x": dim | id, "cut": bool, "map": index, "at": {dim: index}, "steps": [...]}
 
 ``at`` holds a slider position (an index) for every dimension the plot isn't drawn against; a missing one is the
-middle. A cut takes the map's axes from the first heatmap, and its position along the other map axis from the map
-cursor.
+middle. A cut belongs to a map (``"map"``: the heatmap's index in the plot list, else the first heatmap); it shows that
+map's readout along the map's X or Y, and takes its position along the other map axis from the map cursor.
 
 Steps belong to a plot. A heatmap's steps name the map axis they run along (``"along": "Vgt"``, its X or Y);
 Normalize runs over the map. A cut has no steps of its own: it is a row or column of its map, so it shows the map's
-steps (applied to the cut's readout on the map's plane). An independent plot's steps run against its x, as in 1D.
+steps. An independent plot's steps run against its x, as in 1D.
 """
 
 from __future__ import annotations
@@ -291,16 +291,26 @@ def _range(*arrays) -> list[float] | None:
 
 # ── the plots ────────────────────────────────────────────────────────
 
+def _is_map(ctx: _Ctx, p) -> bool:
+    if not isinstance(p, dict) or p.get("type") != "heat":
+        return False
+    try:
+        q = ctx.readout(p.get("z"))
+    except KeyError:
+        return False
+    return p.get("x") in q["dims"] and p.get("y") in q["dims"] and p.get("x") != p.get("y")
+
+
 def first_map(ctx: _Ctx, plots: list) -> dict | None:
-    for p in plots or []:
-        if isinstance(p, dict) and p.get("type") == "heat":
-            try:
-                q = ctx.readout(p.get("z"))
-            except KeyError:
-                continue
-            if p.get("x") in q["dims"] and p.get("y") in q["dims"] and p.get("x") != p.get("y"):
-                return p
-    return None
+    return next((p for p in plots or [] if _is_map(ctx, p)), None)
+
+
+def map_for(ctx: _Ctx, plots: list, plot: dict) -> dict | None:
+    """The map a cut belongs to: the heatmap at index ``plot["map"]`` in ``plots``, else the first map."""
+    i = plot.get("map")
+    if isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(plots or []) and _is_map(ctx, plots[i]):
+        return plots[i]
+    return first_map(ctx, plots)
 
 
 def line_steps(steps) -> list[dict]:
@@ -323,13 +333,13 @@ def plan(ctx: _Ctx, plot: dict, plots: list) -> dict:
         steps = resolve(plot.get("steps"), q, x, (x, y))
         hidden = [d for d in q["dims"] if d not in (x, y)]
         return {"type": "heat", "rid": rid, "q": q, "x": x, "y": y, "steps": steps, "plane": (x, y), "hidden": hidden}
-    rid = plot.get("y")
-    q = ctx.readout(rid)
     x = plot.get("x")
     if plot.get("cut"):
-        m = first_map(ctx, plots)
+        m = map_for(ctx, plots, plot)
         if m is None:
             raise KeyError("a line cut needs a heatmap")
+        rid = m["z"]                                                 # a cut is a row of its map: the map's readout
+        q = ctx.readout(rid)
         mx, my = m["x"], m["y"]
         if mx not in q["dims"] or my not in q["dims"]:
             raise KeyError(f"{rid} isn't on the map's {mx} × {my} axes")
@@ -339,6 +349,8 @@ def plan(ctx: _Ctx, plot: dict, plots: list) -> dict:
         hidden = [d for d in q["dims"] if d not in (mx, my)]
         return {"type": "cut", "rid": rid, "q": q, "x": x, "mx": mx, "my": my, "steps": steps, "plane": (mx, my),
                 "hidden": hidden}
+    rid = plot.get("y")
+    q = ctx.readout(rid)
     # independent: along a dimension (x itself, or for a readout x the map's X / the innermost dimension)
     m = first_map(ctx, plots)
     if x in ctx.D:
