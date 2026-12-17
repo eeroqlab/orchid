@@ -1123,3 +1123,10 @@ Layouts saved before are translated when loaded.
     in the middle instead of showing empty plots. The raw-readout cache is bounded at 1 GB instead of 8 arrays.
     Reading only the part shown (step 2) is in src/orchid/databrowser/TODO.md. src/orchid/databrowser/plot2d.py,
     plotdata.py, assets/js/plot/left.js, TODO.md, tests/test_databrowser_plot2d.py, docs/orchid.md.
+86. Data Viewer Browse (polish-07 follow-up): the run list is one card. Group headings (`14:00  96 runs` and a
+    hairline, or `2026-12-15 · bluefors` on Starred and All days) are 34 px rows inside it instead of a raised card
+    per group with a gap between, and the pinned heading is that same row drawn over the card. Go to date opens
+    inside the left pane at the root card's width, so it never covers the pane's edge; its cells shrink to fit.
+    While a day or fridge is grouped by hour the sort menu reads Newest first / Oldest first, both "by start
+    time", and leaves out Start time (the same there). assets/js/center.js, left.js, databrowser.css,
+    tests/test_databrowser_page.py, docs/orchid.md.

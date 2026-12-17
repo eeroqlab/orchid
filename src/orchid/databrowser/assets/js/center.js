@@ -1,20 +1,21 @@
 // Center pane: the scope header, then the runs as list rows. One day (or one fridge of it) is grouped by start
 // hour (polish-07 L5); Starred and All days by <date> · <fridge>. The list is the only view (polish-04 L1). It is
 // virtualised: the layout is computed as blocks with fixed heights, and only the blocks in view (plus about a
-// screen ahead) are in the DOM. Blocks keep their element while their content is unchanged. The heading of the
-// group at the top stays pinned while its rows scroll (a copy drawn over the list, pushed up by the next one).
+// screen ahead) are in the DOM. Blocks keep their element while their content is unchanged. The list is one card;
+// each group's heading is a row inside it (polish-07 follow-up), and the heading of the group at the top stays
+// pinned while its rows scroll (a copy drawn over the list, the same size, pushed up by the next one).
 
 import { axisLabel, clock, duration, esc, fridgeColour, pct, size } from './format.js';
 import { icons } from './icons.js';
 import { byHour, fridgeCounts, items, scopeRuns, filterRuns, sections, seriesRange, seriesTimes, thin } from './model.js';
 import { drawInto } from './thumbs.js';
 
-// SEC_H fits the 14 px section heading (B3); list panels have no inner padding, so rows reach its edges (B5);
-// rows are 60 px for the 120 × 40 preview strip (L2).
-const SEC_H = 46, ROW_H = 60, PAD = 0, SEC_GAP = 14;
-// The pinned heading is 34 px with its text 8 px down; a heading's own text is 14 px down its block, so the pin
-// takes over when the heading has scrolled 6 px up, and the next heading pushes it out 1:1.
-const PIN_H = 34, PIN_AT = 6;
+// A group heading is a 34 px row inside the list card, with no gap around it; rows are 60 px for the 120 × 40
+// preview strip (L2). The card has no inner padding, so rows reach its edges (B5).
+const SEC_H = 34, ROW_H = 60, CARD_Y = 4;
+// The pinned heading is the heading row itself, drawn at the top: it takes over as soon as the heading reaches
+// the top edge, and the next heading pushes it out 1:1.
+const PIN_H = SEC_H;
 
 function secHead(b) {
   return `<h2 class="sec-head${b.hourly ? ' hour' : ''}"><span class="sec-name${b.hourly ? ' mono' : ''}">${esc(b.name)}</span><span class="sec-meta">${esc(b.meta)}</span></h2>`;
@@ -199,14 +200,20 @@ export class Center {
     this.head.hidden = false;
     this.titleEl.textContent = title;
     this.metaEl.textContent = `${scoped.length} run${scoped.length === 1 ? '' : 's'}${fr ? ' · ' + fr : ''}${hidden}`;
-    const cur = SORTS.find(o => o.value === (s.sort || '')) || SORTS[0];
+    // Grouped by hour (a day or a fridge), runs go by start time whatever the sort: the menu offers Newest first and
+    // Oldest first, both "by start time", and Start time (the same as Newest first there) is left out.
+    const hourly = byHour(s);
+    let cur = SORTS.find(o => o.value === (s.sort || '')) || SORTS[0];
+    if (hourly && cur.value === 'started') cur = SORTS[0];
     this.sortKey.querySelector('.sort-label').textContent = cur.label;
-    this.sortKey.setAttribute('aria-label', `Sort: ${cur.label}`);
-    for (const o of this.sortOpts) {
+    this.sortKey.setAttribute('aria-label', `Sort: ${cur.label}${hourly ? ', by start time' : ''}`);
+    this.sortOpts.forEach((o, i) => {
       const on = o.dataset.value === cur.value;
       o.classList.toggle('on', on);
       o.setAttribute('aria-selected', String(on));
-    }
+      o.hidden = hourly && SORTS[i].value === 'started';
+      o.querySelector('.sort-hint').textContent = hourly ? 'by start time' : SORTS[i].hint;
+    });
     this.layout();
   }
 
@@ -224,32 +231,40 @@ export class Center {
       blocks.push({ key: 'empty', kind: 'empty', y, h: 120 });
       y += 120;
     }
+    // One card for every group: headings and rows inside it, the card behind them (drawn first).
+    const cardAt = blocks.length, cardY = y = Math.max(y, CARD_Y);
+    let lastRow = null;
     for (const sec of this.sections) {
       const n = sec.runs.length, hourly = 'hour' in sec;
       const name = hourly ? (sec.hour === null ? 'no start time' : `${String(sec.hour).padStart(2, '0')}:00`)
         : `${sec.multiDay ? `${sec.day} · ` : ''}${sec.fridge}`;
       const meta = `${thin(n)} run${n === 1 ? '' : 's'}` +
         (sec.samples.length ? ` · sample${sec.samples.length > 1 ? 's' : ''} ${sec.samples.join(', ')}` : '');
-      blocks.push({ key: `sec:${sec.key}`, kind: 'section', y, h: SEC_H, name, meta, hourly, hour: sec.hour, label: `${name}|${meta}|${hourly}` });
+      blocks.push({ key: `sec:${sec.key}`, kind: 'section', y, h: SEC_H, name, meta, hourly, hour: sec.hour,
+        top: y === cardY, label: `${name}|${meta}|${hourly}|${y === cardY}` });
       y += SEC_H;
       const its = items(sec, app.s, app.s.open);
-      blocks.push({ key: `panel:${sec.key}`, kind: 'panel', y, h: its.length * ROW_H + 2 * PAD });
-      y += PAD;
       its.forEach((it, i) => {
-        blocks.push({ key: `row:${it.key}`, kind: 'row', y, h: ROW_H, item: it, first: i === 0, last: i === its.length - 1 });
+        // `last`: the group's last row, no hairline under it (the next heading has its own); `end`: the card's last.
+        lastRow = { key: `row:${it.key}`, kind: 'row', y, h: ROW_H, item: it, first: false, last: i === its.length - 1 };
+        blocks.push(lastRow);
         y += ROW_H;
       });
-      y += PAD;
-      y += SEC_GAP;
     }
     if (this.missing.length) {
       const meta = `${this.missing.length} starred run${this.missing.length === 1 ? '' : 's'} not found`;
-      blocks.push({ key: 'sec:missing', kind: 'section', y, h: SEC_H, name: 'missing', meta, label: `missing|${meta}` });
+      blocks.push({ key: 'sec:missing', kind: 'section', y, h: SEC_H, name: 'missing', meta, top: y === cardY, label: `missing|${meta}|${y === cardY}` });
       y += SEC_H;
-      blocks.push({ key: 'panel:missing', kind: 'panel', y, h: this.missing.length * ROW_H + 2 * PAD });
-      y += PAD;
-      for (const p of this.missing) { blocks.push({ key: `miss:${p}`, kind: 'missing', y, h: ROW_H, path: p }); y += ROW_H; }
-      y += PAD + SEC_GAP;
+      this.missing.forEach((p, i) => {
+        lastRow = { key: `miss:${p}`, kind: 'missing', y, h: ROW_H, path: p, last: i === this.missing.length - 1 };
+        blocks.push(lastRow);
+        y += ROW_H;
+      });
+    }
+    if (y > cardY) {
+      if (lastRow) lastRow.end = true;
+      blocks.splice(cardAt, 0, { key: 'card', kind: 'panel', y: cardY, h: y - cardY });
+      y += 14;
     }
     this.blocks = blocks;
     this.space.style.height = `${y}px`;
@@ -261,9 +276,9 @@ export class Center {
     const runSig = r => [r.path, r.status, r.written, app.s.sel === r.path, app.starred.has(r.path), rec(r.path)].join('|');
     if (b.kind === 'row') {
       const it = b.item;
-      return `${b.first}${b.last}${this.showFridge}` + (it.kind === 'series' ? `S${it.open}${it.runs.map(runSig).join(',')}` : `R${it.child}${runSig(it.run)}`);
+      return `${b.first}${b.last}${b.end}${this.showFridge}` + (it.kind === 'series' ? `S${it.open}${it.runs.map(runSig).join(',')}` : `R${it.child}${runSig(it.run)}`);
     }
-    return b.label || b.kind;
+    return b.kind === 'missing' ? `${b.path}|${b.last}|${b.end}` : b.label || b.kind;
   }
 
   html(b) {
@@ -291,7 +306,7 @@ export class Center {
       let node = this.nodes.get(b.key);
       if (!node || node.sig !== sig) {
         const el = document.createElement('div');
-        el.className = `blk blk-${b.kind}${b.first ? ' first' : ''}${b.last ? ' last' : ''}`;
+        el.className = `blk blk-${b.kind}${b.first ? ' first' : ''}${b.last ? ' last' : ''}${b.end ? ' end' : ''}`;
         el.innerHTML = this.html(b);
         if (node) node.el.replaceWith(el); else this.space.appendChild(el);
         node = { el, sig };
@@ -338,11 +353,11 @@ export class Center {
     const secs = this.blocks.filter(b => b.kind === 'section');
     let cur = null, next = null;
     for (const b of secs) { if (b.y <= top) cur = b; else { next = b; break; } }
-    if (!cur || top <= cur.y + PIN_AT) { this.pin.hidden = true; return; }
+    if (!cur || top < cur.y) { this.pin.hidden = true; return; }
     this.pin.hidden = false;
     const html = secHead(cur);
     if (this.pinIn._html !== html) { this.pinIn.innerHTML = html; this.pinIn._html = html; }
-    const push = next ? Math.min(0, next.y + PIN_AT - top - PIN_H) : 0;
+    const push = next ? Math.min(0, next.y - top - PIN_H) : 0;
     this.pinIn.style.transform = `translateY(${push}px)`;
   }
 
@@ -351,7 +366,7 @@ export class Center {
     const secs = this.blocks.filter(b => b.kind === 'section' && b.hourly && b.hour !== null);
     if (!secs.length) return;
     const b = secs.find(x => x.hour === h) || secs.reduce((a, x) => (Math.abs(x.hour - h) < Math.abs(a.hour - h) ? x : a));
-    this.scroller.scrollTop = b === secs[0] ? 0 : b.y + SEC_H - PIN_H;
+    this.scroller.scrollTop = b === secs[0] ? 0 : b.y;
     this.paint();
   }
 
@@ -365,8 +380,10 @@ export class Center {
     this.sortMenu.hidden = false;
     this.sortKey.setAttribute('aria-expanded', 'true');
     this.sortKey.classList.add('pressed');
-    (this.sortOpts.find(o => o.classList.contains('on')) || this.sortOpts[0]).focus();
+    (this.visibleSorts().find(o => o.classList.contains('on')) || this.visibleSorts()[0]).focus();
   }
+
+  visibleSorts() { return this.sortOpts.filter(o => !o.hidden); }
 
   closeSort(refocus = true) {
     if (!this.sortIsOpen) return;
@@ -388,16 +405,16 @@ export class Center {
     });
     this.sortMenu.addEventListener('click', e => { const o = e.target.closest('.sort-opt'); if (o) this.pickSort(o); });
     this.sortMenu.addEventListener('keydown', e => {
-      const i = this.sortOpts.indexOf(document.activeElement);
+      const opts = this.visibleSorts(), i = opts.indexOf(document.activeElement);
       e.stopPropagation();                              // S, Enter: not the page's shortcuts while the menu is open
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
-        const n = this.sortOpts.length, next = (i < 0 ? 0 : i + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
-        this.sortOpts[next].focus();
+        const n = opts.length, next = (i < 0 ? 0 : i + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
+        opts[next].focus();
       } else if (e.key === 'Home' || e.key === 'End') {
-        e.preventDefault(); this.sortOpts[e.key === 'Home' ? 0 : this.sortOpts.length - 1].focus();
+        e.preventDefault(); opts[e.key === 'Home' ? 0 : opts.length - 1].focus();
       } else if ((e.key === 'Enter' || e.key === ' ') && i >= 0) {
-        e.preventDefault(); this.pickSort(this.sortOpts[i]);
+        e.preventDefault(); this.pickSort(opts[i]);
       } else if (e.key === 'Escape') {
         e.preventDefault(); this.closeSort();
       } else if (e.key === 'Tab') {
@@ -421,7 +438,7 @@ export class Center {
     if (b.y >= top && b.y + b.h <= top + vh) return;
     // From its section heading when both fit on screen, else with a third of a screen above it.
     const head = this.blocks.filter(x => x.kind === 'section' && x.y <= b.y).pop();
-    this.scroller.scrollTop = Math.max(0, head && b.y + b.h - head.y <= vh * 0.9 ? head.y - 4 : b.y - vh / 3);
+    this.scroller.scrollTop = Math.max(0, head && b.y + b.h - head.y <= vh * 0.9 ? head.y : b.y - vh / 3);
     this.paint();
   }
 }

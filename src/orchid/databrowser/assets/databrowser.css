@@ -213,7 +213,7 @@ h1, h2, p { margin: 0; }
 
 /* L4: Go to date */
 .goto-pop {
-  position: absolute; z-index: 60; width: 252px; padding: 10px; border-radius: 12px; background: var(--card);
+  position: absolute; z-index: 60; padding: 10px; border-radius: 12px; background: var(--card);   /* width: the left pane's content */
   box-shadow: 0 0 0 .5px rgba(24,24,23,.14), 0 10px 28px -10px rgba(24,24,23,.32), 0 2px 4px rgba(24,24,23,.06);
 }
 .gp-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
@@ -221,9 +221,9 @@ h1, h2, p { margin: 0; }
 .gp-nav { width: 28px; height: 28px; border: 0; border-radius: 7px; padding: 0; display: inline-flex; align-items: center; justify-content: center; background: transparent; color: var(--text); }
 .gp-nav:hover:not(:disabled) { background: rgba(24,24,23,.06); }
 .gp-nav:disabled { color: #B4B4AF; cursor: default; }
-.gp-week, .gp-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.gp-week, .gp-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
 .gp-week span { text-align: center; font-size: 11px; color: var(--muted); padding: 2px 0 4px; }
-.gp-day { height: 30px; border: 0; border-radius: 7px; padding: 0; background: transparent; font: 400 12px var(--mono); color: var(--text); }
+.gp-day { min-width: 0; height: 30px; border: 0; border-radius: 7px; padding: 0; background: transparent; font: 400 12px var(--mono); color: var(--text); }
 .gp-day:hover:not(:disabled) { box-shadow: inset 0 0 0 1px rgba(24,24,23,.25); }
 .gp-day:disabled { color: #B4B4AF; cursor: default; }
 .gp-day.today { box-shadow: inset 0 0 0 1px rgba(24,24,23,.35); }
@@ -293,6 +293,7 @@ h1, h2, p { margin: 0; }
   display: flex; flex-direction: column; gap: 2px;
 }
 .sort-menu[hidden] { display: none; }
+.sort-opt[hidden] { display: none; }
 .sort-opt { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px 0 8px; border-radius: 7px; cursor: pointer; }
 .sort-opt:hover { background: rgba(24,24,23,.04); }
 .sort-opt:focus-visible { outline-offset: -2px; }
@@ -305,7 +306,8 @@ h1, h2, p { margin: 0; }
 .center-scroll { flex: 1; min-height: 0; overflow: auto; padding: 0 14px 14px; position: relative; }
 .vspace { position: relative; }
 .blk { position: absolute; left: 0; right: 0; top: 0; will-change: transform; }
-.sec-head { font-size: 14px; line-height: 20px; font-weight: 400; color: var(--muted); display: flex; align-items: center; gap: 10px; height: 100%; padding: 14px 2px 0; }   /* B3 */
+/* A group heading is a row inside the list card (polish-07 follow-up): 34 px, the text on the rows' 14 px inset */
+.sec-head { font-size: 14px; line-height: 20px; font-weight: 400; color: var(--muted); display: flex; align-items: center; gap: 10px; height: 100%; margin: 0; padding: 0 14px; }
 .sec-head .sec-name { color: var(--text); font-weight: 600; white-space: nowrap; }
 .sec-head .sec-meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .sec-head::after { content: ""; flex: 1; height: 1px; background: var(--hairline); }
@@ -313,8 +315,8 @@ h1, h2, p { margin: 0; }
 /* L5: the heading of the group at the top, pinned (a copy drawn over the list) */
 .pin { position: sticky; top: 0; height: 0; z-index: 6; }
 .pin[hidden] { display: none; }
-.pin-in { position: absolute; left: -14px; right: -14px; top: 0; height: 34px; padding: 0 14px; background: var(--panel); }
-.pin-in .sec-head { padding: 8px 2px 0; height: 34px; }
+.pin-in { position: absolute; left: 0; right: 0; top: 0; height: 34px; background: var(--card); }   /* the heading row, at the top */
+.pin-in .sec-head { height: 34px; }
 /* L5: a row's fridge, under its ID, when one day's fridges share the list */
 .rid-cell { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .rfr { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; line-height: 14px; color: var(--muted); white-space: nowrap; overflow: hidden; }
@@ -377,11 +379,10 @@ h1, h2, p { margin: 0; }
 /* B5: rows fill the panel, square, so a selected row's inset ring meets the panel's edges; the first and last
    rows take its rounded corners (rows are siblings of the panel block in the virtual list, so they round themselves). */
 .blk-row .row-wrap, .blk-row .lrow { border-radius: 0; }
-.blk-row.first .row-wrap, .blk-row.first .lrow { border-top-left-radius: var(--card-radius); border-top-right-radius: var(--card-radius); }
-.blk-row.last .row-wrap, .blk-row.last .lrow { border-bottom-left-radius: var(--card-radius); border-bottom-right-radius: var(--card-radius); }
+.blk-row.end .row-wrap, .blk-row.end .lrow { border-bottom-left-radius: var(--card-radius); border-bottom-right-radius: var(--card-radius); }
 .blk-row .row-wrap.selected::after, .blk-row:has(+ .blk-row .row-wrap.selected) .row-wrap::after { display: none; }
 .row-wrap { position: relative; height: 100%; }
-.blk-row:not(.last) .row-wrap::after { content: ""; position: absolute; left: 14px; right: 14px; bottom: 0; height: 1px; background: var(--hairline); }
+.blk-missing:not(.last) .row-wrap::after, .blk-row:not(.last) .row-wrap::after { content: ""; position: absolute; left: 14px; right: 14px; bottom: 0; height: 1px; background: var(--hairline); }
 /* L2: 60 px rows (series rows too) carrying a 120 x 40 preview strip */
 .lrow {
   display: grid; grid-template-columns: 10px 92px 120px minmax(120px, 1.4fr) minmax(0, 1fr) 118px 64px; align-items: center; gap: 12px;

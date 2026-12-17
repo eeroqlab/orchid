@@ -314,10 +314,20 @@ export class Left {
     this.gotoKey.setAttribute('aria-expanded', 'true');
     this.gotoKey.classList.add('pressed');
     this.drawGoto();
-    const r = this.gotoKey.getBoundingClientRect(), w = this.gp.offsetWidth;
-    this.gp.style.left = `${Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + scrollX}px`;
-    this.gp.style.top = `${r.bottom + 6 + scrollY}px`;
+    this.placeGoto();
     (this.gp.querySelector('.gp-day.chosen:not(:disabled)') || this.gp.querySelector('.gp-day:not(:disabled)'))?.focus();
+  }
+
+  // The popover fits inside the left pane, as the root menu does: the pane's content width (its padding left free,
+  // so it never covers the pane's edge), from the pane's left, under the Go to date key. The cells shrink with it.
+  placeGoto() {
+    if (!this.gp) return;
+    const pane = this.el.closest('.pane') || this.el, pr = pane.getBoundingClientRect(), r = this.gotoKey.getBoundingClientRect();
+    const lp = this.el.querySelector('.lp'), inset = lp ? parseFloat(getComputedStyle(lp).paddingLeft) || 14 : 14;
+    const w = Math.max(0, pr.width - 2 * inset);
+    this.gp.style.width = `${w}px`;
+    this.gp.style.left = `${pr.left + inset + scrollX}px`;
+    this.gp.style.top = `${r.bottom + 6 + scrollY}px`;
   }
 
   closeGoto(refocus = true) {

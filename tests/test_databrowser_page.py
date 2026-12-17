@@ -496,3 +496,65 @@ class TestLeftPane:
         ]))
         # Yesterday: closed; a click chooses and opens it; a second click closes it (still chosen); Enter opens it again
         assert got == [[False, "false", 0], [True, "true", 1], [True, "false", 0], [True, "true", 1]]
+
+    def test_the_list_is_one_card_with_hour_headings_as_rows_inside_it(self, browse, chrome):
+        # polish-07 follow-up 1: no card per hour; headings are 34 px rows in one card, no gaps, and the pinned copy
+        # is the same row over the card. The same for All days.
+        layout = """(() => { const R = e => e.getBoundingClientRect(), card = document.querySelectorAll('.blk-panel');
+          if (!card.length) return null;
+          const c = R(card[0]), blks = [...document.querySelectorAll('.vspace .blk:not(.blk-panel)')].map(e => [e.className, R(e)]).sort((a, b) => a[1].top - b[1].top);
+          return {cards: card.length, heads: blks.filter(b => b[0].includes('blk-section')).map(b => [Math.round(b[1].height), b[1].left === c.left && b[1].right === c.right]),
+                  gaps: blks.slice(1).map((b, i) => Math.round(b[1].top - blks[i][1].bottom)).filter(g => g !== 0),
+                  ends: [Math.round(blks[0][1].top - c.top), Math.round(c.bottom - blks.at(-1)[1].bottom)],
+                  lastBeforeHead: blks.filter((b, i) => blks[i + 1]?.[0].includes('blk-section')).map(b => b[0].includes(' last')),
+                  names: [...document.querySelectorAll('.vspace .sec-name')].map(e => e.textContent),
+                  insets: [...new Set([...document.querySelectorAll('.vspace .sec-name')].map(e => Math.round(e.getBoundingClientRect().left - c.left)))]}; })()"""
+        got = asyncio.run(_flow(chrome, [
+            ("go", browse_url(browse, day=browse["today"])), ("until", PANE), ("until", layout),
+            ("run", "window.__day = " + layout),
+            ("run", "document.querySelector('.pane.center').style.height = '260px'"),
+            ("run", """(() => { const h = [...document.querySelectorAll('.vspace .blk-section')].find(e => e.textContent.startsWith('14:00'));
+                       const sc = document.querySelector('.center-scroll'); sc.scrollTop = parseFloat(h.style.transform.match(/[\\d.]+/)[0]) + 20; })()"""),
+            ("until", """(() => { const pin = document.querySelector('.pin'), pi = pin.querySelector('.pin-in'), c = document.querySelector('.blk-panel').getBoundingClientRect();
+                         if (pin.hidden) return null; const r = pi.getBoundingClientRect();
+                         return {pin: pi.innerText.split('\\n')[0], h: Math.round(r.height), edges: r.left === c.left && r.right === c.right, bg: getComputedStyle(pi).backgroundColor}; })()"""),
+            ("run", "window.__pin = " + """(() => { const pi = document.querySelector('.pin-in'), c = document.querySelector('.blk-panel').getBoundingClientRect(), r = pi.getBoundingClientRect();
+                       return {pin: pi.innerText.split('\\n')[0], h: Math.round(r.height), edges: r.left === c.left && r.right === c.right,
+                               bg: getComputedStyle(pi).backgroundColor === getComputedStyle(document.querySelector('.blk-panel')).backgroundColor}; })()"""),
+            ("go", browse_url(browse, day="all")), ("until", PANE), ("until", layout),
+            ("until", "({day: window.__day, pin: window.__pin, all: " + layout + "})"),
+        ]))
+        day, pin, everything = got["day"], got["pin"], got["all"]
+        assert day["cards"] == 1 and day["names"] == ["23:00", "14:00", "10:00", "09:00"]
+        assert all(h == [34, True] for h in day["heads"]) and day["gaps"] == [] and day["ends"] == [0, 0]
+        assert day["lastBeforeHead"] == [True, True, True]          # no hairline under a group's last row
+        assert day["insets"] == [14]                                  # every heading, the first too, on the rows' inset
+        assert pin == {"pin": "14:00", "h": 34, "edges": True, "bg": True}
+        assert everything["cards"] == 1 and everything["gaps"] == [] and all(h == [34, True] for h in everything["heads"])
+        assert len(everything["names"]) > 1
+
+    def test_the_sort_menu_says_by_start_time_while_grouped_by_hour(self, browse, chrome):
+        menu = "[...document.querySelectorAll('.sort-opt')].filter(o => !o.hidden).map(o => [o.querySelector('.sort-name').textContent, o.querySelector('.sort-hint').textContent])"
+        got = asyncio.run(_flow(chrome, [
+            ("go", browse_url(browse, day=browse["today"], sort="started")), ("until", PANE),
+            ("until", f"document.querySelector('.vspace .sec-name') ? {{day: {menu}, key: document.querySelector('.sort-key').getAttribute('aria-label')}} : null"),
+            ("run", f"window.__day = {{day: {menu}, key: document.querySelector('.sort-key').getAttribute('aria-label')}}"),
+            ("go", browse_url(browse, day="all")), ("until", PANE),
+            ("until", f"document.querySelector('.vspace .sec-name') ? {{grouped: window.__day, all: {menu}}} : null"),
+        ]))
+        # Start time is the same as Newest first there, so it is left out and a link with it shows Newest first.
+        assert got["grouped"]["day"] == [["Newest first", "by start time"], ["Oldest first", "by start time"]]
+        assert got["grouped"]["key"] == "Sort: Newest first, by start time"
+        assert got["all"] == [["Newest first", "run ID"], ["Oldest first", "run ID"], ["Start time", "newest first"]]
+
+    def test_go_to_date_fits_inside_the_left_pane(self, browse, chrome):
+        got = asyncio.run(_flow(chrome, [
+            ("go", browse_url(browse)), ("until", PANE),
+            ("run", "document.querySelector('.goto').click()"),
+            ("until", """(() => { const p = document.querySelector('.goto-pop'); if (!p) return null;
+              const R = e => e.getBoundingClientRect(), pop = R(p), pane = R(document.querySelector('.pane.left')), card = R(document.querySelector('.root-card'));
+              const cells = [...p.querySelectorAll('.gp-day')].map(c => R(c));
+              return {inside: pop.left > pane.left && pop.right < pane.right, card: [pop.left === card.left, pop.right === card.right],
+                      cells: cells.every(c => c.right <= pop.right && c.left >= pop.left), w: Math.round(pop.width)}; })()"""),
+        ]))
+        assert got["inside"] and got["card"] == [True, True] and got["cells"]
