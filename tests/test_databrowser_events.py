@@ -189,9 +189,14 @@ def server(root, tmp_path_factory):
     srv.shutdown()
 
 
-# Each test opens a run with this state in the URL (it wins over workspace.json, which other tests change).
-START = {"plots": WS["plots"], "layout": "stack2", "sel": 0, "raw": True, "hover": True, "outline": True, "meas": True,
+# Each test opens a run with this state in the URL (it wins over workspace.json, which other tests change): current
+# and phase against time, stacked, so the lanes hang from phase, in the grid. WITH_MAP adds the spectrum map below.
+START = {"plots": WS["plots"][:2], "layout": "stack2", "sel": 0, "raw": True, "hover": True, "outline": True, "meas": True,
          "ev": {"sel": None, "view": "list", "off": [], "lanes": True}}
+
+
+WITH_MAP = {**START, "plots": WS["plots"]}
+SKY = "rgb(86, 180, 233)"
 
 
 def url(server, run=EV, state=START):
@@ -232,8 +237,22 @@ class TestHelpers:
         assert got["brief"] == {"Vgt": sky, "RF": green, "Vsd": verm, "B": pink}           # the brief's example
         assert got["pink"] == {"Vgt": sky, "RF": green, "Vsd": verm, "B": blue}            # a cut in the readout's pink
         assert got["none"] == {"Vgt": amber, "RF": pink, "Vsd": sky, "B": green}           # one readout: its blue last
-        assert got["eight"] == [sky, green, verm, pink, sky, green, verm, pink]             # repeats, never a line's
-        assert got["every"] == {"a": sky, "b": green}                                     # all on lines: the list as is
+        ink, grey = "#181817", "#8E8E88"
+        assert got["eight"] == [sky, green, verm, pink, ink, grey, grey, grey]           # then ink, then grey: no repeats
+        assert got["every"] == {"a": ink, "b": grey}                                    # every colour on a line
+
+    def test_saved_colours_stay_and_a_new_parameter_takes_a_free_one(self, server, chrome):
+        got = helpers(server, chrome, """
+          const slots = ['#0072B2', '#E69F00', '#CC79A7'], plotted = ['#0072B2', '#E69F00'];
+          return {kept: E.paramColours(['Vgt', 'RF', 'Vsd', 'B'], plotted, slots, {Vgt: '#d55e00', B: '#56B4E9'}),
+                  added: E.paramColours(['Config', 'Vgt', 'RF'], plotted, slots, {Vgt: '#56B4E9', RF: '#009E73'}),
+                  bad: E.paramColours(['Vgt'], plotted, slots, {Vgt: 'red'}),
+                  state: E.evStateIn({colors: {Vgt: '#56b4e9', Gone: '#009E73', RF: 'nope'}}, {list: [{}], params: [{name: 'Vgt'}, {name: 'RF'}]})}; """)
+        sky, green, verm, pink = "#56B4E9", "#009E73", "#D55E00", "#CC79A7"
+        assert got["kept"] == {"Vgt": verm, "RF": green, "Vsd": pink, "B": sky}          # saved ones first, the rest skip them
+        assert got["added"] == {"Config": verm, "Vgt": sky, "RF": green}                 # a parameter added later: a free one
+        assert got["bad"] == {"Vgt": sky}
+        assert got["state"]["colors"] == {"Vgt": sky}                                   # known names, real colours only
 
     def test_the_state_at_an_event_and_the_state_views_cells(self, server, chrome):
         got = helpers(server, chrome, f"""
@@ -298,45 +317,75 @@ class TestPage:
                   rows: document.querySelectorAll('.ev-row').length, foot: document.querySelector('.ev-foot').textContent,
                   colours: Object.fromEntries(plotApp.ev.params.map(p => [p.name, p.color])),
                   heading: document.querySelector('#rt-ev').textContent,
+                  host: document.querySelector('.ct-lanes').closest('.pc').querySelector('.pc-title').textContent,
+                  tip: lanes.map(l => l.querySelector('.ev-lane-range')?.title || ''),
+                  listMin: getComputedStyle(document.querySelector('.ev-list')).minHeight,
                   order: [...document.querySelectorAll('.rt-sec:not([hidden])')].map(s => s.getAttribute('aria-labelledby'))}; })()""")])
-        assert got["strips"] == [True, True, True]                       # current, phase and the map all against time
+        assert got["strips"] == [True, True]                             # current and phase, both against time
         assert got["lanes"] == [["Vgt", "−0.5 … 0.5 V"], ["RF", "on/off"], ["Vsd", "−2 … 2 mV"], ["B", "constant 0.3 T"]]
         assert got["bands"] == 33                                       # RF on 33 times
         assert got["chips"] == ["Vgt98", "RF66", "Vsd65", "B33"] and got["rows"] == 262 and got["foot"] == "262 of 262 events"
         assert got["colours"] == {"Vgt": "#56B4E9", "RF": "#009E73", "Vsd": "#D55E00", "B": "#CC79A7"}
         assert got["heading"] == "Events" and got["order"][-1] == "rt-ev"
+        assert got["host"].startswith("Plot 2") and got["listMin"] == "320px"
+        assert got["tip"] == ["unit from 2026-12-04/bluefors/0001", "", "unit from 2026-12-04/bluefors/0001", "unit from 2026-12-04/iceox/0003"]
 
     def test_an_event_marks_every_plot_and_lane_moves_the_chips_and_steps_with_arrows(self, server, chrome):
         pick = "plotApp.ev.rows.findIndex(r => r.param === 'Vgt' && Math.abs(r.t - 5.01) < 0.02)"
         got = flow(chrome, [("go", url(server)), ("until", DRAWN),
                             ("run", f"document.querySelector(`#ev-${{{pick}}}`).click()"),
-                            ("until", """(() => { const m = [...document.querySelectorAll('.ev-mark')].map(e => e.textContent); if (m.length < 3) return null;
-                              return {marks: m, chips: [...document.querySelectorAll('.chip-v')].map(e => e.textContent),
-                                      lines: [...document.querySelectorAll('.ev-line')].map(e => e.style.background),
-                                      laneMarks: [...document.querySelectorAll('.ev-lane svg rect[width="2"]')].length,
-                                      sel: document.querySelector('.ev-row.sel')?.textContent, focus: document.activeElement?.className}; })()"""),
+                            ("until", "document.querySelector('.ev-echip:not([hidden])') ? true : null"),
                             ("run", "window.__a = plotApp.s.ev.sel; document.querySelector('.ev-list').dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true}))"),
                             ("until", "plotApp.s.ev.sel !== window.__a ? {down: plotApp.s.ev.sel - window.__a} : null")])
         assert got == {"down": 1}
         got = flow(chrome, [("go", url(server)), ("until", DRAWN), ("run", f"plotApp.selectEvent({pick})"),
-                            ("until", """(() => { const m = [...document.querySelectorAll('.ev-mark')].map(e => e.textContent); if (m.length < 3) return null;
-                              return {marks: m, chips: [...document.querySelectorAll('.chip-v')].map(e => e.textContent),
-                                      lines: [...document.querySelectorAll('.ev-line')].map(e => e.style.background),
-                                      laneMarks: document.querySelectorAll('.ev-lane svg rect[width="2"]').length}; })()"""),
+                            ("until", "document.querySelector('.ev-echip:not([hidden])') ? true : null"),
                             ("run", "document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))"),
-                            ("until", "plotApp.s.ev.sel === null ? {left: location.pathname, marks: document.querySelectorAll('.ev-mark, .ev-line').length} : null")])
-        assert got == {"left": "/plot", "marks": 0}
+                            ("until", "plotApp.s.ev.sel === null ? {left: location.pathname, marks: document.querySelectorAll('.ev-line').length, "
+                                      "chip: document.querySelector('.ev-echip').hidden} : null")])
+        assert got == {"left": "/plot", "marks": 0, "chip": True}
 
     def test_the_value_chips_read_the_point_nearest_the_event(self, server, chrome):
         pick = "plotApp.ev.rows.findIndex(r => r.param === 'Vgt' && Math.abs(r.t - 5.01) < 0.02)"
         got = flow(chrome, [("go", url(server)), ("until", DRAWN), ("run", f"plotApp.selectEvent({pick})"),
-                            ("until", """(() => { const m = [...document.querySelectorAll('.ev-mark')]; if (m.length < 3) return null;
-                              return {marks: m.map(e => e.textContent), chips: [...document.querySelectorAll('.chip-v')].map(e => e.textContent),
+                            ("until", """(() => { const m = [...document.querySelectorAll('.ev-echip:not([hidden])')]; if (!m.length || document.querySelectorAll('.chip-v').length < 2) return null;
+                              const pc = m[0].closest('.pc'), a = pc.querySelector('.pc-area').getBoundingClientRect(), chip = m[0].getBoundingClientRect();
+                              const ticks = [...pc.querySelectorAll('.xtick text')].map(t => t.getBoundingClientRect().top);
+                              const lanes = pc.querySelector('.ct-lanes').getBoundingClientRect(), data = pc.querySelector('.pc-frame').getBoundingClientRect();
+                              const order = [...pc.querySelector('.pc-area').children].map(e => e.className.split(' ')[0]);
+                              return {marks: m.map(e => e.textContent), host: pc.querySelector('.pc-title').textContent,
+                                      chips: [...document.querySelectorAll('.chip-v')].map(e => e.textContent),
+                                      xchips: [...document.querySelectorAll('.chip-x')].map(e => e.textContent),
                                       lines: [...document.querySelectorAll('.ev-line')].map(e => e.style.background),
-                                      laneMarks: document.querySelectorAll('.ev-lane svg rect[width="2"]').length}; })()""")])
-        assert got["marks"] == ["t 5.01 s · Vgt −0.5 → 0.25 V"] * 3
+                                      laneMarks: document.querySelectorAll('.ev-lane svg rect[width="2"]').length,
+                                      stack: [data.bottom < lanes.top, lanes.bottom < Math.min(...ticks), Math.max(...ticks) < chip.top, chip.bottom <= a.bottom + 1],
+                                      underChips: order.indexOf('pc-ev') < order.indexOf('pc-layer')}; })()""")])
+        assert got["marks"] == ["t 5.01 s · Vgt −0.5 → 0.25 V"] and got["host"].startswith("Plot 2")     # once, under the lowest time axis
         assert got["chips"] == ["−0.3767 nA", "−55.87 deg"]
-        assert got["lines"] == ["rgb(86, 180, 233)"] * 3 and got["laneMarks"] == 4
+        assert all(x.startswith("time 5.0") for x in got["xchips"]) and len(got["xchips"]) == 2         # the plots keep their x chip
+        assert got["lines"] == [SKY] * 2 and got["laneMarks"] == 4
+        assert got["stack"] == [True, True, True, True]           # data, then lanes, then the time axis, then the event chip
+        assert got["underChips"] is True                          # the line is painted before (under) the value chips
+
+    def test_lanes_off_the_chip_sits_under_the_time_axis_and_the_rows_share_the_room(self, server, chrome):
+        got = flow(chrome, [("go", url(server)), ("until", DRAWN), ("run", "plotApp.selectEvent(32)"),
+                            ("until", "document.querySelector('.ev-echip:not([hidden])') ? true : null"),
+                            ("run", "window.__h = [...document.querySelectorAll('.pc')].map(c => c.offsetHeight); plotApp.setEvLanes(false)"),
+                            ("until", """(() => { const gd = document.querySelectorAll('.pc')[1].querySelector('.js-plotly-plot'); if (gd._fullLayout.xaxis.ticklabelstandoff) return null;
+                              const chip = document.querySelector('.ev-echip'), ticks = [...gd.querySelectorAll('.xtick text')].map(t => t.getBoundingClientRect().bottom);
+                              if (!(Math.max(...ticks) < chip.getBoundingClientRect().top)) return null;      // once the plot is laid out again
+                              const h = [...document.querySelectorAll('.pc')].map(c => c.offsetHeight);
+                              return {lanes: !document.querySelector('.ev-lane'), shown: !chip.hidden, grew: [h[0] - window.__h[0], h[1] - window.__h[1]]}; })()""")])
+        room = 4 * 26 + 3 * 4 + 20                                # the lanes and their gaps, now shared by both rows
+        assert got == {"lanes": True, "shown": True, "grew": [room / 2, -room / 2]}
+
+    def test_a_time_map_below_the_grid_hosts_the_lanes(self, server, chrome):
+        got = flow(chrome, [("go", url(server, EV, WITH_MAP)), ("until", "window.plotApp?.ev && document.querySelectorAll('.pc').length === 3 ? true : null"),
+                            ("run", "document.querySelectorAll('.pc')[2].scrollIntoView({block: 'end'})"),
+                            ("until", """(() => { const lane = document.querySelector('.ev-lane'); if (!lane) return null;
+                              const pc = lane.closest('.pc'); return {host: pc.querySelector('.pc-title').textContent.slice(0, 6), heat: pc.classList.contains('heat'),
+                                strips: document.querySelectorAll('.ev-strip').length, height: pc.offsetHeight}; })()""")])
+        assert got == {"host": "Plot 3", "heat": True, "strips": 3, "height": 240 + 4 * 26 + 3 * 4 + 20 + 32}
 
     def test_hiding_a_parameter_hides_its_ticks_lane_rows_and_column(self, server, chrome):
         got = flow(chrome, [("go", url(server)), ("until", DRAWN),
@@ -354,11 +403,11 @@ class TestPage:
     def test_colours_stay_while_plots_are_edited(self, server, chrome):
         got = flow(chrome, [("go", url(server)), ("until", DRAWN),
                             ("run", "window.__c = JSON.stringify(plotApp.ev.params.map(p => p.color)); plotApp.remove(0)"),
-                            ("until", "plotApp.s.plots.length === 2 ? true : null"),
+                            ("until", "plotApp.s.plots.length === 1 ? true : null"),
                             ("run", "plotApp.addPlot(); plotApp.formChange('color', '#56B4E9'); plotApp.doneForm()"),
-                            ("until", """plotApp.s.plots.length === 3 ? {same: JSON.stringify(plotApp.ev.params.map(p => p.color)) === window.__c,
+                            ("until", """plotApp.s.plots.length === 2 ? {same: JSON.stringify(plotApp.ev.params.map(p => p.color)) === window.__c,
                                 lane: document.querySelector('.ev-lane-name').style.color} : null""")])
-        assert got == {"same": True, "lane": "rgb(86, 180, 233)"}
+        assert got == {"same": True, "lane": SKY}
 
     def test_reopening_restores_the_event_view_chips_and_lanes(self, server, chrome):
         state = "plotApp.selectEvent(32); plotApp.setEvView('state'); plotApp.toggleEvParam('B'); plotApp.setEvLanes(false)"
@@ -366,13 +415,27 @@ class TestPage:
                       ("until", "fetch('/api/plot/run?root=' + new URLSearchParams(location.search).get('root') + '&path=" + REOPEN + "')"
                                 ".then(r => r.json()).then(j => window.__ws = j.workspace?.events), window.__ws?.sel === 32 ? window.__ws : null")])
         got = flow(chrome, [("go", url(server, REOPEN, None)), ("until", "window.plotApp?.ev && document.querySelector('.ev-list') ? true : null"),
-                            ("until", """(() => ({ev: plotApp.s.ev, lanes: document.querySelector('.ct-lanes').hidden,
+                            ("until", """(() => ({ev: plotApp.s.ev, lanes: !document.querySelector('.ev-lane'),
                               view: document.querySelector('.ev-track .on').textContent, sel: document.querySelector('.ev-srow.sel')?.id,
                               marks: document.querySelectorAll('.ev-line').length}))()""")])
-        assert got["ev"] == {"sel": 32, "view": "state", "off": ["B"], "lanes": False}
+        colours = {"Vgt": "#56B4E9", "RF": "#009E73", "Vsd": "#D55E00", "B": "#CC79A7"}
+        saved = {"sel": 32, "view": "state", "off": ["B"], "lanes": False, "colors": colours}
+        assert got["ev"] == saved
         assert got["lanes"] is True and got["view"] == "State" and got["sel"] == "ev-32" and got["marks"] >= 2
         ws = json.loads((server["root"] / REOPEN / ".orchid" / "workspace.json").read_text())
-        assert ws["events"] == {"sel": 32, "view": "state", "off": ["B"], "lanes": False}
+        assert ws["events"] == saved                              # follow-up 2: each parameter's colour, kept
+
+    def test_saved_colours_win_over_the_plotted_lines(self, server, chrome):
+        state = {**START, "ev": {**START["ev"], "colors": {"Vgt": "#009E73", "RF": "#56B4E9"}}}
+        got = flow(chrome, [("go", url(server, EV, state)), ("until", DRAWN),
+                            ("until", "Object.fromEntries(plotApp.ev.params.map(p => [p.name, p.color]))")])
+        assert got == {"Vgt": "#009E73", "RF": "#56B4E9", "Vsd": "#D55E00", "B": "#CC79A7"}
+
+    def test_measurements_start_folded_on_a_run_with_events(self, server, chrome):
+        got = flow(chrome, [("go", url(server, ONE_D, None)), ("until", DRAWN), ("until", "({meas: plotApp.s.meas})")])
+        assert got == {"meas": False}
+        got = flow(chrome, [("go", url(server, SWEEP, None)), ("until", "window.plotApp?.s ? {meas: plotApp.s.meas} : null")])
+        assert got == {"meas": True}
 
     def test_a_text_parameter_shows_labelled_segments(self, server, chrome):
         got = flow(chrome, [("go", url(server, TEXT)), ("until", DRAWN), ("until", """(() => {
@@ -386,12 +449,12 @@ class TestPage:
         for run in (PLAIN, SWEEP):
             got = flow(chrome, [("go", url(server, run)), ("until", "window.plotApp?.data && document.querySelector('.pc .js-plotly-plot') ? true : null"),
                                 ("until", """({ev: plotApp.ev, sec: document.querySelector('.rt-ev-sec').hidden, strips: document.querySelectorAll('.ev-strip').length,
-                                    lanes: document.querySelector('.ct-lanes').hidden})""")])
-            assert got["ev"] is None and got["sec"] is True and got["strips"] == 0 and got["lanes"] is True, run
+                                    lanes: document.querySelectorAll('.ev-lane, .ev-echip:not([hidden])').length})""")])
+            assert got["ev"] is None and got["sec"] is True and got["strips"] == 0 and got["lanes"] == 0, run
 
     def test_a_1d_monitor_moves_its_cursor_to_the_event(self, server, chrome):
         got = flow(chrome, [("go", url(server, ONE_D)), ("until", DRAWN), ("run", "plotApp.selectEvent(2)"),
-                            ("until", """(() => { const k = plotApp.s.cur, c = [...document.querySelectorAll('.ev-mark')]; if (!c.length) return null;
+                            ("until", """(() => { const k = plotApp.s.cur, c = [...document.querySelectorAll('.ev-echip:not([hidden])')]; if (!c.length) return null;
                               const X = [...plotApp.data.byId.values()][0], x = plotApp.data.arrays[X.x];
                               return {oneD: plotApp.run.one_d && !plotApp.run.two_d, near: Math.abs(x[k] - plotApp.ev.rows[2].t) <= 0.02, mark: c[0].textContent.startsWith('t ')}; })()""")])
         assert got == {"oneD": True, "near": True, "mark": True}
@@ -416,3 +479,6 @@ class TestPage:
         got = flow(chrome, [("go", f"{server['base']}/#root={server['rid']}&day=2026-12-04&sel={urllib.parse.quote(EV)}"),
                             ("until", "document.querySelector('.kv-events')?.innerText || null")])
         assert got.replace("\n", " ").replace("\t", " ") == "events 262 · Vgt, RF, Vsd, B"
+        grid = flow(chrome, [("go", f"{server['base']}/#root={server['rid']}&day=2026-12-04&sel={urllib.parse.quote(EV)}"),
+                             ("until", "document.querySelector('.kv-events') ? document.querySelector('.insp').innerText : null")])
+        assert "with events" not in grid                         # follow-up 6: only the events row says it

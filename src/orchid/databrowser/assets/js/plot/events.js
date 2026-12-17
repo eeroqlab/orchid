@@ -18,15 +18,25 @@ const OFF_DOT = '#B4B4AF';
 
 // ── pure helpers ─────────────────────────────────────────────────────
 
+// After the free Okabe–Ito colours: ink, then grey (every further parameter grey too). Colours never repeat
+// otherwise (events follow-up 2).
+export const EXTRA = ['#181817', '#8E8E88'];
+const HEX = /^#[0-9A-Fa-f]{6}$/;
+
 // E1: one colour per parameter (in order of first appearance) from the Okabe–Ito list with the run's readout-slot
-// colours last, skipping colours a plotted line uses; the list repeats when there are more parameters than colours.
-// With current (blue) and phase (amber) plotted in a run of three readouts: sky, green, vermilion, pink.
-export function paramColours(names, plotted, slots) {
+// colours last, skipping colours a plotted line uses and colours already given; then ink, then grey. `saved`
+// (workspace.json's events.colors) keeps each parameter's colour from its first appearance: those stay as they are,
+// and only a parameter without one gets a new colour. With current (blue) and phase (amber) plotted in a run of
+// three readouts: sky, green, vermilion, pink.
+export function paramColours(names, plotted, slots, saved = {}) {
   const slot = new Set(slots), used = new Set(plotted);
   const order = [...OKABE.filter(c => !slot.has(c)), ...OKABE.filter(c => slot.has(c))];
-  const free = order.filter(c => !used.has(c));
-  const list = free.length ? free : order;
-  return Object.fromEntries(names.map((n, i) => [n, list[i % list.length]]));
+  const out = {};
+  for (const n of names) if (HEX.test(saved?.[n] || '')) out[n] = saved[n].toUpperCase();
+  const taken = new Set(Object.values(out));
+  const free = [...order.filter(c => !used.has(c) && !taken.has(c)), ...EXTRA.filter(c => !taken.has(c))];
+  for (const n of names) if (!out[n]) out[n] = free.shift() || EXTRA.at(-1);
+  return Object.fromEntries(names.map(n => [n, out[n]]));
 }
 
 // The line colours on the page: each line's (and multi-line's) colour and every pin's.
@@ -123,25 +133,30 @@ export const isTimePlot = p => !!p && !p.index && p.x === 'time';
 // ── page state ───────────────────────────────────────────────────────
 
 // The Events part of the page state (URL and workspace.json): the selected event (its index in the run's list),
-// List or State, the parameters switched off and the lanes on or off. Anything else is put right.
+// List or State, the parameters switched off, the lanes on or off and each parameter's colour. Anything else is
+// put right.
 export function evStateIn(v, ev) {
   const o = v && typeof v === 'object' ? v : {};
   const names = new Set((ev?.params || []).map(p => p.name));
   const n = ev?.list.length || 0;
+  const cols = o.colors && typeof o.colors === 'object' ? o.colors : {};
   return {
     sel: Number.isInteger(o.sel) && o.sel >= 0 && o.sel < n ? o.sel : null,
     view: o.view === 'state' ? 'state' : 'list',
     off: Array.isArray(o.off) ? [...new Set(o.off.filter(x => names.has(x)))] : [],
     lanes: o.lanes !== false,
+    colors: Object.fromEntries(Object.entries(cols).filter(([k, c]) => names.has(k) && HEX.test(c || '')).map(([k, c]) => [k, c.toUpperCase()])),
   };
 }
 
-// Set up once when the page opens: rows, parameters by name and their colours (E1: kept while the page is open).
+// Set up once when the page opens: rows, parameters by name and their colours (E1: kept while the page is open;
+// saved with the workspace, so they stay between visits).
 export function initEvents(app) {
   const ev = app.run.events;
   if (!ev || !ev.list?.length) { app.ev = null; return; }
   const slots = [...new Set((app.run.quantities || []).map(q => q.color).filter(Boolean))];
-  const colours = paramColours(ev.params.map(p => p.name), plottedColours(app.cat, app.s.plots), slots);
+  const colours = paramColours(ev.params.map(p => p.name), plottedColours(app.cat, app.s.plots), slots, app.s.ev?.colors);
+  if (app.s.ev) app.s.ev.colors = colours;
   const byName = new Map(ev.params.map(p => [p.name, { ...p, color: colours[p.name] }]));
   app.ev = { list: ev.list, end: ev.end ?? ev.list.at(-1).t, params: [...byName.values()], byName, rows: eventRows(ev.list) };
 }
@@ -165,28 +180,20 @@ export function drawStrip(center, c, p) {
     if (off.has(r.param) || r.t < r0 || r.t > r1 || r === sel) continue;
     ticks += `<rect x="${(xa.l2p(r.t) - 0.75).toFixed(2)}" y="3" width="1.5" height="8" fill="${app.ev.byName.get(r.param).color}"/>`;
   }
-  let line = '', chip = '';
+  let line = '';
   if (sel && sel.t >= r0 && sel.t <= r1) {
     const x = xa.l2p(sel.t), col = app.ev.byName.get(sel.param).color;
     ticks += `<rect x="${(x - 3).toFixed(2)}" y="0" width="6" height="14" fill="#FBFBFA"/><rect x="${(x - 1.5).toFixed(2)}" y="0" width="3" height="14" fill="${col}"/>`;
     line = `<div class="ev-line" style="left:${L + x}px;top:${T}px;height:${H}px;background:${col}"></div>`;
-    if (c.kind === 'heat') chip = `<div class="chip-x ev-mark mono" style="left:${L + Math.max(0, Math.min(W, x))}px;top:${T + H - 26}px">${chipHtml(app, sel)}</div>`;
   }
   c.ev.innerHTML = `<div class="ev-strip" style="left:${L}px;top:${T - STRIP_SPACE}px;width:${W}px" data-l="${L}">` +
-    `<svg width="${W}" height="${STRIP_H}" viewBox="0 0 ${W} ${STRIP_H}" aria-hidden="true">${ticks}</svg><div class="ev-tip mono" hidden></div></div>${line}${chip}`;
+    `<svg width="${W}" height="${STRIP_H}" viewBox="0 0 ${W} ${STRIP_H}" aria-hidden="true">${ticks}</svg><div class="ev-tip mono" hidden></div></div>${line}`;
 }
 
 // The event chip: `● t 5.01 s · Vgt −0.5 → 0.25 V`.
 export function chipHtml(app, row) {
   const p = app.ev.byName.get(row.param);
   return `<i style="background:${p.color}"></i>t ${esc(eventText(row, p))}`;
-}
-
-// On a line plot whose chips sit at the selected event's point: the event chip in place of the x chip.
-export function evChipAt(app, c, p, k) {
-  const sel = selectedRow(app);
-  if (!sel || !isTimePlot(p) || !c.X || k === null || k === undefined) return null;
-  return nearestK(c.X, sel.t) === k ? chipHtml(app, sel) : null;
 }
 
 // The point of a time line plot nearest the selected event, or null.
@@ -237,22 +244,24 @@ export function wireStrip(center, c) {
 
 // ── state lanes under the plots (E3) ─────────────────────────────────
 
-// The lanes' time axis: the time plot in the grid nearest above them (the lowest; the widest of a row).
-function laneRef(center) {
-  const app = center.app;
+// Follow-up 5: the lanes and the event chip hang from the lowest plot against time (a line or a time heatmap),
+// the host: the lanes sit between its data and its time axis (its tick labels moved down to make room), the event
+// chip under that axis. The host is the last time plot below the grid, else the grid's time plot whose last row is
+// lowest (the widest, then the later one, on a tie); on a narrow page, the last time plot.
+export function laneHost(app, slots, narrow) {
   let best = null;
-  for (const c of center.cards.values()) {
-    const p = app.s.plots[c.i];
-    if (!isTimePlot(p) || !c.drawn || c.card.classList.contains('extra') || !c.gd._fullLayout?.xaxis) continue;
-    const r = c.area.getBoundingClientRect();
-    if (!best || r.bottom > best.r.bottom + 1 || (Math.abs(r.bottom - best.r.bottom) <= 1 && r.width > best.r.width)) best = { c, r };
-  }
-  return best?.c || null;
+  app.s.plots.forEach((p, i) => {
+    if (!isTimePlot(p)) return;
+    const below = narrow || i >= slots.length;
+    const [, row, cs, rs] = below ? [0, 1e6 + i, 1, 1] : slots[i];
+    const key = [row + rs, cs, i];
+    if (!best || key[0] > best.key[0] || (key[0] === best.key[0] && (key[1] > best.key[1] || (key[1] === best.key[1] && key[2] > best.key[2])))) best = { i, key };
+  });
+  return best ? app.s.plots[best.i].id : null;
 }
 
-export function lanesShown(app, center) {
-  if (!app.ev || !app.s.ev.lanes || !shownParams(app).length) return false;
-  return app.s.plots.some((p, i) => isTimePlot(p) && center.inGrid(i));
+export function lanesShown(app) {
+  return !!(app.ev && app.s.ev.lanes && shownParams(app).length && app.s.plots.some(isTimePlot));
 }
 
 export function lanesHeight(app) {
@@ -260,20 +269,36 @@ export function lanesHeight(app) {
   return n ? n * LANE_H + (n - 1) * LANE_GAP : 0;
 }
 
+export const LANES_GAP = 10;                      // between the host's data and its first lane, and under its last
+export const CHIP_SPACE = 32;                     // under the host's time axis, for the event chip
+
+// The room the host plot keeps under its data: the lanes (above the time axis) and the event chip (below it).
+export function hostRoom(app) {
+  if (!app.ev) return { lanes: 0, chip: 0 };
+  return { lanes: lanesShown(app) ? lanesHeight(app) + 2 * LANES_GAP : 0, chip: CHIP_SPACE };
+}
+
 export function drawLanes(center) {
-  const app = center.app, el = center.lanes;
-  const show = lanesShown(app, center);
+  const app = center.app, el = center.lanes, chipEl = center.evChip;
+  const ref = center.host ? center.cards.get(center.host) : null;
+  const ok = ref && ref.drawn && ref.gd._fullLayout?.xaxis && ref.gd._fullLayout?.yaxis;
+  if (ok && el.parentElement !== ref.area) ref.area.append(el, chipEl);
+  const show = !!ok && lanesShown(app);
   el.hidden = !show;
+  const sel = selectedRow(app);
+  chipEl.hidden = !ok || !sel;
+  if (ok && sel) {
+    const xa = ref.gd._fullLayout.xaxis;
+    chipEl.style.left = `${xa._offset}px`;
+    chipEl.innerHTML = chipHtml(app, sel);
+  }
   if (!show) { el.innerHTML = ''; return; }
+  const xa = ref.gd._fullLayout.xaxis, ya = ref.gd._fullLayout.yaxis;
+  el.style.top = `${ya._offset + ya._length + LANES_GAP}px`;
   el.style.height = `${lanesHeight(app)}px`;
-  const ref = laneRef(center);
-  if (!ref) { el.innerHTML = ''; return; }
-  const xa = ref.gd._fullLayout.xaxis;
-  const box = el.getBoundingClientRect(), a = ref.area.getBoundingClientRect();
-  const L = a.left - box.left + xa._offset, W = xa._length;
+  const L = xa._offset, W = xa._length;
   const r0 = Math.min(...xa.range), r1 = Math.max(...xa.range);
   const px = t => xa.l2p(Math.max(r0, Math.min(r1, t)));
-  const sel = selectedRow(app);
   el.innerHTML = shownParams(app).map((p, n) => {
     const segs = segments(app.ev.list, p.name, app.ev.end).filter(s => s.t1 >= r0 && s.t0 <= r1);
     let body = '', text = '', right = '';
@@ -305,8 +330,16 @@ export function drawLanes(center) {
     return `<div class="ev-lane" style="top:${n * (LANE_H + LANE_GAP)}px">` +
       `<span class="ev-lane-name mono" style="right:calc(100% - ${L - 8}px);color:${p.color}">${esc(p.name)}</span>` +
       `<div class="ev-lane-box" style="left:${L}px;width:${W}px"><svg width="${W}" height="${LANE_H}" viewBox="0 0 ${W} ${LANE_H}" aria-hidden="true">${body}</svg>${text}` +
-      `${right ? `<span class="ev-lane-range mono">${right}</span>` : ''}</div></div>`;
+      `${right ? `<span class="ev-lane-range mono"${unitTip(p) ? ` title="${esc(unitTip(p))}"` : ''}>${right}</span>` : ''}</div></div>`;
   }).join('');
+}
+
+// Follow-up 7: where a lane's unit came from, as its range text's tooltip.
+export function unitTip(p) {
+  if (!p.unit || !p.unit_from) return '';
+  if (p.unit_from === 'event') return 'unit from the events';
+  if (p.unit_from === 'run') return 'unit from this run';
+  return `unit from ${p.unit_from}`;
 }
 
 // ── export (PNG, SVG): the strips and lanes as drawn ─────────────────

@@ -37,10 +37,13 @@ window.plotApp = app;                     // for inspection in the browser's con
 
 // ── state ────────────────────────────────────────────────────────────
 
+// A run with events opens with Measurements folded, so the Events list has the panel (follow-up 4).
+const hasEvents = () => !!app.run?.events?.list?.length;
+
 function fresh() {
   const plots = defaults(app.run);
   const layout = app.run.two_d && plots.length === 3 ? 'over2' : plots.length === 1 ? 'single' : 'stack2';
-  return { plots, sel: 0, raw: true, hover: true, outline: true, meas: true, layout, cur: null, zoom: {}, yzoom: {}, ev: evStateIn(null, app.run.events) };
+  return { plots, sel: 0, raw: true, hover: true, outline: true, meas: !hasEvents(), layout, cur: null, zoom: {}, yzoom: {}, ev: evStateIn(null, app.run.events) };
 }
 
 const isOk = () => app.run.one_d || app.run.two_d;
@@ -259,7 +262,7 @@ function fromWorkspace(ws) {
   const flag = (v, d) => (typeof v === 'boolean' ? v : d);
   ownSteps(plots, ws.version < 3 ? ws.stacks : null);
   return { ...base, plots: plots.length || !isOk() ? plots : base.plots, layout: layoutById(ws.layout).id,
-    hover: flag(ws.hover, true), outline: flag(ws.outline, true), raw: flag(ws.raw, true), meas: flag(ws.meas, true), ev: evStateIn(ws.events, app.run.events),
+    hover: flag(ws.hover, true), outline: flag(ws.outline, true), raw: flag(ws.raw, true), meas: flag(ws.meas, !hasEvents()), ev: evStateIn(ws.events, app.run.events),
     sel: Math.min(Math.max(0, ws.sel | 0), Math.max(0, (plots.length || base.plots.length) - 1)) };
 }
 

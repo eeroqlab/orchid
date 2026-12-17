@@ -25,8 +25,8 @@ function dimChip(d) {
 function axisRows(run, detail) {
   if (run.kind === 'monitor') {
     const n = detail?.count ?? run.count;
-    const ev = run.events ? `<span class="muted">with events${detail?.event_count != null ? ` (${detail.event_count})` : ''}</span>` : '';
-    return `<div class="kv"><span class="k mono">time</span><span class="v mono">${n ?? '—'} samples · ${duration(run.dur)} ${ev}</span></div>`;
+    // the events (count and parameters) are the Run section's events row, not here (follow-up 6)
+    return `<div class="kv"><span class="k mono">time</span><span class="v mono">${n ?? '—'} samples · ${duration(run.dur)}</span></div>`;
   }
   return run.axes.map((a, i) => `<div class="kv axis"><span class="k mono">axis ${i}</span><span class="v">` +
     a.ctrls.map(c => `<span class="mono">${esc(c.name)} ${range(c.min, c.max, c.unit)}</span>`).join('') +

@@ -821,12 +821,16 @@ h1, h2, p { margin: 0; }
 .ev-tip { position: absolute; bottom: 19px; transform: translateX(-50%); height: 22px; padding: 0 8px; border-radius: 6px; line-height: 22px; font-size: 11px; white-space: nowrap;
   background: var(--text); color: #fff; pointer-events: none; z-index: 5; }
 .ev-tip[hidden] { display: none; }
-/* E5: the selected event's line through the plot, and its chip by the time axis */
+/* E5: the selected event's line through the plot (under the value chips: .pc-ev comes before .pc-layer), and the
+   one event chip, under the lowest time plot's time axis (follow-up 1) */
 .ev-line { position: absolute; width: 2px; margin-left: -1px; pointer-events: none; }
-.chip-x.ev-mark i { width: 7px; height: 7px; border-radius: 50%; box-shadow: 0 0 0 1.5px rgba(255,255,255,.85); flex: none; }
-.pc-ev .chip-x.ev-mark { bottom: auto; }
-/* E3: state lanes under the time plots, on their time axis; the name in the plot's left margin */
-.ct-lanes { position: relative; flex: none; }
+.ev-echip { position: absolute; bottom: 4px; display: inline-flex; align-items: center; gap: 8px; height: 26px; padding: 0 10px; border-radius: 7px;
+  background: var(--text); color: #fff; font-size: 12px; white-space: nowrap; pointer-events: none; }
+.ev-echip i { width: 8px; height: 8px; border-radius: 50%; box-shadow: 0 0 0 1.5px rgba(255,255,255,.85); flex: none; }
+.ev-echip[hidden] { display: none; }
+/* E3: state lanes inside the lowest time plot, between its data and its time axis (follow-up 5); the name in the
+   plot's left margin */
+.ct-lanes { position: absolute; left: 0; right: 0; pointer-events: none; }
 .ct-lanes[hidden] { display: none; }
 .ev-lane { position: absolute; left: 0; right: 0; height: 26px; }
 .ev-lane-name { position: absolute; top: 0; line-height: 26px; font-size: 12px; font-weight: 500; white-space: nowrap; }
@@ -834,10 +838,10 @@ h1, h2, p { margin: 0; }
 .ev-lane-box::after { content: ''; position: absolute; inset: 0; border-radius: 5px; box-shadow: inset 0 0 0 1px rgba(24,24,23,.10); pointer-events: none; }
 .ev-lane-box svg { position: absolute; left: 0; top: 0; display: block; }
 .ev-seg { position: absolute; top: 0; height: 26px; padding: 0 5px; line-height: 26px; font-size: 11px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ev-lane-range { position: absolute; right: 6px; top: 6px; height: 14px; padding: 0 3px; border-radius: 3px; line-height: 14px; font-size: 10px; color: var(--muted); background: rgba(251,251,250,.88); }
+.ev-lane-range { position: absolute; right: 6px; top: 6px; pointer-events: auto; cursor: default; height: 14px; padding: 0 3px; border-radius: 3px; line-height: 14px; font-size: 10px; color: var(--muted); background: rgba(251,251,250,.88); }
 
 /* E4: the Events section, last in the right panel; its list fills the rest of the panel */
-.rt-ev-sec { flex: 1 0 auto; min-height: 380px; display: flex; flex-direction: column; }
+.rt-ev-sec { flex: 1 0 auto; display: flex; flex-direction: column; }
 .rt-ev-sec[hidden] { display: none; }
 .rt-ev { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .ev-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
@@ -850,7 +854,7 @@ h1, h2, p { margin: 0; }
   color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .ev-track { height: 34px; margin-bottom: 10px; }
 .ev-track .pf-seg { font-size: 12px; font-weight: 500; }
-.ev-list { position: relative; flex: 1 1 0; min-height: 220px; overflow: auto; border-radius: 10px; background: var(--card); box-shadow: var(--raised); }
+.ev-list { position: relative; flex: 1 1 0; min-height: 320px; overflow: auto; border-radius: 10px; background: var(--card); box-shadow: var(--raised); }
 .ev-list:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ev-lhead, .ev-row { display: grid; grid-template-columns: 44px 44px 1fr 14px 56px 22px; column-gap: 4px; align-items: center; padding: 0 10px; }
 .ev-lhead, .ev-shead { position: sticky; top: 0; z-index: 2; height: 28px; font-size: 11px; color: var(--muted); background: var(--card); box-shadow: 0 1px 0 var(--hairline); }
@@ -880,5 +884,11 @@ h1, h2, p { margin: 0; }
 .ev-shead .ev-sc { overflow: visible; }
 .ev-state .ev-t { position: sticky; left: 0; z-index: 1; background: var(--card); align-self: stretch; display: flex; align-items: center; }
 .ev-state .ev-shead .ev-t { background: var(--card); }
-.ev-state .ev-srow.sel .ev-t { background: #FAEDE8; }
+/* The sticky time cell keeps the card colour (it hides the columns scrolling under it); the hover and selected tints
+   are one overlay over the whole row, so the time cell is tinted too and its edges line up with the row's. */
+.ev-state .ev-srow:hover, .ev-state .ev-srow.sel { background: none; }
+.ev-state .ev-srow::after { content: ''; position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.ev-state .ev-srow:hover::after { background: rgba(24,24,23,.035); }
+.ev-state .ev-srow.sel::after { background: var(--sel-row); }
+.ev-state .ev-srow > .selbar { z-index: 3; }
 .ev-foot { margin: 8px 0 0; font-size: 12px; }

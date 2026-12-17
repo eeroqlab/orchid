@@ -1145,3 +1145,15 @@ Layouts saved before are translated when loaded.
     inspector has an `events  262 · Vgt, RF, Vsd, B` row. src/orchid/databrowser/events.py (new), app.py,
     index.py, plotdata.py, plot2d.py, assets/js/plot/events.js (new), center.js, main.js, right.js,
     assets/js/inspector.js, databrowser.css, tests/test_databrowser_events.py (new), docs/orchid.md.
+88. Data Viewer Plot, events follow-up: the event chip shows once, under the time axis of the lowest time plot, and
+    every plot keeps its normal x chip. The state lanes sit after all time plots (lines and time maps): inside the
+    lowest one, between its data and its time axis (its tick labels moved down, the plot taller by as much), as on the
+    Design board. Parameter colours never repeat: after the free Okabe–Ito colours come ink #181817, then #8E8E88.
+    Each parameter's colour is fixed at first appearance and saved in workspace.json (events.colors). The value chips
+    are drawn over the selected event's line, and the 2D page shows them at a saved event after a reload. On a run
+    with events, Measurements starts folded and the event list is at least 320 px tall. The Browse inspector's Grid
+    row drops "with events (262)". A lane's range text has a tooltip saying where the unit came from ("unit from
+    2026-12-04/bluefors/0001"). In the State view the hover and selected tints cover the sticky time cell too, as
+    one overlay over the row, so the time cell no longer stays white on hover or sits a pixel off when selected.
+    assets/js/plot/events.js, center.js, main.js, assets/js/inspector.js,
+    databrowser.css, tests/test_databrowser_events.py, docs/orchid.md.

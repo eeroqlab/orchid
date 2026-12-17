@@ -5,7 +5,7 @@
 import { esc } from '../format.js';
 import { icons } from '../icons.js';
 import { openMenu } from '../menu.js';
-import { STRIP_SPACE, drawLanes, drawStrip, evChipAt, evPoint, eventsCsv, exportSvg, isTimePlot, lanesHeight, lanesShown, wireStrip } from './events.js';
+import { STRIP_SPACE, drawLanes, drawStrip, evPoint, eventsCsv, exportSvg, hostRoom, isTimePlot, laneHost, wireStrip } from './events.js';
 import { drawTicks, laneHtml, wireLanes } from './lane.js';
 import { MAP_MARGIN, barHtml, edges, mapOverlay, paintMap, placeStepsChip, wireMap } from './map.js';
 import { MAX_LINES, RAW, atIndex, lineRows, colorOf, colourScale, dimOf, drawMode, fmtNum, gradient, hiddenOf, isAxis, lineStops, mapFor, mapsOf, nearestIndex, partsOf,
@@ -47,13 +47,16 @@ export class Center {
     this.el = el; this.app = app;
     this.cards = new Map();                    // plot id -> {card, gd, layer, title}
     this.guard = false;
-    el.innerHTML = `<div class="pane-body ct"><div class="ct-head"></div><p class="note ct-skipped" hidden></p><div class="ct-grid"></div><div class="ct-lanes" hidden></div><div class="ct-extra"></div><div class="ct-note" hidden></div>
+    el.innerHTML = `<div class="pane-body ct"><div class="ct-head"></div><p class="note ct-skipped" hidden></p><div class="ct-grid"></div><div class="ct-extra"></div><div class="ct-note" hidden></div>
       <p class="note ct-foot"></p></div>`;
     this.head = el.querySelector('.ct-head');
     this.skipped = el.querySelector('.ct-skipped');
     this.grid = el.querySelector('.ct-grid');
     this.extra = el.querySelector('.ct-extra');
-    this.lanes = el.querySelector('.ct-lanes');
+    // The state lanes and the event chip (events E3, E5): moved into the lowest time plot, the host (follow-up 1, 5).
+    this.lanes = Object.assign(document.createElement('div'), { className: 'ct-lanes', hidden: true });
+    this.evChip = Object.assign(document.createElement('div'), { className: 'ev-echip mono', hidden: true });
+    this.host = null; this.roomKey = '';
     this.note = el.querySelector('.ct-note');
     this.foot = el.querySelector('.ct-foot');
     this.head.addEventListener('click', e => this.headClick(e));
@@ -151,7 +154,7 @@ export class Center {
     const card = document.createElement('div');
     card.className = 'pc';
     card.setAttribute('role', 'group');
-    card.innerHTML = `<div class="pc-title"></div><div class="pc-area"><div class="pc-bg" hidden></div><canvas class="pc-map" hidden></canvas><div class="pc-plot"></div><div class="pc-frame" hidden></div><div class="pc-layer"></div><div class="pc-ev"></div><div class="pc-cbar" hidden>${barHtml()}</div></div><div class="pc-lanes" hidden></div>`;
+    card.innerHTML = `<div class="pc-title"></div><div class="pc-area"><div class="pc-bg" hidden></div><canvas class="pc-map" hidden></canvas><div class="pc-plot"></div><div class="pc-frame" hidden></div><div class="pc-ev"></div><div class="pc-layer"></div><div class="pc-cbar" hidden>${barHtml()}</div></div><div class="pc-lanes" hidden></div>`;
     const c = { card, title: card.querySelector('.pc-title'), area: card.querySelector('.pc-area'), gd: card.querySelector('.pc-plot'), layer: card.querySelector('.pc-layer'),
       bg: card.querySelector('.pc-bg'), frame: card.querySelector('.pc-frame'), canvas: card.querySelector('.pc-map'), cbar: card.querySelector('.pc-cbar'),
       lanes: card.querySelector('.pc-lanes'), ev: card.querySelector('.pc-ev'), id: p.id, drawn: false, kind: p.type === 'heat' ? 'heat' : 'line', hk: null };
@@ -228,8 +231,7 @@ export class Center {
       this.grid.append(cell);
     }
     this.extra.hidden = !this.extra.children.length;
-    this.lanes.hidden = !lanesShown(this.app, this);
-    if (!this.lanes.hidden) this.lanes.style.height = `${lanesHeight(this.app)}px`;
+    this.placeRoom(narrow ? [] : l.slots, narrow);
     this.fitHeight();
     this.lanesSoon();
     requestAnimationFrame(() => this.resizeAll());
@@ -247,19 +249,66 @@ export class Center {
     this.lanesFrame = requestAnimationFrame(() => { this.lanesFrame = 0; drawLanes(this); });
   }
 
-  // A time plot gets room above its data for the event strip (E2).
+  // A time plot gets room above its data for the event strip (E2); the host, under its data for the lanes (above its
+  // time axis, whose tick labels move down by as much) and under its axis for the event chip.
   topped(M, p) {
-    return this.app.ev && isTimePlot(p) ? { ...M, t: M.t + STRIP_SPACE } : M;
+    if (!this.app.ev || !isTimePlot(p)) return M;
+    const out = { ...M, t: M.t + STRIP_SPACE };
+    if (p.id === this.host) { const r = hostRoom(this.app); out.b = M.b + r.lanes + r.chip; }
+    return out;
+  }
+
+  // The host's x axis: its tick labels (and title, which follows them) below the lanes.
+  xRoom(p) {
+    return { ticklabelstandoff: p.id === this.host ? hostRoom(this.app).lanes : 0 };
+  }
+
+  // Which plot hosts the lanes, and how much room it keeps; a plot that stops or starts hosting is laid out again.
+  placeRoom(slots, narrow) {
+    const app = this.app;
+    const host = app.ev ? laneHost(app, slots, narrow) : null;
+    const r = hostRoom(app), key = `${host}|${r.lanes}|${r.chip}`;
+    const was = this.host;
+    this.host = host;
+    if (key === this.roomKey) return;
+    this.roomKey = key;
+    for (const id of new Set([was, host])) {
+      const c = id ? this.cards.get(id) : null;
+      if (!c?.drawn || !window.Plotly) continue;
+      const b = (c.baseB ?? c.gd._fullLayout.margin.b) + (id === host ? r.lanes + r.chip : 0);
+      this.guard = true;
+      window.Plotly.relayout(c.gd, { 'margin.b': b, 'xaxis.ticklabelstandoff': id === host ? r.lanes : 0 });
+      this.guard = false;
+    }
   }
 
   // The layout fills the pane's height, less the header and the footer note (P9); extra plots go below it.
+  // The plot hosting the lanes and the event chip is taller by their room: its grid row (the others share what is
+  // left), or its own height below the grid (follow-up 5).
   fitHeight() {
-    if (this.narrow || !(this.app.run?.one_d || this.app.run?.two_d)) { this.grid.style.height = ''; return; }
+    const { s } = this.app;
+    const r = hostRoom(this.app), extra = r.lanes + r.chip;
+    const hostCard = this.host ? this.cards.get(this.host) : null;
+    for (const c of this.cards.values()) c.card.style.height = c.card.classList.contains('extra') && c === hostCard ? `${240 + extra}px` : '';
+    if (!(this.app.run?.one_d || this.app.run?.two_d) || !s) { this.grid.style.height = ''; return; }
+    const l = layoutById(s.layout);
+    const inHost = hostCard && !hostCard.card.classList.contains('extra') ? s.plots.findIndex(p => p.id === this.host) : -1;
+    if (this.narrow) {
+      const n = s.plots.length;
+      this.grid.style.gridTemplateRows = inHost >= 0 ? Array.from({ length: n }, (_, k) => `${300 + (k === inHost ? extra : 0)}px`).join(' ') : '';
+      this.grid.style.height = '';
+      return;
+    }
     const body = this.grid.parentElement, cs = getComputedStyle(body), gap = parseFloat(cs.rowGap) || 14;
-    const lanes = lanesShown(this.app, this) ? lanesHeight(this.app) + gap : 0;
     const avail = body.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - this.head.offsetHeight - this.foot.offsetHeight - 2 * gap
-      - (this.skipped.hidden ? 0 : this.skipped.offsetHeight + gap) - lanes;
-    this.grid.style.height = `${Math.max(320, Math.floor(avail))}px`;
+      - (this.skipped.hidden ? 0 : this.skipped.offsetHeight + gap);
+    const H = Math.max(320 + (inHost >= 0 ? extra : 0), Math.floor(avail));
+    this.grid.style.height = `${H}px`;
+    if (inHost < 0) { this.grid.style.gridTemplateRows = `repeat(${l.rows}, minmax(0, 1fr))`; return; }
+    const [, row, , rs] = l.slots[inHost], last = row + rs - 1;
+    const rowGap = parseFloat(getComputedStyle(this.grid).rowGap) || 0;
+    const each = (H - (l.rows - 1) * rowGap - extra) / l.rows;
+    this.grid.style.gridTemplateRows = Array.from({ length: l.rows }, (_, k) => `${Math.max(0, each + (k + 1 === last ? extra : 0)).toFixed(1)}px`).join(' ');
   }
 
   resizeAll() {
@@ -277,10 +326,11 @@ export class Center {
     const xr = s.zoom[p.x] || [ex.lo, ex.hi], yr = s.yzoom[p.id] || [ey.lo, ey.hi];
     const cat = this.app.cat;
     const M = this.topped(MAP_MARGIN, p), sp = this.stackFirst(c, p.x, p.y, M, xr, yr);
+    c.baseB = MAP_MARGIN.b;
     const axis = (name, unit, r, d, ticks) => ({ title: { text: titleOf(cat, d, name, unit), font: AXIS_FONT, standoff: 8 }, showgrid: false, zeroline: false,
       showline: false, ticks: '', tickfont: TICK_FONT, automargin: false, range: r, autorange: false, ...ticks });
     const layout = { margin: M, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', font: AXIS_FONT, showlegend: false, hovermode: false,
-      dragmode: 'zoom', xaxis: axis(e.x_label, e.x_unit, xr, p.x, sp.x), yaxis: axis(e.y_label, e.y_unit, yr, p.y, sp.y), shapes: sp.shapes };
+      dragmode: 'zoom', xaxis: { ...axis(e.x_label, e.x_unit, xr, p.x, sp.x), ...this.xRoom(p) }, yaxis: axis(e.y_label, e.y_unit, yr, p.y, sp.y), shapes: sp.shapes };
     const trace = { type: 'scatter', x: [ex.lo, ex.hi], y: [ey.lo, ey.hi], mode: 'markers', marker: { opacity: 0 }, hoverinfo: 'skip' };
     this.guard = true;
     window.Plotly.react(c.gd, [trace], layout, { displayModeBar: false, doubleClick: false, responsive: true, scrollZoom: false, showTips: false });
@@ -417,11 +467,12 @@ export class Center {
       if (!xr && p.index) xr = [0, Math.max(1, X.length - 1)];
       const yr = s.yzoom[p.id] || (e.type === 'cut' ? (s.raw && e.has_steps && !e.unit_changed ? e.y_range_raw : e.y_range) : e.y_range) || null;
       const M = this.topped({ l: 64, r: 12, t: 8, b: 42 }, p), sp = this.stackFirst(c, p.x, null, M, xr, null);
+      c.baseB = 42;
       const layout = {
         margin: M, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', font: AXIS_FONT,
         showlegend: false, hovermode: false, dragmode: 'zoom',
         xaxis: { title: { text: titleOf(cat, p.x, e.x_label, e.x_unit), font: AXIS_FONT, standoff: 8 }, gridcolor: GRID, zeroline: false, showline: false,
-          ticks: '', tickfont: TICK_FONT, automargin: false, ...(xr ? { range: xr, autorange: false } : { autorange: true }), ...sp.x },
+          ticks: '', tickfont: TICK_FONT, automargin: false, ...(xr ? { range: xr, autorange: false } : { autorange: true }), ...sp.x, ...this.xRoom(p) },
         yaxis: { title: { text: axisTitle(e.y_label, e.y_unit), font: AXIS_FONT, standoff: 8 }, gridcolor: GRID, zeroline: false, showline: false,
           ticks: '', tickfont: TICK_FONT, automargin: false, ...(yr ? { range: yr, autorange: false } : { autorange: true }) },
         shapes: sp.shapes,
@@ -461,11 +512,12 @@ export class Center {
     const xr = s.zoom[xKey(p)] || finiteRange(X);
     const per = dimOf(cat, p.per);
     const title = step ? `${axisTitle(e.y_label, e.y_unit)} · +${esc(fmtNum(step, 3))}${e.y_unit ? ` ${esc(e.y_unit)}` : ''} per ${esc(per?.name || p.per)} step` : axisTitle(e.y_label, e.y_unit);
+    c.baseB = 42;
     const layout = {
       margin: this.topped({ l: 64, r: 12, t: 8, b: 42 }, p), paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', font: AXIS_FONT,
       showlegend: false, hovermode: false, dragmode: 'zoom',
       xaxis: { title: { text: axisTitle(e.x_label, e.x_unit), font: AXIS_FONT, standoff: 8 }, gridcolor: GRID, zeroline: false, showline: false,
-        ticks: '', tickfont: TICK_FONT, automargin: false, ...(xr ? { range: xr, autorange: false } : { autorange: true }) },
+        ticks: '', tickfont: TICK_FONT, automargin: false, ...(xr ? { range: xr, autorange: false } : { autorange: true }), ...this.xRoom(p) },
       yaxis: { title: { text: title, font: AXIS_FONT, standoff: 8 }, gridcolor: GRID, zeroline: false, showline: false, showticklabels: !step,
         ticks: '', tickfont: TICK_FONT, automargin: false, ...(yr ? { range: yr, autorange: false } : { autorange: true }) },
     };
@@ -532,7 +584,7 @@ export class Center {
     // The hovered point: the 1D cursor; on a cut, the pointer over it, else the map cursor; on an independent plot,
     // the pointer over it.
     const cut = e.type === 'cut';
-    const k = !this.app.run.two_d ? s.cur : cut ? (c.hk ?? (this.app.mc.on ? this.app.mc.pos[p.x] : null)) : c.hk;
+    const k = !this.app.run.two_d ? s.cur : cut ? (c.hk ?? (this.app.mc.on ? this.app.mc.pos[p.x] : null)) : (c.hk ?? evPoint(this.app, c, p));   // a saved event: its point
     const xText = xv => (isStacked(cat, p.x) && Number.isInteger(xv) ? stackText(cat, p.x, xv) : `${e.x_label} ${fmtNum(xv)}${e.x_unit ? ` ${e.x_unit}` : ''}`);
     const row = c.rows && c.hrow !== null && c.hrow !== undefined ? c.rows.find(q => q.r === c.hrow) : null;
     if (c.rows && s.hover && row && k !== null && k !== undefined && k >= 0 && k < c.X.length) {
@@ -560,8 +612,7 @@ export class Center {
           const y = py(q.y[k]);
           if (x >= -4 && x <= W + 4 && y >= -4 && y <= H + 4) html += `<div class="cur-dot" style="left:${x}px;top:${y}px;background:${q.c}"></div>`;
         }
-        const xt = esc(xText(xv)), evc = evChipAt(this.app, c, p, k);
-        html += `<div class="chip-x mono${evc ? ' ev-mark' : ''}" style="left:${Math.max(0, Math.min(W, x))}px">${evc || xt}</div>`;
+        html += `<div class="chip-x mono" style="left:${Math.max(0, Math.min(W, x))}px">${esc(xText(xv))}</div>`;
       }
       const val = v => (Number.isFinite(v) ? `${fmtNum(v)}${e.y_unit ? ` ${esc(e.y_unit)}` : ''}` : '—');
       if (lines.length) html += `<div class="chip-v mono">${lines.map(q => `<span class="chip-part"><i style="background:${q.c}"></i>${val(q.y[k])}</span>`).join('')}</div>`;
