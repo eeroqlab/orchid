@@ -1157,3 +1157,14 @@ Layouts saved before are translated when loaded.
     one overlay over the row, so the time cell no longer stays white on hover or sits a pixel off when selected.
     assets/js/plot/events.js, center.js, main.js, assets/js/inspector.js,
     databrowser.css, tests/test_databrowser_events.py, docs/orchid.md.
+89. Data Viewer Plot (1D and 2D), right panel sections: a menu at the top of the right panel (the sunken track, the
+    open item raised with an orange icon and its name, the others icon only with the name as title and label) shows
+    one section at a time: Processing, Measurements, Pinned cuts (when the page has a map) and Events (when the run
+    has events.yaml). Tablist, tabs and tabpanels; ←/→, Home/End move between items, Enter or Space opens one. Each
+    section starts with its name and the selected plot on one line, and has the panel's full height. The open
+    section is remembered per run (URL and workspace.json, "panel"); one that doesn't apply opens Processing. The
+    page's first pin opens Pinned cuts; a click on an event strip's tick opens Events. The Measurements fold is gone
+    (always measured), and so is "Measurements starts folded on runs with events". Pinned cuts shows the selected
+    map's pins, or a note when there are none or another plot is selected. assets/js/plot/right.js, main.js,
+    events.js, plot.html, databrowser.css, tests/test_databrowser_right_panel.py, tests/test_databrowser_events.py,
+    docs/orchid.md.

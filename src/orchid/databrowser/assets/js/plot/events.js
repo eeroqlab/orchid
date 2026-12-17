@@ -238,7 +238,7 @@ export function wireStrip(center, c) {
   c.ev.addEventListener('pointerleave', e => { const t = e.target.closest?.('.ev-strip')?.querySelector('.ev-tip'); if (t) t.hidden = true; }, true);
   c.ev.addEventListener('click', e => {
     const h = hit(e);
-    if (h?.row) { e.stopPropagation(); app.selectEvent(h.row.i); }
+    if (h?.row) { e.stopPropagation(); app.openPanel('events'); app.selectEvent(h.row.i); }   // R3: a tick opens Events
   });
 }
 
@@ -391,7 +391,7 @@ export function sectionHtml(app) {
   const rows = shownRows(app);
   const body = s.view === 'state' ? stateHtml(app, rows) : listHtml(app, rows);
   const foot = `<p class="note ev-foot">${rows.length} of ${ev.list.length} event${ev.list.length === 1 ? '' : 's'}</p>`;
-  return `<header class="plot-head"><h2 class="plot-title" id="rt-ev">Events</h2></header>
+  return `<header class="rt-head"><h2 class="plot-title" id="rt-ev">Events</h2><p class="plot-sub"></p></header>
     <div class="ev-chips" role="group" aria-label="Parameters">${chips}</div>${lanes}${track}${body}${foot}`;
 }
 

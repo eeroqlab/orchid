@@ -1,4 +1,6 @@
-// Right pane (brief §6, polish-01 P11–P16): Processing (the selected plot's own steps), Measurements, Preview in Browse.
+// Right pane (brief §6, polish-01 P11–P16, right-panel-sections R1–R3): a section menu at the top and one section
+// below it: Processing (the selected plot's own steps), Measurements, Pinned cuts (a page with a map), Events (a run
+// with events.yaml).
 // The processing list is redrawn on structural changes only; while a slider is dragged only its card's summary
 // changes, so the drag keeps its pointer.
 
@@ -13,14 +15,40 @@ const STEP_GAP = 6;                        // px between step cards (.steps gap)
 
 const ORDER = ['smooth', 'background', 'derivative', 'normalize', 'offset_scale'];
 
+// R1: the sections, in menu order, with the board's icons (24 viewBox, stroke 1.7, round caps and joins).
+export const SECTIONS = [
+  { id: 'proc', name: 'Processing', d: 'M4 6h8M16 6h4M4 12h3M11 12h9M4 18h11M19 18h1M14 4v4M9 10v4M17 16v4' },
+  { id: 'meas', name: 'Measurements', d: 'M15 3.5l5.5 5.5L9 20.5 3.5 15zM6.5 12l2 2M9 9.5l1.5 1.5M11.5 7l2 2M14 4.5l1.5 1.5' },
+  { id: 'pins', name: 'Pinned cuts', d: 'M9 3h6M10 3l-.8 6.2L6 12.5V14h12v-1.5l-3.2-3.3L14 3M12 14v7' },
+  { id: 'events', name: 'Events', d: 'M6 21V4M6 4h10.5l-2.2 3.8 2.2 3.7H6M3 21h18' },
+];
+
+// The sections that apply: Pinned cuts only when the page has a map, Events only when the run has events.
+export function sectionsFor(app) {
+  return SECTIONS.map(x => x.id).filter(id => (id === 'pins' ? !!app.run?.two_d && app.s.plots.some(p => p.type === 'heat')
+    : id === 'events' ? !!app.ev : true));
+}
+
+// R3: the open section; a saved one that doesn't apply (no map, no events) falls back to Processing.
+export function panelOf(app) {
+  return sectionsFor(app).includes(app.s.panel) ? app.s.panel : 'proc';
+}
+
+const tabIcon = d => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+
 export class Right {
   constructor(el, app) {
     this.el = el; this.app = app;
+    const panel = (id, cls = '') => `<section class="rt-sec${cls}" role="tabpanel" id="rt-panel-${id}" aria-labelledby="rt-tab-${id}" data-sec="${id}" hidden>`;
     el.innerHTML = `<div class="pane-body rt">
-      <section class="rt-sec" aria-labelledby="rt-proc"><div class="rt-proc"></div></section>
-      <section class="rt-sec rt-pins-sec" aria-labelledby="rt-pins" hidden><div class="rt-pins"></div></section>
-      <section class="rt-sec" aria-labelledby="rt-meas"><div class="rt-meas"></div></section>
-      <section class="rt-sec rt-ev-sec" aria-labelledby="rt-ev" hidden><div class="rt-ev"></div></section></div>`;
+      <div class="rt-tabs" role="tablist" aria-label="Right panel sections"></div>
+      ${panel('proc')}<div class="rt-proc"></div></section>
+      ${panel('meas')}<div class="rt-meas"></div></section>
+      ${panel('pins', ' rt-pins-sec')}<div class="rt-pins"></div></section>
+      ${panel('events', ' rt-ev-sec')}<div class="rt-ev"></div></section></div>`;
+    this.tabs = el.querySelector('.rt-tabs');
+    this.tabKey = '';
+    this.wireTabs();
     this.proc = el.querySelector('.rt-proc');
     this.meas = el.querySelector('.rt-meas');
     this.pins = el.querySelector('.rt-pins');
@@ -36,7 +64,6 @@ export class Right {
       const b = e.target.closest('[data-act]');
       if (!b) return;
       if (b.dataset.act === 'copy-meas') this.app.copyMeasurements();
-      else if (b.dataset.act === 'meas-toggle') this.app.toggleMeasure();
       else if (b.dataset.act === 'find') this.app.setFind(b.dataset.find);
     });
   }
@@ -53,16 +80,59 @@ export class Right {
 
   // ── processing ─────────────────────────────────────────────────────
   render() {
+    this.show();
     this.renderProc();
     this.renderPins();
     this.renderMeasure();
     this.renderEvents();
   }
 
-  // ── events (E4): below Measurements, the list filling the rest of the panel ─────
+  // ── the section menu (R1) and the one section shown (R3) ─────────────
+  // The items are built when the set of sections changes; switching only moves the raised item, so its name grows in.
+  show() {
+    const app = this.app, ids = sectionsFor(app), open = panelOf(app);
+    app.s.panel = open;
+    const key = ids.join(',');
+    if (key !== this.tabKey) {
+      this.tabKey = key;
+      this.tabs.innerHTML = SECTIONS.filter(x => ids.includes(x.id)).map(x =>
+        `<button type="button" class="rt-tab" role="tab" id="rt-tab-${x.id}" aria-controls="rt-panel-${x.id}" data-sec="${x.id}" data-fid="tab:${x.id}" aria-label="${x.name}" title="${x.name}">` +
+        `${tabIcon(x.d)}<span class="rt-tab-name" aria-hidden="true">${x.name}</span></button>`).join('');
+    }
+    for (const b of this.tabs.children) {
+      const on = b.dataset.sec === open;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', String(on));
+      b.tabIndex = on ? 0 : -1;
+    }
+    for (const sec of this.el.querySelectorAll('.rt-sec')) sec.hidden = sec.dataset.sec !== open;
+  }
+
+  // ←/→ move between the items (the focus only), Home/End to the ends; Enter or Space opens one (a click).
+  wireTabs() {
+    this.tabs.addEventListener('click', e => {
+      const b = e.target.closest('.rt-tab');
+      if (b) this.app.openPanel(b.dataset.sec);
+    });
+    this.tabs.addEventListener('keydown', e => {
+      const items = [...this.tabs.children], i = items.indexOf(document.activeElement);
+      if (i < 0) return;
+      const j = e.key === 'ArrowRight' ? (i + 1) % items.length : e.key === 'ArrowLeft' ? (i - 1 + items.length) % items.length
+        : e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : null;
+      if (j === null) return;
+      e.preventDefault(); e.stopPropagation();
+      items.forEach((b, k) => { b.tabIndex = k === j ? 0 : -1; });
+      items[j].focus();
+    });
+    this.tabs.addEventListener('focusout', e => {
+      if (this.tabs.contains(e.relatedTarget)) return;
+      for (const b of this.tabs.children) b.tabIndex = b.classList.contains('on') ? 0 : -1;   // Tab comes back to the open one
+    });
+  }
+
+  // ── events (E4): the list filling the rest of the panel ─────
   renderEvents() {
     const app = this.app;
-    this.evSec.hidden = !app.ev;
     if (!app.ev) { this.ev.innerHTML = ''; return; }
     const was = this.ev.querySelector('.ev-list'), top = was?.scrollTop ?? 0, left = was?.scrollLeft ?? 0, focused = was && was.contains(document.activeElement);
     const view = app.s.ev.view;
@@ -280,21 +350,18 @@ export class Right {
   }
 
   // ── measurements ───────────────────────────────────────────────────
-  // Collapsible from its heading (R3; collapsed, the server doesn't measure); Auto / Peak / Dip per plot (R4); on a
-  // derivative, zero crossing and max slope (R5). Δ vs raw only when steps are on and the unit is unchanged.
+  // Auto / Peak / Dip per plot (R4); on a derivative, zero crossing and max slope (R5). Δ vs raw only when steps are
+  // on and the unit is unchanged. No fold since the section menu (right-panel-sections R2).
   renderMeasure() {
     const { data, run, s } = this.app;
     const p = this.plot();
     if (run.two_d && p) { this.renderMeasure2d(p); return; }
     const e = p && data?.byId.get(p.id);
-    const open = s.meas !== false;
-    const title = `<button type="button" class="meas-toggle" data-act="meas-toggle" data-fid="meas-toggle" aria-expanded="${open}" aria-controls="meas-body">` +
-      `<span class="chev${open ? '' : ' closed'}">${icons.chevDown}</span>Measurements</button>`;
+    const title = 'Measurements';
     const sub = p && run.one_d ? `Plot ${s.sel + 1} · ${describe(this.app.cat, p)}` : '';
     const copy = `<button type="button" class="key icon small" data-act="copy-meas" data-fid="copy-meas" title="Copy as tab-separated text" aria-label="Copy measurements">${icons.copy}</button>`;
     const ready = run.one_d && p && e?.ok && (e.measure || e.slope);
-    const head = secHead('rt-meas', title, sub, open && ready ? copy : '');
-    if (!open) { this.meas.innerHTML = head; return; }
+    const head = secHead('rt-meas', title, sub, ready ? copy : '');
     if (!run.one_d || !p) { this.meas.innerHTML = head + `<p class="note">Nothing plotted.</p>`; return; }
     if (!ready) { this.meas.innerHTML = head + `<p class="note">${e && !e.ok ? esc(e.why) : 'Measuring…'}</p>`; return; }
     const find = p.find || 'auto';
@@ -314,15 +381,12 @@ export class Right {
   renderMeasure2d(p) {
     const { data, s } = this.app;
     const e = data?.byId.get(p.id);
-    const open = s.meas !== false;
-    const title = `<button type="button" class="meas-toggle" data-act="meas-toggle" data-fid="meas-toggle" aria-expanded="${open}" aria-controls="meas-body">` +
-      `<span class="chev${open ? '' : ' closed'}">${icons.chevDown}</span>Measurements</button>`;
+    const title = 'Measurements';
     const sub = `Plot ${s.sel + 1} · ${describe(this.app.cat, p)}`;
     const copy = `<button type="button" class="key icon small" data-act="copy-meas" data-fid="copy-meas" title="Copy as tab-separated text" aria-label="Copy measurements">${icons.copy}</button>`;
     const ready = e?.ok && (p.type === 'heat' ? e.map_measure : e.type === 'cut' ? (e.cut_measure || this.app.cat.byId.get(p.x)?.stack)
       : e.type === 'multi' ? e.row_measure : e.stacked ? e.block_measure : e.measure || e.slope);
-    const head = secHead('rt-meas', title, sub, open && ready ? copy : '');
-    if (!open) { this.meas.innerHTML = head; return; }
+    const head = secHead('rt-meas', title, sub, ready ? copy : '');
     if (!ready) { this.meas.innerHTML = head + `<p class="note">${e && !e.ok ? esc(e.why) : 'Measuring…'}</p>`; return; }
     if (p.type === 'heat') {
       this.meas.innerHTML = head + `<table class="meas" id="meas-body"><thead><tr><th scope="col">Measure</th><th scope="col">Value</th></tr></thead><tbody>
@@ -347,9 +411,17 @@ export class Right {
   renderPins() {
     const { s, cat } = this.app;
     const p = this.plot();
-    const show = this.app.run.two_d && p?.type === 'heat' && (p.pins || []).length;
-    this.pinsSec.hidden = !show;
-    if (!show) { this.pins.innerHTML = ''; return; }
+    if (!sectionsFor(this.app).includes('pins')) { this.pins.innerHTML = ''; return; }
+    if (p?.type !== 'heat') {
+      const maps = s.plots.map((q, i) => (q.type === 'heat' ? `Plot ${i + 1}` : null)).filter(Boolean);
+      this.pins.innerHTML = `${secHead('rt-pins', 'Pinned cuts', p ? `Plot ${s.sel + 1} · ${describe(cat, p)}` : '')}<p class="note">Pins belong to a map: select ${maps.join(' or ')} to see and edit its pinned cuts.</p>`;
+      return;
+    }
+    const sub = `Plot ${s.sel + 1} · ${describe(cat, p)}`;
+    if (!(p.pins || []).length) {
+      this.pins.innerHTML = `${secHead('rt-pins', 'Pinned cuts', sub)}<p class="note" id="pins-help" data-fid="pins-help" tabindex="-1">No pins yet. Click the map to pin both cuts; Shift+click pins only the ${esc(dimOf(cat, p.x).name)} cut, Alt+click only the ${esc(dimOf(cat, p.y).name)} cut; Enter pins at the map cursor.</p>`;
+      return;
+    }
     const X = dimOf(cat, p.x), Y = dimOf(cat, p.y), edit = this.app.ui.pinEdit;
     // One sunken bar per pin (Design reference: a labelled row of fields split by hairlines): the pin's colour and
     // number, its Y and X values (click to type one), and Delete on the right.
@@ -365,7 +437,7 @@ export class Right {
       `<i class="pin-sep"></i>${cell(q, k, 'h')}<i class="pin-sep"></i>${cell(q, k, 'v')}<i class="pin-sep"></i>` +
       `<button type="button" class="pin-del" data-act="pin-x" data-k="${k}" data-fid="pin-x:${k}" aria-label="Delete pin ${k + 1}" title="Delete pin">${icons.trash}</button></li>`).join('');
     const clear = `<button type="button" class="key small pins-clear" data-act="pins-clear" data-fid="pins-clear">Clear all</button>`;
-    this.pins.innerHTML = `${secHead('rt-pins', 'Pinned cuts', '', clear)}<ul class="pin-list">${rows}</ul>
+    this.pins.innerHTML = `${secHead('rt-pins', 'Pinned cuts', sub, clear)}<ul class="pin-list">${rows}</ul>
       <p class="note" id="pins-help" data-fid="pins-help" tabindex="-1">Click the map to pin both cuts; Shift+click pins only the ${esc(X.name)} cut, Alt+click only the ${esc(Y.name)} cut. Near a pinned line: click to unpin, drag to move. Click a value to type it.</p>`;
     const input = this.pins.querySelector('.pin-input');
     if (input) requestAnimationFrame(() => { input.focus(); input.select(); });
@@ -402,9 +474,9 @@ export class Right {
   }
 }
 
-// A section heading (polish-02 Q1): centred, with the target as a muted subline; `extra` (the copy key) sits on the
-// heading's line at the right edge, the heading staying centred in the full width.
-function secHead(id, name, sub = '', extra = '') {
-  return `<header class="plot-head"><h2 class="plot-title" id="${id}">${name}</h2>${sub ? `<p class="plot-sub">${esc(sub)}</p>` : ''}${extra}</header>`;
+// A section heading (R2): the first line of the section, its name on the left and the selected plot on the right,
+// muted; `extra` (the copy key, Clear all) at the right edge. The menu above names the section, so no centred landmark.
+export function secHead(id, name, sub = '', extra = '') {
+  return `<header class="rt-head"><h2 class="plot-title" id="${id}">${name}</h2><p class="plot-sub">${sub ? esc(sub) : ''}</p>${extra}</header>`;
 }
 

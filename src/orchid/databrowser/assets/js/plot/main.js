@@ -10,7 +10,7 @@ import { renderLeft, wireLeft } from './left.js';
 import { CMAPS, MAX_PINS, apart, atIndex, catalogue, change, change2d, defaults, dimOf, dimText, dimsOf, fmtNum, hiddenOf, makeHeat, makeMulti, makePlot, mapFor, mapOf,
   cleanSteps, nearestIndex, newId, newPlot, newPlot2d, newStep, partsOf, pinColor, qName, savedColour, settleCuts, stackAt, stackText, stepsFor, xKey } from './model.js';
 import { evStateIn, initEvents, isTimePlot, nearestK } from './events.js';
-import { Right } from './right.js';
+import { Right, panelOf, sectionsFor } from './right.js';
 
 const $ = s => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -37,13 +37,10 @@ window.plotApp = app;                     // for inspection in the browser's con
 
 // ── state ────────────────────────────────────────────────────────────
 
-// A run with events opens with Measurements folded, so the Events list has the panel (follow-up 4).
-const hasEvents = () => !!app.run?.events?.list?.length;
-
 function fresh() {
   const plots = defaults(app.run);
   const layout = app.run.two_d && plots.length === 3 ? 'over2' : plots.length === 1 ? 'single' : 'stack2';
-  return { plots, sel: 0, raw: true, hover: true, outline: true, meas: !hasEvents(), layout, cur: null, zoom: {}, yzoom: {}, ev: evStateIn(null, app.run.events) };
+  return { plots, sel: 0, raw: true, hover: true, outline: true, panel: 'proc', layout, cur: null, zoom: {}, yzoom: {}, ev: evStateIn(null, app.run.events) };
 }
 
 const isOk = () => app.run.one_d || app.run.two_d;
@@ -206,6 +203,7 @@ function fromHash() {
     ownSteps(s.plots, s.stacks);                       // a link made before steps were per plot
     delete s.stacks;
     delete s.preview;                                  // "Use selected plot" in links made before Plot 1 was always it
+    delete s.meas;                                     // the Measurements fold, before the section menu
     for (const p of s.plots) delete p.own;
     if (!s.plots.length && app.run.two_d) return null;
     if (!s.plots.length && app.run.one_d) return null;
@@ -227,13 +225,13 @@ function saveHash(now = false) {
 
 // ── the workspace saved with the run (polish-03 R6) ──────────────────
 
-// What is saved: the plots (each with its steps), layout, View toggles, Measurements open/closed, each plot's
+// What is saved: the plots (each with its steps), layout, View toggles, the open right-panel section, each plot's
 // Auto / Peak / Dip and the selected plot. Not the cursor, zoom, or an open form or menu.
 function workspaceOf(s) {
   return {
     version: 3,
     plots: s.plots.map(p => (app.run.two_d ? plot2dOut(p, s.plots) : { type: 'line', y: p.y, x: p.x, cut: false, at: {}, index: !!p.index, draw: p.draw, color: p.color, steps: p.steps || [], find: p.find || 'auto' })),
-    layout: s.layout, hover: s.hover, outline: s.outline, raw: s.raw, meas: s.meas !== false, sel: s.sel,
+    layout: s.layout, hover: s.hover, outline: s.outline, raw: s.raw, panel: s.panel, sel: s.sel,
     ...(app.run.events ? { events: s.ev } : {}),                  // E5: the selected event, List/State, chips, lanes
   };
 }
@@ -262,7 +260,7 @@ function fromWorkspace(ws) {
   const flag = (v, d) => (typeof v === 'boolean' ? v : d);
   ownSteps(plots, ws.version < 3 ? ws.stacks : null);
   return { ...base, plots: plots.length || !isOk() ? plots : base.plots, layout: layoutById(ws.layout).id,
-    hover: flag(ws.hover, true), outline: flag(ws.outline, true), raw: flag(ws.raw, true), meas: flag(ws.meas, !hasEvents()), ev: evStateIn(ws.events, app.run.events),
+    hover: flag(ws.hover, true), outline: flag(ws.outline, true), raw: flag(ws.raw, true), panel: typeof ws.panel === 'string' ? ws.panel : 'proc', ev: evStateIn(ws.events, app.run.events),
     sel: Math.min(Math.max(0, ws.sel | 0), Math.max(0, (plots.length || base.plots.length) - 1)) };
 }
 
@@ -380,7 +378,7 @@ async function send(poll) {
   last = performance.now();
   clearTimeout(pollTimer);
   const plots = app.s.plots.map(p => (app.run.two_d ? { id: p.id, ...plot2dOut(p) } : { id: p.id, y: p.y, x: p.x, index: p.index, steps: p.steps || [], find: p.find || 'auto' }));
-  const body = { root: ROOT, path: PATH, plots, sel: app.s.sel, measure: app.s.meas !== false,
+  const body = { root: ROOT, path: PATH, plots, sel: app.s.sel, measure: true,
     v: poll ? app.data?.version : undefined };
   try {
     const r = await fetch('/api/plot/data', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -683,6 +681,7 @@ app.addPin = (i, pos, { h, v }) => {
   const pin = { c: pinColor(app.cat, app.s.plots, pins), [p.x]: X.values[pos[p.x]], [p.y]: Y.values[pos[p.y]], h, v };
   p.pins = [...pins, pin].slice(-MAX_PINS);
   app.s.sel = i;
+  if (!app.ui.pinned) { app.ui.pinned = true; app.s.panel = 'pins'; }   // R3: only the page's first pin opens Pinned cuts
   pinsDone();
 };
 
@@ -851,12 +850,14 @@ app.setSetting = (i, key, v, structural = false) => {
 // ── actions: center ──────────────────────────────────────────────────
 
 // The View menu (P8): values under cursor, selection outline, raw data behind. Part of the URL state.
-app.toggleMeasure = () => {
-  app.s.meas = app.s.meas === false;
+// The right panel's section menu (right-panel-sections R1–R3): one section at a time, remembered per run. Switching
+// never changes the selected plot or event.
+app.openPanel = id => {
+  if (!sectionsFor(app).includes(id) || app.s.panel === id) return;
+  app.s.panel = id;
   saveHash();
-  right.renderMeasure();
-  app.focusFid('meas-toggle');
-  if (app.s.meas) request();                                // collapsed, the server didn't measure
+  right.show();
+  if (id === 'events') right.renderEvents();               // the list scrolls to the selected event once it shows
 };
 
 app.setFind = find => {
@@ -1218,6 +1219,7 @@ async function start() {
     app.s = fromHash();
     if (!app.s) { app.ui.dropped = 0; app.s = fromWorkspace(run.workspace) || fresh(); }
     initEvents(app);                                         // E1: parameter colours, fixed while the page is open
+    app.s.panel = panelOf(app);                              // R3: a saved section that doesn't apply: Processing
     wsSaved = JSON.stringify(workspaceOf(app.s));           // opening writes nothing; the first change does
     previewSent = previewKey();                              // the same for the preview: a change of Plot 1 writes it
     saveHash(true);

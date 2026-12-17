@@ -643,7 +643,25 @@ h1, h2, p { margin: 0; }
 .chip-steps { right: 6px; top: 6px; background: var(--card); color: var(--muted); box-shadow: 0 0 0 1px var(--hairline), 0 1px 2px rgba(24,24,23,.06); }
 
 /* right pane */
-.rt { display: flex; flex-direction: column; gap: 22px; }
+.rt { display: flex; flex-direction: column; gap: 14px; }
+/* right-panel-sections R1: the section menu, the sunken track (as Plot type and List | State), one item raised */
+.rt-tabs { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 2px; padding: 3px; border-radius: 999px; background: #EFEFEC;
+  box-shadow: inset 0 1px 2px rgba(24,24,23,.16), inset 0 -1px 0 rgba(255,255,255,.8), 0 1px 0 #FFFFFF; }
+.rt-tab { flex: none; display: inline-flex; align-items: center; justify-content: center; height: 36px; min-width: 36px; padding: 0 10px; border: 0; border-radius: 999px;
+  background: transparent; color: #3A3A37; font: inherit; cursor: pointer; transition: background-color .18s ease, box-shadow .18s ease, color .18s ease; }
+.rt-tab:hover:not(.on) { color: var(--text); }
+.rt-tab.on { background: #FBFBFA; color: var(--accent); box-shadow: 0 0 0 .5px rgba(24,24,23,.14), 0 1px 2px rgba(24,24,23,.10); }
+.rt-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rt-tab .ic { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.rt-tab-name { display: inline-block; overflow: hidden; white-space: nowrap; max-width: 0; opacity: 0; margin-left: 0; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--text);
+  transition: max-width .22s ease, opacity .18s ease, margin-left .22s ease; }
+.rt-tab.on .rt-tab-name { max-width: 160px; opacity: 1; margin-left: 8px; }
+.rt-sec[hidden] { display: none; }
+/* R2: the section heading, its name left and the selected plot right; a key (Copy, Clear all) at the right edge */
+.rt-head { display: flex; align-items: baseline; gap: 10px; min-height: 24px; margin-bottom: 10px; }
+.rt-head .plot-title { flex: none; }
+.rt-head .plot-sub { flex: 1 1 auto; min-width: 0; text-align: right; }
+.rt-head > .key { flex: none; align-self: center; }
 .rt-keys { display: flex; gap: 6px; }
 .rt-plotlabel { padding: 7px 10px; border-radius: 8px; font-size: 12px; font-weight: 500; color: var(--text); margin-bottom: 8px; }
 .rt-note { margin-bottom: 10px; }
@@ -679,11 +697,6 @@ h1, h2, p { margin: 0; }
 .rt-add:hover, .rt-add.pressed { background: rgba(24,24,23,.05); color: var(--text); }
 .rt-for { font-size: 12px; color: var(--muted); margin: -4px 0 8px; }
 /* Measurements (polish-03 R3, R4): the heading toggles the section; Auto / Peak / Dip centred under the target */
-.meas-toggle { display: inline-flex; align-items: center; gap: 4px; padding: 0 4px; border: 0; border-radius: 6px; background: none; font: inherit; color: inherit; }
-.meas-toggle:hover { background: rgba(24,24,23,.05); }
-.meas-toggle .chev { display: inline-flex; color: var(--muted); transition: transform .12s ease-out; }
-.meas-toggle .chev .ic { width: 14px; height: 14px; }
-.meas-toggle .chev.closed { transform: rotate(-90deg); }
 .meas-find { justify-content: center; gap: 4px; margin: 0 0 8px; }
 .meas-find .seg-opt { height: 24px; padding: 0 8px; border-radius: 7px; font-size: 12px; font-weight: 500; flex: none; }
 .meas { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -797,6 +810,7 @@ h1, h2, p { margin: 0; }
 
 /* Pinned cuts. */
 .pin-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pin-list + .note { margin-top: 10px; }
 .pin-row { display: flex; align-items: center; height: 38px; padding: 0 4px 0 12px; border-radius: 11px; background: var(--well); box-shadow: var(--well-shadow); font-size: 13px; font-variant-numeric: tabular-nums; }
 .pin-name { flex: none; display: inline-flex; align-items: center; gap: 7px; padding-right: 8px; color: var(--muted-on-well); white-space: nowrap; }
 .pin-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
@@ -811,7 +825,7 @@ h1, h2, p { margin: 0; }
 .pin-input { flex: 1; min-width: 0; border: 0; background: transparent; font: inherit; font-weight: 500; text-align: right; color: var(--text); outline: none; padding: 0; }
 .pin-del { flex: none; width: 30px; height: 30px; margin-left: 3px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted-on-well); }
 .pin-del:hover { color: var(--s-error); background: rgba(24,24,23,.05); }
-.pins-clear { position: absolute; right: 0; top: 0; }
+.plot-head > .pins-clear { position: absolute; right: 0; top: 0; }
 
 /* ── events on time plots (brief plot-1d/events) ─────────────────────── */
 /* E2: a 14 px strip above every time plot's data, ticks per event in the parameter's colour */

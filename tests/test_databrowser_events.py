@@ -191,7 +191,7 @@ def server(root, tmp_path_factory):
 
 # Each test opens a run with this state in the URL (it wins over workspace.json, which other tests change): current
 # and phase against time, stacked, so the lanes hang from phase, in the grid. WITH_MAP adds the spectrum map below.
-START = {"plots": WS["plots"][:2], "layout": "stack2", "sel": 0, "raw": True, "hover": True, "outline": True, "meas": True,
+START = {"plots": WS["plots"][:2], "layout": "stack2", "sel": 0, "raw": True, "hover": True, "outline": True, "panel": "events",
          "ev": {"sel": None, "view": "list", "off": [], "lanes": True}}
 
 
@@ -320,13 +320,14 @@ class TestPage:
                   host: document.querySelector('.ct-lanes').closest('.pc').querySelector('.pc-title').textContent,
                   tip: lanes.map(l => l.querySelector('.ev-lane-range')?.title || ''),
                   listMin: getComputedStyle(document.querySelector('.ev-list')).minHeight,
+                  tabs: [...document.querySelectorAll('.rt-tab')].map(b => b.dataset.sec),
                   order: [...document.querySelectorAll('.rt-sec:not([hidden])')].map(s => s.getAttribute('aria-labelledby'))}; })()""")])
         assert got["strips"] == [True, True]                             # current and phase, both against time
         assert got["lanes"] == [["Vgt", "−0.5 … 0.5 V"], ["RF", "on/off"], ["Vsd", "−2 … 2 mV"], ["B", "constant 0.3 T"]]
         assert got["bands"] == 33                                       # RF on 33 times
         assert got["chips"] == ["Vgt98", "RF66", "Vsd65", "B33"] and got["rows"] == 262 and got["foot"] == "262 of 262 events"
         assert got["colours"] == {"Vgt": "#56B4E9", "RF": "#009E73", "Vsd": "#D55E00", "B": "#CC79A7"}
-        assert got["heading"] == "Events" and got["order"][-1] == "rt-ev"
+        assert got["heading"] == "Events" and got["tabs"][-1] == "events" and got["order"] == ["rt-tab-events"]   # the last item
         assert got["host"].startswith("Plot 2") and got["listMin"] == "320px"
         assert got["tip"] == ["unit from 2026-12-04/bluefors/0001", "", "unit from 2026-12-04/bluefors/0001", "unit from 2026-12-04/iceox/0003"]
 
@@ -341,8 +342,8 @@ class TestPage:
         got = flow(chrome, [("go", url(server)), ("until", DRAWN), ("run", f"plotApp.selectEvent({pick})"),
                             ("until", "document.querySelector('.ev-echip:not([hidden])') ? true : null"),
                             ("run", "document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))"),
-                            ("until", "plotApp.s.ev.sel === null ? {left: location.pathname, marks: document.querySelectorAll('.ev-line').length, "
-                                      "chip: document.querySelector('.ev-echip').hidden} : null")])
+                            ("until", "plotApp.s.ev.sel === null && document.querySelector('.ev-echip').hidden ? {left: location.pathname, "
+                                      "marks: document.querySelectorAll('.ev-line').length, chip: true} : null")])
         assert got == {"left": "/plot", "marks": 0, "chip": True}
 
     def test_the_value_chips_read_the_point_nearest_the_event(self, server, chrome):
@@ -431,11 +432,11 @@ class TestPage:
                             ("until", "Object.fromEntries(plotApp.ev.params.map(p => [p.name, p.color]))")])
         assert got == {"Vgt": "#009E73", "RF": "#56B4E9", "Vsd": "#D55E00", "B": "#CC79A7"}
 
-    def test_measurements_start_folded_on_a_run_with_events(self, server, chrome):
-        got = flow(chrome, [("go", url(server, ONE_D, None)), ("until", DRAWN), ("until", "({meas: plotApp.s.meas})")])
-        assert got == {"meas": False}
-        got = flow(chrome, [("go", url(server, SWEEP, None)), ("until", "window.plotApp?.s ? {meas: plotApp.s.meas} : null")])
-        assert got == {"meas": True}
+    def test_a_run_with_events_opens_on_processing_without_a_measurements_fold(self, server, chrome):
+        # right-panel-sections R2/R3 replaced the follow-up's "Measurements starts folded on runs with events".
+        got = flow(chrome, [("go", url(server, ONE_D, None)), ("until", DRAWN),
+                            ("until", "({panel: plotApp.s.panel, fold: document.querySelectorAll('[data-act=\"meas-toggle\"]').length, meas: 'meas' in plotApp.s})")])
+        assert got == {"panel": "proc", "fold": 0, "meas": False}
 
     def test_a_text_parameter_shows_labelled_segments(self, server, chrome):
         got = flow(chrome, [("go", url(server, TEXT)), ("until", DRAWN), ("until", """(() => {
