@@ -7,14 +7,14 @@
 @font-face { font-family: "Geist Mono"; font-weight: 500; font-display: swap; src: url("fonts/GeistMono-Medium.woff2") format("woff2"); }
 
 :root {
-  --chassis: #ECECE9;
+  --chassis: #E3E3DF;          /* page (colour.md Frame, 2026-12-15) */
   --panel: #F7F7F5;
   --panel-radius: 14px;
-  --panel-shadow: 0 0 0 .5px rgba(24,24,23,.07), 0 1px 1px rgba(24,24,23,.05), 0 2px 5px -1px rgba(24,24,23,.09);
+  --panel-shadow: 0 0 0 .5px rgba(24,24,23,.12), 0 1px 3px rgba(24,24,23,.08);   /* G2 panel edge */
   --card: #FBFBFA;
   --card-radius: 13px;
   --raised: 0 0 0 1px rgba(24,24,23,.09), 0 1px 1px rgba(24,24,23,.06), 0 3px 6px -2px rgba(24,24,23,.14);
-  --well: #E4E4E0;
+  --well: #E8E8E4;             /* wells and pressed keys: lighter than the page */
   --well-shadow: inset 0 1px 2px rgba(24,24,23,.11), 0 1px 0 rgba(255,255,255,.9);
   --key: linear-gradient(180deg, #FFFFFF, #F1F1EE);
   --key-shadow: var(--raised), inset 0 1px 0 #fff;
@@ -370,6 +370,15 @@ h1, h2, p { margin: 0; }
 .menu-opt[role="menuitem"] .ic { color: var(--muted); }
 .menu-opt .muted { margin-left: auto; padding-left: 12px; font-size: 12px; }
 .opt-hint { margin-left: auto; padding-left: 12px; font-size: 12px; color: var(--muted); font-weight: 400; }
+/* a form field's list (X1): as wide as the field, names mono 12 px, units muted, the chosen item pressed in with ✓ */
+.menu.menu-field { min-width: 0; max-width: none; }
+.menu-field .menu-opt { min-height: 30px; font-size: 12px; font-weight: 400; }
+.menu-field .menu-opt .mono { font-size: 12px; }
+.menu-field .menu-opt .muted, .menu-field .opt-hint { font-size: 11px; }
+.menu-field .menu-opt.current { font-weight: 400; }
+.menu-tick { flex: none; width: 12px; display: inline-grid; place-items: center; margin-left: 8px; color: var(--text); }
+.menu-field .menu-opt > .mono:first-child, .menu-field .menu-opt > .menu-text:first-child { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.menu-field .menu-opt .muted, .menu-field .menu-opt .opt-hint { margin-left: auto; }
 .menu-layouts { width: 276px; max-width: none; padding: 8px; border-radius: 12px; }
 .menu-grid { display: grid; gap: 4px; }
 .menu-layouts .menu-opt { flex-direction: column; justify-content: center; gap: 5px; height: auto; padding: 8px 4px 6px; font-size: 11px; white-space: normal; text-align: center; }
@@ -388,7 +397,7 @@ h1, h2, p { margin: 0; }
 .pl-row:hover { background: rgba(24,24,23,.05); }
 .pl-row.sel { background: var(--sel-row); box-shadow: inset 0 0 0 2px var(--accent); }
 .pl.no-outline .pl-row.sel { box-shadow: none; }
-.pl-main { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: 10px; padding: 8px 44px 8px 8px; border: 0; background: none; text-align: left; border-radius: 9px; }
+.pl-main { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: 8px; padding: 8px 36px 8px 8px; border: 0; background: none; text-align: left; border-radius: 9px; }   /* up to the ⋯ key (28 px, 8 px from the right): `s21.mag vs freq · 41 lines` fits */
 .pl-main:focus-visible { outline-offset: -2px; }
 .pl-tile { width: 40px; height: 40px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .pl-text { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; }
@@ -414,6 +423,40 @@ h1, h2, p { margin: 0; }
 .pf-spacing { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 9px; border-radius: 9px; background: var(--well); box-shadow: var(--well-shadow); }
 .pf-spacing .num { flex: 1; min-width: 0; width: 0; border: 0; background: transparent; font: inherit; font-size: 12px; text-align: right; color: var(--text); outline: none; padding: 0; }
 .pf-spacing:focus-within { box-shadow: 0 0 0 2px var(--accent); }
+/* A form field (polish-01 X1): one 32 px sunken row like the plot slider's lane, the field's name inside on the left,
+   then the value (mono), the unit (muted, right) and the chevron. Read only: the same row without the chevron. */
+.pf-row { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 8px 0 10px; border: 0; border-radius: 8px;
+  background: #EFEFEC; box-shadow: inset 0 1px 2px rgba(24,24,23,.16), inset 0 -1px 0 rgba(255,255,255,.8), 0 1px 0 #FFFFFF;
+  color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.pl-form > .pf-row, .pf-field > .pf-row { flex: none; }
+.pf-row:hover:not(.ro) { background: #EAEAE6; }
+.pf-row.pressed { background: #E8E8E4; }
+.pf-row.ro { cursor: default; }
+/* the name's 74 px column gives way (down to the name itself) before the value is cut: on the X axis row beside ⇅ */
+.pf-name { flex: 0 1000 74px; min-width: max-content; font-size: 13px; color: var(--muted-on-well); white-space: nowrap; }
+.pf-val { flex: 1 0.0001 auto; min-width: 0; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pf-val:not(.mono) { font-size: 13px; }
+.pf-note { flex: none; font-size: 12px; color: var(--muted-on-well); white-space: nowrap; }
+.pf-unit { flex: none; font-size: 11px; color: var(--muted-on-well); white-space: nowrap; }
+.pf-row .chev-r { flex: none; margin-left: 0; color: var(--muted-on-well); }
+.pf-row .cmap-snip { flex: none; }
+.pf-xrow > .pf-row { flex: 1; }
+.pf-xrow .key.swap { width: 32px; height: 32px; border-radius: 8px; }
+/* a checkbox row under a field: "Plot against index" (P6), "Reverse colours" */
+.pf-check { display: inline-flex; align-items: center; gap: 8px; align-self: flex-start; height: 24px; margin-top: -6px; padding: 0 6px 0 2px; border: 0; border-radius: 6px;
+  background: none; font: inherit; font-size: 13px; color: var(--text); cursor: pointer; }
+.pf-check:hover { background: rgba(24,24,23,.04); }
+.pf-check[aria-checked="true"] .idx-box { background: var(--well); box-shadow: inset 0 1px 2px rgba(24,24,23,.14), 0 1px 0 rgba(255,255,255,.9); }
+/* Plot type (X2): one sunken track of four glyphs, the chosen one raised; its name on the label line */
+.pf-label-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.pf-type-name { font-size: 12px; line-height: 16px; font-weight: 500; color: var(--text); }
+.pf-track { display: flex; gap: 2px; height: 38px; padding: 3px; border-radius: 10px; background: #EFEFEC;
+  box-shadow: inset 0 1px 2px rgba(24,24,23,.16), inset 0 -1px 0 rgba(255,255,255,.8), 0 1px 0 #FFFFFF; box-sizing: border-box; }
+.pf-seg { flex: 1 1 0; min-width: 0; display: grid; place-items: center; border: 0; border-radius: 7px; background: transparent; color: var(--muted-on-well); cursor: pointer; padding: 0; }
+.pf-seg:hover:not(.on):not([aria-disabled="true"]) { color: var(--text); background: rgba(255,255,255,.45); }
+.pf-seg.on { background: #FBFBFA; color: var(--text); box-shadow: 0 0 0 .5px rgba(24,24,23,.14), 0 1px 2px rgba(24,24,23,.12); }
+.pf-seg[aria-disabled="true"] { color: #B4B4AF; cursor: not-allowed; }
+.pf-seg .glyph, .pl-tile .glyph { width: 20px; height: 20px; }
 .key.swap { width: 34px; height: 34px; flex: none; border-radius: 9px; }
 .key.index { height: 34px; padding: 0 10px 0 8px; gap: 7px; border-radius: 9px; font-size: 13px; flex: none; }
 .idx-box { width: 16px; height: 16px; border-radius: 6px; display: inline-grid; place-items: center; background: var(--key); box-shadow: var(--key-shadow); }
@@ -436,7 +479,7 @@ h1, h2, p { margin: 0; }
   box-shadow: 0 1px 1px rgba(24,24,23,.25), 0 2px 4px -1px rgba(24,24,23,.22), inset 0 1px 0 rgba(255,255,255,.40), inset 0 -1px 1px rgba(0,0,0,.12);
   transition: transform .08s ease-out; }
 .swatch.on { transform: scale(.88);
-  box-shadow: inset 0 2px 3px rgba(0,0,0,.45), inset 0 0 0 1px rgba(0,0,0,.22), 0 0 0 3px #E4E4E0, 0 0 0 3.5px rgba(24,24,23,.10), 0 1px 0 3.5px rgba(255,255,255,.9); }
+  box-shadow: inset 0 2px 3px rgba(0,0,0,.45), inset 0 0 0 1px rgba(0,0,0,.22), 0 0 0 3px var(--well), 0 0 0 3.5px rgba(24,24,23,.10), 0 1px 0 3.5px rgba(255,255,255,.9); }
 .pf-actions { display: flex; align-items: center; gap: 8px; padding-top: 2px; }
 .pf-actions .key { height: 34px; padding: 0 14px; border-radius: 9px; }
 .pf-actions .key.go { padding: 0 16px; }
@@ -472,9 +515,9 @@ h1, h2, p { margin: 0; }
 .pc-bg, .pc-frame { position: absolute; border-radius: 8px; pointer-events: none; }
 .pc-bg { background: var(--card); }
 .pc-frame { box-shadow: inset 0 0 0 1px rgba(24,24,23,.10); }
-.pc.sel.outline .pc-frame { box-shadow: inset 0 0 0 2px var(--accent); }
-/* Selection outline off: an orange edge tab on the left of the selected plot's data frame (polish-02 Q4) */
-.pc.sel:not(.outline) .pc-frame::before { content: ''; position: absolute; left: 0; top: 50%; width: 3px; height: 40%; transform: translateY(-50%); border-radius: 0 2px 2px 0; background: var(--accent); }
+/* The selected plot (polish-01 P1, maps and lines alike): no ring, only the 3 px orange edge tab on the left edge
+   of its data frame. View > Selection outline off hides it; the row in the plot list keeps its ring. */
+.pc.sel.outline .pc-frame::before { content: ''; position: absolute; left: 0; top: 50%; width: 3px; height: 40%; transform: translateY(-50%); border-radius: 0 2px 2px 0; background: var(--accent); }
 .pc-bg[hidden], .pc-frame[hidden] { display: none; }
 .pc-area { position: relative; flex: 1; min-height: 0; }
 .pc-plot { position: absolute; inset: 0; }
@@ -545,16 +588,12 @@ h1, h2, p { margin: 0; }
 .meas th, .meas td { padding: 6px 0; text-align: right; font-weight: 400; }
 .meas thead th { font-size: 12px; color: var(--muted); font-weight: 500; padding-top: 0; }
 .meas thead th:first-child { text-align: left; }
-.meas tbody th { text-align: left; color: var(--text); }
+.meas tbody th { text-align: left; color: var(--text); white-space: nowrap; width: 1%; padding-right: 12px; }   /* B4: labels never wrap */
+.meas td { overflow-wrap: normal; }
 .meas tbody tr + tr > * { box-shadow: 0 -1px 0 var(--hairline); }
 .meas td + td { padding-left: 12px; }
 .meas td.dim { color: var(--muted); }
 .meas + .note { margin-top: 8px; }
-.prev-key { width: 100%; padding: 8px; gap: 12px; text-align: left; font-weight: 500; }
-.prev-thumb { width: 120px; height: 40px; border-radius: 6px; flex: none; display: inline-flex; background: var(--card); }
-.prev-key:not(.pressed) .prev-thumb { opacity: .5; }
-.prev-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.prev-text .note { font-weight: 400; }
 
 /* slider (components.md, Forge style): name inside on the left, value on the right; a solid fill from the left edge
    that covers the name at the minimum and stops just before the value text at the maximum; ten fixed dots */
@@ -606,6 +645,10 @@ h1, h2, p { margin: 0; }
 .mx-dot { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--text), 0 0 0 3px rgba(255,255,255,.85); }
 .chip-map { position: absolute; left: 10px; top: 10px; font-size: 12px; line-height: 16px; padding: 2px 7px; border-radius: 6px; background: rgba(24,24,23,.84); color: #F7F7F5; white-space: nowrap; }
 .pc.heat .chip-steps { right: 10px; top: 10px; height: auto; padding: 2px 7px; line-height: 16px; background: rgba(251,251,250,.94); color: var(--text); }
+/* B3: the value chip wins; the steps chip moves to the bottom right, then shortens (full text on hover) */
+.chip-steps.low { top: auto; bottom: 6px; }
+.pc.heat .chip-steps.low { top: auto; bottom: 10px; }
+.chip-steps.short { pointer-events: auto; cursor: default; }
 .pin-line { position: absolute; pointer-events: none; }
 .pin-line.h { left: 0; right: 0; height: 0; border-top: 2px dashed var(--c); margin-top: -1px; }
 .pin-line.v { top: 0; bottom: 0; width: 0; border-left: 2px dashed var(--c); margin-left: -1px; }
@@ -645,7 +688,7 @@ h1, h2, p { margin: 0; }
 .pf-hint { margin: 6px 0 0; }
 .cmap-snip { flex: none; width: 56px; height: 8px; border-radius: 4px; box-shadow: inset 0 0 0 1px rgba(24,24,23,.08); }
 .cmap-sel { margin-bottom: 8px; }
-.menu-cmap { width: 220px; }
+.menu-cmap:not(.menu-field) { width: 220px; }
 .menu-cmap .menu-opt { gap: 12px; }
 .map-tile { display: inline-grid; place-items: center; }
 .map-tile i { width: 18px; height: 18px; border-radius: 4px; }
@@ -667,4 +710,3 @@ h1, h2, p { margin: 0; }
 .pin-del { flex: none; width: 30px; height: 30px; margin-left: 3px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted-on-well); }
 .pin-del:hover { color: var(--s-error); background: rgba(24,24,23,.05); }
 .pins-clear { position: absolute; right: 0; top: 0; }
-.prev-map { width: 100%; height: 100%; border-radius: 6px; image-rendering: pixelated; }

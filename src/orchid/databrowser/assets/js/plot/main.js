@@ -8,7 +8,7 @@ import { closeMenu, menuOpen } from '../menu.js';
 import { Center, layoutById } from './center.js';
 import { renderLeft, wireLeft } from './left.js';
 import { CMAPS, MAX_PINS, apart, atIndex, catalogue, change, change2d, defaults, dimOf, dimText, dimsOf, fmtNum, hiddenOf, makeHeat, makeMulti, makePlot, mapFor, mapOf,
-  nearestIndex, newId, newPlot, newPlot2d, newStep, partsOf, pinColor, qName, settleCuts, stackAt, stepsFor, xKey } from './model.js';
+  cleanSteps, nearestIndex, newId, newPlot, newPlot2d, newStep, partsOf, pinColor, qName, savedColour, settleCuts, stackAt, stackText, stepsFor, xKey } from './model.js';
 import { Right } from './right.js';
 
 const $ = s => document.querySelector(s);
@@ -39,8 +39,7 @@ window.plotApp = app;                     // for inspection in the browser's con
 function fresh() {
   const plots = defaults(app.run);
   const layout = app.run.two_d && plots.length === 3 ? 'over2' : plots.length === 1 ? 'single' : 'stack2';
-  return { plots, sel: 0, raw: true, hover: true, outline: true, meas: true, layout,
-    preview: true, cur: null, zoom: {}, yzoom: {} };
+  return { plots, sel: 0, raw: true, hover: true, outline: true, meas: true, layout, cur: null, zoom: {}, yzoom: {} };
 }
 
 const isOk = () => app.run.one_d || app.run.two_d;
@@ -71,9 +70,11 @@ function plot2dIn(p, missing) {
     const h = makeHeat(p.z, p.x, p.y, { cmap: CMAPS[p.cmap] && p.cmap !== 'signed' && p.cmap !== 'mag' ? p.cmap : 'auto', rev: !!p.rev,
       range: ['auto', 'full', 'clip', 'sym', 'log'].includes(p.range) ? p.range : 'auto',
       crange: Array.isArray(p.crange) && p.crange.length === 2 && p.crange.every(Number.isFinite) ? p.crange : null, steps });
-    h.pins = (Array.isArray(p.pins) ? p.pins : []).filter(q => q && typeof q === 'object').slice(-MAX_PINS).map(q => ({
-      c: typeof q.c === 'string' ? q.c : '#AD7E00', h: q.h !== false, v: q.v !== false,
-      [h.x]: pinValue(h.x, q[h.x]), [h.y]: pinValue(h.y, q[h.y]) }));
+    h.pins = [];
+    for (const q of (Array.isArray(p.pins) ? p.pins : []).filter(q => q && typeof q === 'object').slice(-MAX_PINS)) {
+      h.pins.push({ c: savedColour(q.c) || pinColor(cat, [], h.pins), h: q.h !== false, v: q.v !== false,
+        [h.x]: pinValue(h.x, q[h.x]), [h.y]: pinValue(h.y, q[h.y]) });
+    }
     h.at = fixAt(at, hiddenOf(cat, h, []));
     return h;
   }
@@ -88,7 +89,7 @@ function plot2dIn(p, missing) {
   const gone = [p.y, p.x].filter(q => !ok(q));
   if (gone.length || dimOf(cat, p.y)) { missing.push(...gone.filter(q => typeof q === 'string')); return null; }
   const out = makePlot(p.y, p.x, { cut: !!p.cut, at, index: !!p.index, draw: ['auto', 'lines', 'points', 'both'].includes(p.draw) ? p.draw : 'auto',
-    color: typeof p.color === 'string' ? p.color : null, steps, find: ['auto', 'peak', 'dip'].includes(p.find) ? p.find : 'auto' });
+    color: savedColour(p.color), steps, find: ['auto', 'peak', 'dip'].includes(p.find) ? p.find : 'auto' });
   if (out.cut && Number.isInteger(p.map)) out.mapAt = p.map;
   return out;
 }
@@ -106,17 +107,30 @@ function plots2dIn(list, missing) {
 }
 
 // A saved plot's steps: `steps` (version 3), else what it had as `own` (versions 1–2), else null: the shared steps
-// of its readout, filled in by `ownSteps` once every plot is read.
+// of its readout, filled in by `ownSteps` once every plot is read. Steps this version doesn't know, or with bad
+// settings, are dropped and counted in `app.ui.dropped` (a toast says so once the run is open; polish-01 B1).
 function savedSteps(p) {
   const list = Array.isArray(p.steps) ? p.steps : Array.isArray(p.own) ? p.own : null;
-  return list && list.filter(st => st && typeof st === 'object' && typeof st.op === 'string');
+  if (!list) return null;
+  const { steps, dropped } = cleanSteps(list);
+  app.ui.dropped = (app.ui.dropped || 0) + dropped;
+  return steps;
+}
+
+// A saved 1D plot (hash or workspace.json) as page state; fields that don't fit take their defaults.
+function plot1dIn(p) {
+  return makePlot(p.y, p.x, {
+    index: p.index === true, draw: ['auto', 'lines', 'points', 'both'].includes(p.draw) ? p.draw : 'auto',
+    color: savedColour(p.color), steps: savedSteps(p), find: ['auto', 'peak', 'dip'].includes(p.find) ? p.find : 'auto',
+  });
 }
 
 // Versions 1–2 kept a readout's steps shared (`stacks`) by every plot not on its own; now each plot gets a copy.
 // 1D: the shared steps ran along the sweep axis, now against the plot's x (the same when x is the sweep axis).
 // 2D: a map gets its readout's, a cut none (it shows its map's), an independent plot a copy against its x.
 function ownSteps(plots, stacks) {
-  const shared = stacks && typeof stacks === 'object' ? stacks : {};
+  const shared = {};
+  for (const [k, list] of Object.entries(stacks && typeof stacks === 'object' ? stacks : {})) shared[k] = savedSteps({ steps: list });
   for (const p of plots) {
     if (p.cut) p.steps = [];
     else if (!Array.isArray(p.steps)) {
@@ -184,9 +198,10 @@ function fromHash() {
     const s = JSON.parse(decodeURIComponent(m[1]));
     const ok = q => app.cat.byId.get(q)?.plot;
     if (app.run.two_d) s.plots = plots2dIn(s.plots, []);
-    else s.plots = (s.plots || []).filter(p => ok(p.y) && ok(p.x)).map(p => makePlot(p.y, p.x, { ...p, id: newId(), steps: savedSteps(p) }));
+    else s.plots = (Array.isArray(s.plots) ? s.plots : []).filter(p => p && ok(p.y) && ok(p.x)).map(plot1dIn);
     ownSteps(s.plots, s.stacks);                       // a link made before steps were per plot
     delete s.stacks;
+    delete s.preview;                                  // "Use selected plot" in links made before Plot 1 was always it
     for (const p of s.plots) delete p.own;
     if (!s.plots.length && app.run.two_d) return null;
     if (!s.plots.length && app.run.one_d) return null;
@@ -203,12 +218,13 @@ function saveHash(now = false) {
   };
   if (now) put(); else hashTimer = setTimeout(put, 150);
   saveWorkspace();
+  writePreview();
 }
 
 // ── the workspace saved with the run (polish-03 R6) ──────────────────
 
 // What is saved: the plots (each with its steps), layout, View toggles, Measurements open/closed, each plot's
-// Auto / Peak / Dip and the selected plot. Not the cursor, zoom, an open form or menu, or "Use selected plot".
+// Auto / Peak / Dip and the selected plot. Not the cursor, zoom, or an open form or menu.
 function workspaceOf(s) {
   return {
     version: 3,
@@ -230,11 +246,7 @@ function fromWorkspace(ws) {
     if (p.type === 'heat') { missing.push(p.z); continue; }
     const gone = [p.y, p.x].filter(q => !ok(q));
     if (gone.length) { missing.push(...gone.filter(q => typeof q === 'string')); continue; }
-    plots.push(makePlot(p.y, p.x, {
-      index: !!p.index, draw: ['auto', 'lines', 'points', 'both'].includes(p.draw) ? p.draw : 'auto',
-      color: typeof p.color === 'string' ? p.color : null, steps: savedSteps(p),
-      find: ['auto', 'peak', 'dip'].includes(p.find) ? p.find : 'auto',
-    }));
+    plots.push(plot1dIn(p));
   }
   const skipped = ws.plots.length - plots.length;
   if (skipped) {
@@ -272,12 +284,12 @@ async function putWorkspace(keepalive = false) {
     if (j.saved) wsSaved = text;
   } catch (err) { app.saveTrouble = String(err.message || err); }
 }
-window.addEventListener('pagehide', () => putWorkspace(true));     // leaving within the debounce: still saved
+window.addEventListener('pagehide', () => { putWorkspace(true); sendPreview(true); });   // leaving within the debounce: still saved
 
 app.resetWorkspace = () => {
   app.checkpoint();
   const s = fresh();
-  app.s = { ...s, cur: app.s.cur, preview: app.s.preview };
+  app.s = { ...s, cur: app.s.cur };
   app.ui.form = null; app.ui.open = null; app.ui.skipped = null;
   changed({ focus: 'view' });
   toast('Plots reset to defaults. Ctrl+Z brings them back.');
@@ -298,7 +310,6 @@ function undo() {
   saveHash(true);
   renderAll();
   request();
-  writePreview();
 }
 
 // ── rendering ────────────────────────────────────────────────────────
@@ -385,7 +396,6 @@ async function send(poll) {
       center.renderHead();
       center.draw();
       right.renderMeasure();
-      right.renderPreview();
     }
   } catch (err) {
     console.error(err);
@@ -419,39 +429,51 @@ function initCursor() {
   app.s.cur = best;
 }
 
-// ── preview in Browse ────────────────────────────────────────────────
+// ── the run's preview in Browse ──────────────────────────────────────
 
-let previewTimer = 0;
-function writePreview() {
-  if (!app.s.preview || !isOk()) return;
-  clearTimeout(previewTimer);
-  previewTimer = setTimeout(async () => {
-    const p = app.s.plots[app.s.sel];
-    if (!p) return;
-    try {
-      const r = await fetch('/api/plot/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ root: ROOT, path: PATH, plot: app.run.two_d ? plot2dOut(p) : p, plots: app.run.two_d ? app.s.plots.map(q => plot2dOut(q)) : undefined }) });
-      if (!r.ok) throw new Error(await r.text());
-    } catch (err) { toast(`Couldn't keep the preview: ${String(err.message || err).slice(0, 100)}`); }
-  }, 400);
+// Plot 1 is always the run's preview. It is written when Plot 1 (or, for a cut, the map it follows) changes, not
+// when the page only opens; `previewSent` is what Browse has. Leaving for Browse writes a pending one first, and
+// closing the page sends it with keepalive.
+let previewTimer = 0, previewSent = null, previewPending = null;
+function previewKey() {
+  const p = app.s.plots[0];
+  if (!p || !isOk()) return null;
+  if (!app.run.two_d) return JSON.stringify({ y: p.y, x: p.x, index: !!p.index, steps: p.steps || [] });
+  const out = plot2dOut(p), map = Number.isInteger(out.map) ? plot2dOut(app.s.plots[out.map]) : null;
+  return JSON.stringify([out, map]);
 }
 
-app.togglePreview = () => {
-  app.s.preview = !app.s.preview;
-  saveHash();
-  right.renderPreview();
-  app.focusFid('preview');
-  writePreview();
-};
+function writePreview() {
+  const key = previewKey();
+  clearTimeout(previewTimer);
+  if (key === null || key === previewSent) { previewPending = null; return; }
+  previewPending = key;
+  previewTimer = setTimeout(() => sendPreview(), 400);
+}
+
+async function sendPreview(keepalive = false) {
+  clearTimeout(previewTimer);
+  const key = previewPending, p = app.s.plots[0];
+  previewPending = null;
+  if (key === null || !p) return;
+  previewSent = key;
+  try {
+    const r = await fetch('/api/plot/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive,
+      body: JSON.stringify({ root: ROOT, path: PATH, plot: app.run.two_d ? plot2dOut(p) : p, plots: app.run.two_d ? app.s.plots.map(q => plot2dOut(q)) : undefined }) });
+    if (!r.ok) throw new Error(await r.text());
+  } catch (err) {
+    if (previewSent === key) previewSent = null;
+    if (!keepalive) toast(`Couldn't keep the preview: ${String(err.message || err).slice(0, 100)}`);
+  }
+}
 
 // ── actions: plots ───────────────────────────────────────────────────
 
 // A change of what is plotted: undo point, the hash, a redraw, new data, the preview.
-function changed({ fetch = true, preview = true, focus } = {}) {
-  saveHash();
+function changed({ fetch = true, focus } = {}) {
+  saveHash();                                            // also writes the preview when Plot 1 changed
   renderAll();
   if (fetch) request();
-  if (preview) writePreview();
   if (focus) app.focusFid(focus);
 }
 
@@ -480,7 +502,7 @@ app.openForm = i => {
   const moved = i !== app.s.sel;
   app.s.sel = i;
   app.ui.open = null;
-  changed({ fetch: moved, preview: moved, focus: 'f-readout' });
+  changed({ fetch: moved, focus: 'f-readout' });
 };
 
 const FIELDS = ['y', 'x', 'index', 'draw', 'color'];
@@ -564,7 +586,7 @@ app.move = (i, d) => {
   [ps[i], ps[j]] = [ps[j], ps[i]];
   app.s.sel = ps.findIndex(p => p.id === selId);
   app.ui.form = null;
-  changed({ preview: false, focus: `more:${ps[j].id}` });
+  changed({ focus: `more:${ps[j].id}` });
 };
 
 app.remove = i => {
@@ -604,7 +626,6 @@ app.setAt = (i, d, idx) => {
   p.at = { ...(p.at || {}), [d]: idx };
   saveHash();
   request();
-  writePreview();
 };
 
 // The map cursor (hovering a map, or its arrow keys); cuts and the map layers follow without a request.
@@ -639,7 +660,6 @@ app.hoverLine = (i, row, k) => {
   const block = k2 => (Number.isInteger(k2) && app.cat.byId.get(p.x)?.stack ? Math.floor(k2 / dimOf(app.cat, partsOf(app.cat, p.x)[1]).n) : null);
   if (was?.id === p.id && was.row === row && block(was.k) === block(k)) return;
   right.renderMeasure();
-  right.renderPreview();
 };
 
 app.mapLeave = () => {
@@ -762,7 +782,6 @@ function stepsChanged(focus) {
   saveHash();
   right.renderProc();
   request();
-  writePreview();
   if (focus) app.focusFid(focus);
 }
 
@@ -821,7 +840,7 @@ app.setSetting = (i, key, v, structural = false) => {
   if (structural) app.checkpoint();
   st[key] = v;
   if (structural) stepsChanged(`mode:${i}:${v}`);
-  else { saveHash(); request(); writePreview(); }
+  else { saveHash(); request(); }
 };
 
 // ── actions: center ──────────────────────────────────────────────────
@@ -885,7 +904,8 @@ app.resetZoom = i => {
   center.draw();
 };
 
-app.back = () => {
+app.back = async () => {
+  if (previewPending !== null) await sendPreview();      // Browse asks for the new thumbnail as it comes back
   if (history.length > 1 && document.referrer.startsWith(location.origin) && !document.referrer.includes('/plot')) history.back();
   else location.href = lastBrowse();
 };
@@ -1020,7 +1040,7 @@ app.mapRows = () => {
   const p = app.s.plots[app.s.sel], e = app.data.byId.get(p.id), m = e.map_measure || {};
   const show = v => (Number.isFinite(v) ? `${fmtNum(v)}${e.z_unit ? ` ${e.z_unit}` : ''}` : '—');
   // a stacked axis's coordinate is its index: named by both its values
-  const one = (d, v) => (app.cat.byId.get(d)?.stack ? dimText(app.cat, d, Math.round(v)) : dimVal(d, v));
+  const one = (d, v) => (app.cat.byId.get(d)?.stack ? stackText(app.cat, d, Math.round(v)) : dimVal(d, v));
   const where = (x, y) => (Number.isFinite(x) ? `${one(p.x, x)}, ${one(p.y, y)}` : '—');
   const c = center.cards.get(p.id), i = app.mc.pos[p.x], j = app.mc.pos[p.y];
   const here = app.mc.on && c?.Z && Number.isInteger(i) && Number.isInteger(j) ? c.Z[j * e.nx + i] : NaN;
@@ -1128,11 +1148,15 @@ async function start() {
       .map((t, i, a) => `<span class="${i ? 'mono' : ''}">${esc(t)}</span>`).join('<span class="sep">/</span>');
     document.title = [run.id, run.fridge, 'Plot'].filter(Boolean).join(' · ');
     // A state in the URL (a reload, Back, a link) wins; else the workspace saved with the run; else the defaults.
-    app.s = fromHash() || fromWorkspace(run.workspace) || fresh();
+    app.s = fromHash();
+    if (!app.s) { app.ui.dropped = 0; app.s = fromWorkspace(run.workspace) || fresh(); }
     wsSaved = JSON.stringify(workspaceOf(app.s));           // opening writes nothing; the first change does
+    previewSent = previewKey();                              // the same for the preview: a change of Plot 1 writes it
     saveHash(true);
     renderAll();
     if (!window.Plotly) toast("Plotly didn't load: the plots can't be drawn");
+    else if (app.ui.dropped) toast(`Skipped ${app.ui.dropped} step${app.ui.dropped === 1 ? '' : 's'} this version doesn’t know`);
+    app.ui.dropped = 0;
     request();
   } catch (err) {
     $('#center').innerHTML = `<div class="pane-body"><p class="note warn">Couldn't open this run: ${esc(String(err.message || err).replace(/<[^>]+>/g, ' ').slice(0, 200))}</p><p><a class="key" href="/">Back to Browse</a></p></div>`;

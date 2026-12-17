@@ -417,6 +417,23 @@ def test_copy_python_joins_stacked_axes_and_gives_a_multi_line_plane(client):
     assert "reshape(105, 41)" in text and "# B ▸ Vsd joined" in text
 
 
+def test_a_trace_over_three_axes_plots_and_copies_like_any_readout(client):
+    # The cube's spectrum (B × Vsd × Vgt × freq): a map of freq × Vgt with sliders for B and Vsd, its cut, a map over
+    # two sweep axes at one freq, and Multi-line with one line per Vgt; Copy Python gives the page's arrays.
+    deriv = [{"op": "derivative", "on": True, "along": "freq"}]
+    plots = [{"type": "heat", "z": "spectrum", "x": "freq", "y": "Vgt", "at": {"B": 1, "Vsd": 4}, "steps": deriv},
+             {"type": "line", "y": "spectrum", "x": "freq", "cut": True, "at": {"B": 1, "Vsd": 4}},
+             {"type": "heat", "z": "spectrum", "x": "Vgt", "y": "Vsd", "at": {"B": 3, "freq": 30}},
+             {"type": "multi", "y": "spectrum", "x": "freq", "per": "Vgt", "at": {"B": 2, "Vsd": 10}}]
+    text, s = run_copied(client, CUBE, plots, {"freq": 12, "Vgt": 7})
+    head, arrays = data(client, plots)
+    m, c, flat, multi = head["plots"]
+    assert all(e["ok"] for e in head["plots"]) and (m["nx"], m["ny"]) == (61, 41) and (flat["nx"], flat["ny"]) == (41, 21)
+    close = lambda a, b: np.allclose(np.asarray(a, dtype="f4"), b, rtol=1e-4, atol=1e-4, equal_nan=True)
+    assert close(s["z1"], plane(arrays, m)) and close(s["y2"], plane(arrays, c)[7, :])
+    assert close(s["z3"], plane(arrays, flat)) and close(s["z4"], plane(arrays, multi))
+
+
 def test_copy_python_on_the_vna_scales_freq_to_ghz_like_the_page(client):
     plots = [{"type": "heat", "z": "s21.mag", "x": "freq", "y": "Vgt", "at": {"Vsd": 10},
               "steps": [{"op": "derivative", "on": True, "along": "freq"}]},

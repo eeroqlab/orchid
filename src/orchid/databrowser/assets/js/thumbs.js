@@ -81,9 +81,20 @@ export class ThumbStore {
     this.root = 0;
     this._timer = null;
     this._want = [];
+    this.stale = new Set();                      // held, but asked for again (back from the Plot page)
     this.requests = 0;
   }
-  reset(root) { this.root = root; this.records.clear(); this._want = []; }
+  reset(root) { this.root = root; this.records.clear(); this._want = []; this.stale.clear(); }
+  // Ask again for the runs on screen (and `extra`): the Plot page may have changed their previews. The thumbnails
+  // shown stay until the new ones arrive.
+  refresh(extra = []) {
+    const paths = [...new Set([...extra, ...this._want])].filter(p => this.records.has(p));
+    if (!paths.length) return;
+    for (const p of paths) this.stale.add(p);
+    this._want = [...new Set([...this._want, ...paths])];
+    clearTimeout(this._timer);
+    this._timer = setTimeout(() => this._ask(), 0);
+  }
   get(path) { return this.records.get(path); }
   // Forget records of runs still going, so the next look asks again (the server keeps its own 10 s rule).
   expireRunning(runsByPath) {
@@ -95,20 +106,24 @@ export class ThumbStore {
   }
   want(paths) {
     this._want = paths;
-    const missing = paths.filter(p => !this.records.has(p));
+    const missing = paths.filter(p => !this.records.has(p) || this.stale.has(p));
     if (!missing.length) return;
     clearTimeout(this._timer);
     this._timer = setTimeout(() => this._ask(), 80);
   }
   async _ask() {
-    const missing = this._want.filter(p => !this.records.has(p));
+    const missing = this._want.filter(p => !this.records.has(p) || this.stale.has(p));
     if (!missing.length) return;
     this.requests++;
     let res;
     try { res = await postJSON('/api/thumbs', { root: this.root, paths: missing }); }
     catch { this._timer = setTimeout(() => this._ask(), 2000); return; }
     const arrived = [];
-    for (const [path, rec] of Object.entries(res.ready || {})) { this.records.set(path, { ...rec, at: Date.now() }); arrived.push(path); }
+    for (const [path, rec] of Object.entries(res.ready || {})) {
+      this.records.set(path, { ...rec, at: Date.now() });
+      this.stale.delete(path);
+      arrived.push(path);
+    }
     if (arrived.length) this.onArrive(arrived);
     if ((res.pending || []).length) { clearTimeout(this._timer); this._timer = setTimeout(() => this._ask(), 500); }
   }

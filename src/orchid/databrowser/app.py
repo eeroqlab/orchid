@@ -15,7 +15,7 @@ and thumbnails requested only for what is on screen. Routes:
 - Plot page: ``GET /api/plot/run?root=&path=`` (the run's axis and quantities, and its saved ``workspace`` or
   null), ``POST /api/plot/data`` ``{"root", "path", "v", "plots", "sel", "measure"}`` (one binary body,
   see :func:`plotdata.pack`, or ``{"unchanged": true}``; ``measure`` false skips the measuring),
-  ``POST /api/plot/python`` (the Copy Python text), ``POST /api/plot/preview`` (writes the selected plot as
+  ``POST /api/plot/python`` (the Copy Python text), ``POST /api/plot/preview`` (writes the page's Plot 1 as
   ``preview.json``'s ``spec``), ``POST /api/plot/workspace`` ``{"root", "path", "workspace"}`` (saves
   ``<run>/.orchid/workspace.json``; answers ``{"saved", "why"}``, never an error for a read-only folder);
   ``GET /vendor/plotly.min.js`` the offline Plotly.js bundle

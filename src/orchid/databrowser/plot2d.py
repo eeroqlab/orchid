@@ -131,7 +131,7 @@ def readouts(run, D: dict | None = None) -> list[dict]:
         elif len(own) == 1:
             t = _trace_dim(run, D, r.name, own[0])
             ds = grid + ([t] if t else [])
-            ok = len(grid) <= 2 and t is not None
+            ok = t is not None
             entry = {"plot": ok, "map": ok and len(ds) >= 2, "why": None if ok else "trace · next round", "dims": ds}
         else:
             entry = {"plot": bool(grid), "map": len(grid) >= 2, "why": None, "dims": grid}
@@ -722,7 +722,7 @@ def python_text(run_dir: str, run, plots: list, cursor: dict | None = None) -> s
 # ── preview.json ─────────────────────────────────────────────────────
 
 def spec_for(run, plot: dict, plots: list) -> dict:
-    """The ``spec`` "Use selected plot" writes for a 2D page: a map (readout, axes, sliders, resolved steps) or a
+    """The ``spec`` a 2D Plot page writes for its Plot 1: a map (readout, axes, sliders, resolved steps) or a
     line (the dimension it runs along, the steps and what they run ``against``: its x)."""
     ctx = _Ctx(run)
     p = plan(ctx, plot, plots)

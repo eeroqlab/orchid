@@ -2,10 +2,22 @@
 // and colours. Pure functions over the run description from /api/plot/run. Same rules and names as the live
 // plotter's sidebar (docs/design/reference/live-plotter-plots.md); titles are "Plot N" here by decision.
 
+// Line colours (colour.md "Line colours", 2026-12-15): Okabe–Ito as published, then ink. Readout slots are the
+// first three (server: plotdata.SLOTS), the Colour row all seven, pins the six from amber on.
 export const PALETTE = [
-  ['#257DE0', 'blue'], ['#AD7E00', 'ochre'], ['#D6578F', 'pink'], ['#5E8F2A', 'green'],
-  ['#7B61D9', 'violet'], ['#16998A', 'teal'], ['#9A5B2E', 'brown'], ['#181817', 'ink'],
+  ['#0072B2', 'blue'], ['#E69F00', 'amber'], ['#CC79A7', 'pink'], ['#56B4E9', 'sky'],
+  ['#009E73', 'green'], ['#D55E00', 'vermilion'], ['#181817', 'ink'],
 ];
+export const INK = '#181817';
+// The colours before 2026-12-15, in their old order: a saved one becomes the colour at the same place in PALETTE.
+const OLD_COLOURS = ['#257DE0', '#AD7E00', '#D6578F', '#5E8F2A', '#7B61D9', '#16998A', '#9A5B2E'];
+// A saved line or pin colour as now: an old one mapped, one of the palette kept, anything else null (the default).
+export function savedColour(c) {
+  if (typeof c !== 'string') return null;
+  const k = c.toUpperCase(), old = OLD_COLOURS.indexOf(k);
+  if (old >= 0) return PALETTE[old][0];
+  return PALETTE.some(([v]) => v === k) ? k : null;
+}
 export const RAW = '#B9B9B4';
 export const MAX_DEFAULT = 4;
 export const DRAWS = [['auto', 'Auto'], ['lines', 'Lines'], ['points', 'Points'], ['both', 'Both']];
@@ -65,12 +77,16 @@ export function defaults(run) {
 }
 
 export function colorOf(cat, plot) {
-  return plot.color || cat.byId.get(plot.y)?.color || PALETTE[7][0];
+  return plot.color || cat.byId.get(plot.y)?.color || INK;
 }
 
 // Lines when x is the sweep axis, time or the index; points (with a faint line) when x is a readout.
-export function drawMode(cat, plot) {
+// Auto: lines along a sweep axis or the index, points against a readout; a short line (≤ SHORT points, polish-01 P7)
+// both, so its few samples show. `n`: the number of points, when known.
+export const SHORT = 25;
+export function drawMode(cat, plot, n = 0) {
   if (plot.draw !== 'auto') return plot.draw;
+  if (n > 0 && n <= SHORT) return 'both';
   return plot.index || isAxis(cat, plot.x) ? 'lines' : 'points';
 }
 
@@ -82,8 +98,13 @@ export function describe(cat, plot) {
   return `${qName(cat, plot.y)} vs ${plot.index ? 'index' : qName(cat, plot.x)}${plot.cut ? ' · cut' : ''}`;
 }
 
-// `current vs Vgt`, plus the drawing only when it isn't Auto (polish-01 P1).
+// The plot list's line: `current vs Vgt`, plus the drawing only when it isn't Auto (polish-01 P1); a multi-line plot
+// `s21.mag vs freq · 41 lines`, the count drawn (polish-01 P4; its legend names the per axis).
 export function subtitle(cat, plot) {
+  if (plot.type === 'multi') {
+    const n = lineRows(dimOf(cat, plot.per)?.n || 0).length;
+    return `${qName(cat, plot.y)} vs ${qName(cat, plot.x)} · ${n} line${n === 1 ? '' : 's'}${plot.waterfall ? ' · waterfall' : ''}`;
+  }
   return `${describe(cat, plot)}${plot.draw && plot.draw !== 'auto' ? ` · ${plot.draw}` : ''}`;
 }
 
@@ -134,8 +155,35 @@ export function change(run, plot, field, value) {
 
 export const newStep = op => ({ op, on: true, ...structuredClone(STEPS[op].settings) });
 
+// What a saved step's settings may be (polish-01 B1): anything else, or an op this version doesn't know, and the
+// step is dropped on load.
+const STEP_CHECKS = {
+  smooth: { window: v => Number.isInteger(v) && v >= 1 && v <= 999 },
+  background: { mode: v => v === 'constant' || v === 'linear', region: v => Number.isFinite(v) && v > 0 && v <= 100 },
+  offset_scale: { a: Number.isFinite, b: Number.isFinite },
+};
+// Saved steps as page steps: known ops with good settings (missing ones take their defaults, unknown keys go);
+// `dropped` counts the rest.
+export function cleanSteps(list) {
+  const steps = [];
+  let dropped = 0;
+  for (const st of Array.isArray(list) ? list : []) {
+    const op = st && typeof st === 'object' ? st.op : null;
+    const checks = STEP_CHECKS[op] || {};
+    const bad = !Object.hasOwn(STEPS, op) || ('on' in st && typeof st.on !== 'boolean') || ('along' in st && typeof st.along !== 'string')
+      || Object.entries(checks).some(([k, ok]) => k in st && !ok(st[k]));
+    if (bad) { dropped++; continue; }
+    const step = newStep(op);
+    for (const k of Object.keys(checks)) if (k in st) step[k] = st[k];
+    if ('on' in st) step.on = st.on;
+    if (st.along) step.along = st.along;
+    steps.push(step);
+  }
+  return { steps, dropped };
+}
+
 // Steps belong to a plot. A map's run along its X or Y (`along`); a line's run against its x (no `along`); a cut has
-// none of its own and shows its map's. `stepsFor` copies a list for another plot: Duplicate's copy, Detach, "Copy
+// none of its own and shows its map's. `stepsFor` copies a list for another plot: Duplicate's copy, a cut turned into a Line, "Copy
 // steps from Plot N" and old workspaces' shared steps.
 export function stepsFor(steps, plot, cat = null) {
   const out = structuredClone(steps || []);
@@ -210,7 +258,7 @@ export const cmapStops = (k, rev = false) => {
   return rev ? [...st].reverse() : st;
 };
 export const UNWRITTEN = '#D6D6D1';
-export const PIN_COLORS = ['#AD7E00', '#D6578F', '#5E8F2A', '#7B61D9', '#16998A', '#9A5B2E'];
+export const PIN_COLORS = ['#E69F00', '#CC79A7', '#56B4E9', '#009E73', '#D55E00', '#0072B2'];   // amber, pink, sky, green, vermilion, blue
 export const MAX_PINS = 6;
 export const RANGES = [['auto', 'Auto'], ['full', 'Full range', 'min – max'], ['clip', 'Clip 1–99 %', 'ignores spikes'],
   ['sym', 'Symmetric around 0', ''], ['log', 'Log', '']];
@@ -376,13 +424,20 @@ function multiOf(cat, q, plot = {}) {
   return { x, per };
 }
 
-// More than this many lines: every k-th is drawn (by its place along per), as the live plotter does.
+// More than this many lines: every k-th is drawn (by its place along per), as the live plotter does, and the last.
 export const MAX_LINES = 60;
+export function lineRows(ny) {
+  const stride = Math.max(1, Math.ceil(ny / MAX_LINES)), rows = [];
+  for (let r = 0; r < ny; r += stride) rows.push(r);
+  if (ny && rows.at(-1) !== ny - 1) rows.push(ny - 1);
+  return rows;
+}
 // A multi-line plot's colour map: its own, else Auto, the readout's colour from light to dark.
 export function lineStops(cat, plot) {
   if (plot.cmap && plot.cmap !== 'auto' && CMAPS[plot.cmap]) return plot.rev ? [...CMAPS[plot.cmap]].reverse() : CMAPS[plot.cmap];
   const c = cat.byId.get(plot.y)?.color || PALETTE[0][0];
-  const st = [mix(c, '#FFFFFF', 0.72), c, mix(c, '#000000', 0.55)];
+  // the floor (P3): the lightest line is 45 % of the way from white to the readout's colour
+  const st = [mix(c, '#FFFFFF', 0.55), c, mix(c, '#000000', 0.55)];
   return plot.rev ? st.reverse() : st;
 }
 const hex = v => v.toString(16).padStart(2, '0');
@@ -433,7 +488,7 @@ export function change2d(run, plots, plot, field, value, cursor = {}) {
       const mm = mapsOf(cat, others)[0];
       return mm ? cutOf(cat, plots, d, mm, d.type === 'heat' ? mm.x : d.x) : d;
     }
-    // an independent line: from a cut (Detach, with a copy of the map's steps), from a map (its readout), or from
+    // an independent line: from a cut (Plot type Line, with a copy of the map's steps), from a map (its readout), or from
     // a multi-line plot (its readout against its x, at the middle line)
     const base = now === 'cut' ? { ...d, cut: false } : now === 'multi' ? makePlot(d.y, d.x, { id: d.id, cut: false, at: { ...d.at }, steps: d.steps || [] })
       : makePlot(d.z, isStack(cat, d.x) ? partsOf(cat, d.x).at(-1) : d.x, { id: d.id, cut: false, at: {} });
@@ -538,11 +593,18 @@ export function dimText(cat, d, i, sep = ' ') {
   return `${q.name}${sep}${fmtNum(q.values[i])}${q.unit ? ` ${q.unit}` : ''}`;
 }
 
-// A point of a stacked axis by both its values: `#42 · Vsd −4.5 mV · Vgt 0.1 V`.
+// A point of a stacked axis by both its values, `Vsd −4.5 mV · Vgt 0.1 V`: no `#42 ·` index, in chips and
+// Measurements alike (polish-01 B4 and its follow-up).
 export function stackText(cat, d, i, sep = ' ') {
   const [o, n] = stackAt(cat, d, i);
   const [a, b] = partsOf(cat, d);
-  return `#${i} · ${dimText(cat, a, o, sep)} · ${dimText(cat, b, n, sep)}`;
+  return `${dimText(cat, a, o, sep)} · ${dimText(cat, b, n, sep)}`;
+}
+
+// A Measurements value as HTML that wraps only at its ` · ` and `, ` separators (polish-01 B4).
+export function wrapAt(text) {
+  const nb = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/ /g, '&nbsp;');
+  return String(text).split(/( · |, )/).map((t, k) => (k % 2 ? nb(t.trimEnd()) + ' ' : nb(t))).join('');
 }
 // The (outer, inner) indices of point i of a stacked axis.
 export function stackAt(cat, d, i) {

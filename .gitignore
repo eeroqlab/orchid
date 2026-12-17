@@ -4,6 +4,7 @@
 .claude/
 .pytest_cache/
 .impeccable/
+.orchid-snap.tgz
 *egg-info/
 build/
 dev/
@@ -14,6 +15,7 @@ docs/redesign/
 docs/orchid_theme/
 docs/runs_card/
 docs/design/
+
 
 *.DS_Store
 *.ipynb_checkpoints

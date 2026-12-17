@@ -5,18 +5,10 @@
 import { esc } from '../format.js';
 import { icons } from '../icons.js';
 import { openMenu } from '../menu.js';
-import { CMAPS, CMAP_MENU, DRAWS, PALETTE, axesOf, catalogue, cmapStops, colorOf, dimOf, dimsOf, drawMode, gradient, groupOf, hiddenOf, isMap, kindOf,
+import { CMAP_MENU, DRAWS, PALETTE, axesOf, catalogue, cmapStops, colorOf, dimOf, dimsOf, gradient, groupOf, hiddenOf, isMap, kindOf,
   lineStops, mapFor, mapsOf, qName, readoutGroups, subtitle } from './model.js';
 
-const swatch = c => `<i class="sw" style="background:${c}"></i>`;
-const AXIS_SWATCH = '#C8C8C3';
 
-// A closed select shows the swatch and the name only; the unit is in the open list (P4).
-function choice(cat, id, color) {
-  const q = cat.byId.get(id);
-  if (!q) return `<span class="muted">choose</span>`;
-  return `${swatch(color)}<span class="mono sel-name">${esc(q.name)}</span>`;
-}
 
 // ── the form (brief plot-2d §4): the live plotter's (Plot type, Readout, Component, then the type's fields), one
 // for 1D and 2D runs. A 1D run has Line only; its X axis also has the index toggle and ⇅ (the sweep axis on y). ──
@@ -28,6 +20,7 @@ const KIND_HINT = {
 };
 
 const TYPES_ALL = [['line', 'Line'], ['cut', 'Line cut'], ['multi', 'Multi-line'], ['heat', 'Heatmap']];
+const GLYPH = { line: icons.glyphLine, cut: icons.glyphCut, multi: icons.glyphMulti, heat: icons.glyphHeat };
 // A list's axes (2D): the readout's dimensions, then its stacked axes (`Vsd ▸ Vgt`) in a group of their own.
 const stackOpts = (cat, ids, opt) => {
   const plain = ids.filter(d => !cat.byId.get(d)?.stack), st = ids.filter(d => cat.byId.get(d)?.stack);
@@ -43,15 +36,21 @@ function formHtml(app) {
   const flat = 'Needs two swept dimensions';
   const noMap = cat.readouts.some(q => q.map) ? '' : 'No readout has two dimensions';
   const why = { multi: one ? flat : noMap, cut: one ? flat : maps.length ? '' : 'Add a heatmap first', heat: one ? flat : noMap };
+  // Plot type (X2): a sunken track of four glyphs; the chosen type's name on the label line.
   const types = TYPES_ALL.map(([k, t]) => {
     const on = kind === k, off = !on && why[k];
-    return `<button type="button" class="seg-opt${on ? ' on' : ''}" role="radio" aria-checked="${on}"${off ? ` aria-disabled="true" title="${off}"` : ` data-act="f-type" data-type="${k}"`} data-fid="f-type-${k}">${t}</button>`;
+    return `<button type="button" class="pf-seg${on ? ' on' : ''}" role="radio" aria-checked="${on}" aria-label="${t}"${off ? ` aria-disabled="true" title="${t}: ${off}"` : ` title="${t}" data-act="f-type" data-type="${k}"`} data-fid="f-type-${k}" tabindex="${on ? 0 : -1}">${GLYPH[k]}</button>`;
   }).join('');
-  const key = (act, label, html, aria, flat = false) => `<div class="pf-field"><span class="pf-label">${label}</span>${flat
-    ? `<button type="button" class="key select flat-select" data-fid="${act}" aria-disabled="true" aria-label="${aria}">${html}</button>`
-    : `<button type="button" class="key select" data-act="${act}" data-fid="${act}" aria-haspopup="listbox" aria-expanded="false" aria-label="${aria}">${html}<span class="chev-r">${icons.chevDown}</span></button>`}</div>`;
-  const sel = (act, id, color, label) => `<button type="button" class="key select" data-act="${act}" data-fid="${act}" aria-haspopup="listbox" aria-expanded="false" aria-label="${label}: ${esc(cat.byId.get(id)?.name ?? '')}">${choice(cat, id, color)}<span class="chev-r">${icons.chevDown}</span></button>`;
-  const swap = `<button type="button" class="key icon swap" data-act="f-swap" data-fid="f-swap" title="Swap x and y" aria-label="Swap x and y">${icons.swap}</button>`;
+  const typeName = TYPES_ALL.find(([k]) => k === kind)?.[1] || '';
+  // A field (X1): one sunken row, the name inside on the left, then the value (mono), the unit (muted, right), the
+  // chevron. Read only: the same row without a chevron.
+  const row = (act, name, val, { unit = '', note = '', aria = `${name}: ${val}`, ro = false } = {}) =>
+    `<button type="button" class="pf-row${ro ? ' ro' : ''}" data-fid="${act}"${ro ? ' aria-disabled="true"' : ` data-act="${act}" aria-haspopup="listbox" aria-expanded="false"`} aria-label="${esc(aria)}">` +
+    `<span class="pf-name">${name}</span><span class="pf-val mono">${esc(val)}</span>${note ? `<span class="pf-note">${esc(note)}</span>` : ''}` +
+    `${unit ? `<span class="pf-unit mono">${esc(unit)}</span>` : ''}${ro ? '' : `<span class="chev-r">${icons.chevDown}</span>`}</button>`;
+  const axisRow = (act, name, id) => { const a = cat.byId.get(id); return row(act, name, a?.name ?? '', { unit: a?.unit || '' }); };
+  const swap = (tip = 'Swap x and y') => `<button type="button" class="key icon swap" data-act="f-swap" data-fid="f-swap" title="${tip}" aria-label="${tip}">${icons.swap}</button>`;
+  const check = (act, label, on, tip = '') => `<button type="button" class="pf-check" role="checkbox" aria-checked="${on}" data-act="${act}" data-fid="${act}"${tip ? ` title="${tip}"` : ''}><span class="idx-box">${on ? icons.check : ''}</span>${label}</button>`;
   const seg = (label, id, opts) => `<div class="pf-field"><span class="pf-label" id="${id}">${label}</span><div class="seg" role="radiogroup" aria-labelledby="${id}">${opts}</div></div>`;
   const colour = () => {
     const chosen = colorOf(cat, p);
@@ -59,46 +58,44 @@ function formHtml(app) {
         <div class="swatches" role="radiogroup" aria-labelledby="pf-col">${PALETTE.map(([c, n]) => `<button type="button" class="swatch${c === chosen ? ' on' : ''}" role="radio" aria-checked="${c === chosen}" aria-label="${n}" title="${n}" data-act="f-color" data-color="${c}" data-fid="f-color-${n}" style="--c:${c}"></button>`).join('')}</div></div>
       ${seg('Draw as', 'pf-draw', DRAWS.map(([k, t]) => `<button type="button" class="seg-opt${p.draw === k ? ' on' : ''}" role="radio" aria-checked="${p.draw === k}" data-act="f-draw" data-draw="${k}" data-fid="f-draw-${k}">${t}</button>`).join(''))}`;
   };
-  // Readout, and Component when the readout has components; a cut shows its map's, read only.
   const q = cat.byId.get(kind === 'heat' ? p.z : p.y);
   const cmapField = stops => {
     const k = p.cmap || 'auto', name = CMAP_MENU.find(([c]) => c === k)?.[1] || 'Auto';
-    return `<div class="pf-field"><span class="pf-label">Colours</span><button type="button" class="key select cmap-sel" data-act="f-cmap" data-fid="f-cmap" aria-haspopup="listbox" aria-expanded="false" aria-label="Colours: ${name}"><span class="sel-name">${name}</span><i class="cmap-snip" style="background:${gradient(stops)}"></i><span class="chev-r">${icons.chevDown}</span></button>
-      <button type="button" class="key index${p.rev ? ' pressed' : ''}" data-act="f-rev" data-fid="f-rev" aria-pressed="${!!p.rev}"><span class="idx-box">${p.rev ? icons.check : ''}</span>Reverse</button></div>`;
+    return `<button type="button" class="pf-row" data-act="f-cmap" data-fid="f-cmap" aria-haspopup="listbox" aria-expanded="false" aria-label="Colours: ${name}"><span class="pf-name">Colours</span><span class="pf-val">${name}</span><i class="cmap-snip" style="background:${gradient(stops)}"></i><span class="chev-r">${icons.chevDown}</span></button>
+      ${check('f-rev', 'Reverse colours', !!p.rev)}`;
   };
+  // Readout, and Component when the readout has components; a cut shows its map's, read only.
   const group = readoutGroups(cat).find(g => g.name === groupOf(cat, q?.id));
   const comps = group && group.items.some(r => r.component !== null && r.component !== undefined);
-  const unit = r => (r?.unit ? ` <span class="muted mono">${esc(r.unit)}</span>` : '');
   // 1D after ⇅: the sweep axis is on y, and the Readout field shows it (pick a readout to put one back).
-  const readoutHtml = q?.kind === 'axis' ? choice(cat, q.id, AXIS_SWATCH)
-    : `${swatch(group?.color || AXIS_SWATCH)}<span class="mono sel-name">${esc(group?.name ?? '')}</span>${comps ? '' : unit(q)}`;
-  const compHtml = `<span class="mono sel-name">${esc(String(q?.component ?? ''))}</span>${unit(q)}`;
+  const readout = (ro = false, note = '') => (q?.kind === 'axis'
+    ? row('f-readout', 'Readout', q.name, { unit: q.unit || '', ro, note })
+    : row('f-readout', 'Readout', group?.name ?? '', { unit: comps ? '' : q?.unit || '', ro, note, aria: `Readout: ${group?.name ?? ''}${note ? `, ${note}` : ''}` }));
+  const component = (ro = false) => (comps ? row('f-component', 'Component', String(q?.component ?? ''), { unit: q?.unit || '', ro }) : '');
   let fields;
   if (kind === 'cut') {
     const m = mapFor(cat, s.plots, p), mi = s.plots.indexOf(m);
     const along = [m.x, m.y].map(d => `<button type="button" class="seg-opt mono${p.x === d ? ' on' : ''}" role="radio" aria-checked="${p.x === d}" data-act="f-along" data-along="${esc(d)}" data-fid="f-along-${esc(d)}">${esc(qName(cat, d))}</button>`).join('');
-    fields = `${maps.length > 1 ? key('f-map', 'Map', `<span class="sel-name">Plot ${mi + 1}</span><span class="muted mono">${esc(qName(cat, m.z))}</span>`, `Map: Plot ${mi + 1}`) : ''}
-      ${key('f-readout', 'Readout', `${readoutHtml}<span class="muted">from Plot ${mi + 1}</span>`, `Readout: ${esc(group?.name ?? '')}, the map's`, true)}
-      ${comps ? key('f-component', 'Component', compHtml, `Component: ${esc(String(q?.component ?? ''))}`, true) : ''}
+    fields = `${maps.length > 1 ? row('f-map', 'Map', `Plot ${mi + 1}`, { unit: qName(cat, m.z) }) : ''}
+      ${readout(true, `from Plot ${mi + 1}`)}
+      ${component(true)}
       ${seg('Along', 'pf-along', along)}
       <p class="note pf-hint">${esc(KIND_HINT.cut(hiddenOf(cat, p, s.plots)))}</p>
       ${colour()}`;
   } else {
-    const head = `${key('f-readout', 'Readout', readoutHtml, `Readout: ${esc(group?.name ?? '')}`)}
-      ${comps ? key('f-component', 'Component', compHtml, `Component: ${esc(String(q?.component ?? ''))}`) : ''}`;
+    const head = `${readout()}${component()}`;
     if (kind === 'heat') {
       fields = `${head}
-        <div class="pf-field"><span class="pf-label">X axis</span><div class="pf-xrow">${sel('f-x', p.x, AXIS_SWATCH, 'X axis')}${swap}</div></div>
-        <div class="pf-field"><span class="pf-label">Y axis</span>${sel('f-y', p.y, AXIS_SWATCH, 'Y axis')}</div>
+        <div class="pf-xrow">${axisRow('f-x', 'X axis', p.x)}${swap()}</div>
+        ${axisRow('f-y', 'Y axis', p.y)}
         ${cmapField(cmapStops(p.cmap || 'auto', p.rev))}`;
     } else if (kind === 'multi') {
       // the live plotter's Multi-line: X axis, One line per, Colours, Lines (waterfall and its spacing)
-      const swapPer = `<button type="button" class="key icon swap" data-act="f-swap" data-fid="f-swap" title="Swap x and one line per" aria-label="Swap x and one line per">${icons.swap}</button>`;
       const wf = !!p.waterfall;
       const unit = q?.unit ? ` <span class="muted mono">${esc(q.unit)}</span>` : '';
       fields = `${head}
-        <div class="pf-field"><span class="pf-label">X axis</span><div class="pf-xrow">${sel('f-x', p.x, AXIS_SWATCH, 'X axis')}${swapPer}</div></div>
-        <div class="pf-field"><span class="pf-label">One line per</span>${sel('f-per', p.per, AXIS_SWATCH, 'One line per')}</div>
+        <div class="pf-xrow">${axisRow('f-x', 'X axis', p.x)}${swap('Swap x and one line per')}</div>
+        ${axisRow('f-per', 'One line per', p.per)}
         ${cmapField(lineStops(cat, p))}
         <div class="pf-field"><span class="pf-label">Lines</span><div class="pf-xrow">
           <button type="button" class="key index${wf ? ' pressed' : ''}" data-act="f-waterfall" data-fid="f-waterfall" aria-pressed="${wf}" title="Lift each line by its place along ${esc(qName(cat, p.per))}"><span class="idx-box">${wf ? icons.check : ''}</span>waterfall</button>
@@ -107,19 +104,18 @@ function formHtml(app) {
         <p class="note pf-hint">${esc(KIND_HINT.multi(hiddenOf(cat, p, s.plots)))}</p>`;
     } else {
       const xq = cat.byId.get(p.x);
-      const xSel = p.index
-        ? `<button type="button" class="key select flat-select" data-fid="f-x" aria-disabled="true" aria-label="X axis: index">${swatch(AXIS_SWATCH)}<span class="mono sel-name">index</span></button>`
-        : sel('f-x', p.x, xq?.kind === 'readout' ? xq.color : AXIS_SWATCH, 'X axis');
-      const index = `<button type="button" class="key index${p.index ? ' pressed' : ''}" data-act="f-index" data-fid="f-index" aria-pressed="${!!p.index}" title="Plot against the point number"><span class="idx-box">${p.index ? icons.check : ''}</span>index</button>`;
+      const xRow = p.index ? row('f-x', 'X axis', 'index', { ro: true, aria: 'X axis: index' }) : row('f-x', 'X axis', xq?.name ?? '', { unit: xq?.unit || '' });
+      // P6: 1D "Plot against index" is a checkbox row under X axis, so the X axis row has the full width
       fields = `${head}
-        <div class="pf-field"><span class="pf-label">X axis</span><div class="pf-xrow">${xSel}${one ? `${swap}${index}` : !dimOf(cat, p.x) ? swap : ''}</div></div>
-        ${one ? '' : `<p class="note pf-hint">${esc(KIND_HINT.line())}</p>`}
+        <div class="pf-xrow">${xRow}${one || !dimOf(cat, p.x) ? swap() : ''}</div>
+        ${one ? check('f-index', 'Plot against index', !!p.index, 'Plot against the point number') : `<p class="note pf-hint">${esc(KIND_HINT.line())}</p>`}
         ${colour()}`;
     }
   }
   return `<div class="pl-form" role="group" aria-label="${title}">
     <div class="pf-title">${title}</div>
-    <div class="pf-field"><span class="pf-label" id="pf-type">Plot type</span><div class="seg seg-4" role="radiogroup" aria-labelledby="pf-type">${types}</div></div>
+    <div class="pf-field"><span class="pf-label-row"><span class="pf-label" id="pf-type">Plot type</span><span class="pf-type-name">${typeName}</span></span>
+      <div class="pf-track" role="radiogroup" aria-labelledby="pf-type">${types}</div></div>
     ${fields}
     <div class="pf-actions"><button type="button" class="key go" data-act="f-done" data-fid="f-done">Done</button><button type="button" class="key" data-act="f-cancel" data-fid="f-cancel">Cancel</button></div>
   </div>`;
@@ -134,9 +130,9 @@ function readoutMenu(app, anchor) {
     const can = g.items.some(ok), one = g.items.length === 1 && (g.items[0].component === null || g.items[0].component === undefined);
     const why = g.items[0].why || (heat ? 'one dimension: no map' : 'not plottable');
     return { value: g.name, current: g.name === cur, disabled: !can, group: i === 0 ? 'Readouts' : undefined, title: can ? '' : why,
-      html: `${swatch(can ? g.color : AXIS_SWATCH)}<span class="mono">${esc(g.name)}</span>${!can ? `<span class="opt-hint">${esc(why)}</span>` : one && g.items[0].unit ? `<span class="muted mono">${esc(g.items[0].unit)}</span>` : !one ? `<span class="muted">${g.items.length} components</span>` : ''}` };
+      html: `<span class="mono">${esc(g.name)}</span>${!can ? `<span class="opt-hint">${esc(why)}</span>` : one && g.items[0].unit ? `<span class="muted mono">${esc(g.items[0].unit)}</span>` : !one ? `<span class="muted">${g.items.length} components</span>` : ''}` };
   });
-  openMenu(anchor, items, { label: 'Readout', cls: 'menu-select', onPick: v => app.formChange('readout', v) });
+  openMenu(anchor, items, { label: 'Readout', field: true, cls: 'menu-select', onPick: v => app.formChange('readout', v) });
 }
 
 function componentMenu(app, anchor) {
@@ -147,7 +143,7 @@ function componentMenu(app, anchor) {
     return { value: r.component, current: r.id === q?.id, disabled: !can, title: can ? '' : r.why || '',
       html: `<span class="mono">${esc(String(r.component))}</span>${r.unit ? `<span class="muted mono">${esc(r.unit)}</span>` : ''}` };
   });
-  openMenu(anchor, items, { label: 'Component', cls: 'menu-select', onPick: v => app.formChange('component', v) });
+  openMenu(anchor, items, { label: 'Component', field: true, cls: 'menu-select', onPick: v => app.formChange('component', v) });
 }
 
 // The map a cut belongs to (shown when the page has two or more maps).
@@ -156,7 +152,7 @@ function mapMenu(app, anchor) {
   const p = s.plots[ui.form.target], cur = mapFor(cat, s.plots, p);
   const items = s.plots.map((q, i) => [q, i]).filter(([q]) => isMap(cat, q)).map(([q, i]) => ({ value: q.id, current: q === cur,
     html: `<span>Plot ${i + 1}</span><span class="muted mono">${esc(qName(cat, q.z))} · ${esc(q.x)} × ${esc(q.y)}</span>` }));
-  openMenu(anchor, items, { label: 'Map', cls: 'menu-select', onPick: v => app.formChange('map', v) });
+  openMenu(anchor, items, { label: 'Map', field: true, cls: 'menu-select', onPick: v => app.formChange('map', v) });
 }
 
 // The Y / X / Value lists of the 2D form: a heatmap's axes are its readout's dimensions; a cut's x the map's two
@@ -166,7 +162,7 @@ function axisMenu2d(app, anchor, which) {
   const p = s.plots[ui.form.target], m = mapFor(cat, s.plots, p);
   const opt = (q, i, group, disabled = false, why = '') => ({
     value: q.id, current: (which === 'z' ? p.z : p[which]) === q.id, disabled, group: i === 0 ? group : undefined, title: disabled ? why : '',
-    html: `${swatch(disabled ? AXIS_SWATCH : q.kind === 'axis' ? AXIS_SWATCH : q.color)}<span class="mono">${esc(q.name)}</span>${disabled ? `<span class="opt-hint">${esc(why)}</span>` : q.unit ? `<span class="muted mono">${esc(q.unit)}</span>` : ''}`,
+    html: `<span class="mono">${esc(q.name)}</span>${disabled ? `<span class="opt-hint">${esc(why)}</span>` : q.unit ? `<span class="muted mono">${esc(q.unit)}</span>` : ''}`,
   });
   let items;
   if (which === 'z') items = cat.readouts.map((q, i) => opt(q, i, 'Readouts', !q.map, q.why || 'one dimension: no map'));
@@ -179,7 +175,7 @@ function axisMenu2d(app, anchor, which) {
     const reads = cat.readouts.filter(q => q.plot && q.id !== p.y && q.dims.join() === ds.join());
     items = [...stackOpts(cat, axesOf(cat, p.y), opt), ...reads.map((q, i) => opt(q, i, 'Readouts'))];
   }
-  openMenu(anchor, items, { label: { z: 'Value', y: 'Y axis', x: 'X axis', per: 'One line per' }[which], cls: 'menu-select', onPick: v => app.formChange(which, v) });
+  openMenu(anchor, items, { label: { z: 'Value', y: 'Y axis', x: 'X axis', per: 'One line per' }[which], field: true, cls: 'menu-select', onPick: v => app.formChange(which, v) });
 }
 
 // The Colours list: name on the left, the map on the right, grouped as in the live plotter.
@@ -191,7 +187,7 @@ function cmapMenu(app, anchor) {
   const items = CMAP_MENU.map(([k, t, group, tip]) => ({ value: k, current: k === cur, group: group || undefined,
     title: multi && k === 'auto' ? 'The readout’s colour, light to dark' : tip || '',
     html: `<span class="menu-text">${t}</span><i class="cmap-snip" style="background:${gradient(stops(k))}"></i>` }));
-  openMenu(anchor, items, { label: 'Colours', cls: 'menu-cmap', onPick: v => app.formChange('cmap', v) });
+  openMenu(anchor, items, { label: 'Colours', field: true, cls: 'menu-cmap', onPick: v => app.formChange('cmap', v) });
 }
 
 export function renderLeft(el, app) {
@@ -202,9 +198,9 @@ export function renderLeft(el, app) {
     return;
   }
   const rows = s.plots.map((p, i) => {
+    // the Plot type's glyph (X2), in the line's colour; a heatmap's in ink
     const col = p.type === 'heat' ? '#181817' : colorOf(cat, p);
-    const glyph = p.type === 'heat' ? '' : drawMode(cat, p) === 'points' ? icons.dots : icons.squiggle;
-    const tile = p.type === 'heat' ? `<span class="pl-tile well map-tile"><i style="background:${gradient(CMAPS.signed, '135deg')}"></i></span>` : `<span class="pl-tile well" style="color:${col}">${glyph}</span>`;
+    const tile = `<span class="pl-tile well" style="color:${col}">${GLYPH[kindOf(p)]}</span>`;
     return `<div class="pl-row${i === s.sel ? ' sel' : ''}" role="listitem">
       <button type="button" class="pl-main" data-act="select" data-i="${i}" data-fid="row:${p.id}" aria-pressed="${i === s.sel}">
         ${tile}
@@ -232,11 +228,11 @@ function axisMenu(app, anchor, which) {
   const on = id => (which === 'y' ? p.y === id : !p.index && p.x === id);
   const opt = (q, i, group, disabled = false) => ({
     value: q.id, current: on(q.id), disabled, group: i === 0 ? group : undefined, title: disabled ? q.why : '',
-    html: `${swatch(disabled ? AXIS_SWATCH : q.color)}<span class="mono">${esc(q.name)}</span>${disabled ? `<span class="opt-hint">${esc(q.why)}</span>` : q.unit ? `<span class="muted mono">${esc(q.unit)}</span>` : ''}`,
+    html: `<span class="mono">${esc(q.name)}</span>${disabled ? `<span class="opt-hint">${esc(q.why)}</span>` : q.unit ? `<span class="muted mono">${esc(q.unit)}</span>` : ''}`,
   });
   const reads = cat.readouts.filter(q => q.plot || which === 'y');
   openMenu(anchor, [...cat.axis.map((q, i) => opt(q, i, 'Sweep axis')), ...reads.map((q, i) => opt(q, i, 'Readouts', !q.plot))],
-    { label: which === 'y' ? 'Y axis' : 'X axis', cls: 'menu-select', onPick: v => app.formChange(which, v) });
+    { label: which === 'y' ? 'Y axis' : 'X axis', field: true, cls: 'menu-select', onPick: v => app.formChange(which, v) });
 }
 
 function moreMenu(app, anchor, i) {

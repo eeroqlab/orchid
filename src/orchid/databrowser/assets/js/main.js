@@ -270,5 +270,10 @@ window.addEventListener('hashchange', () => {
   else center.revealSelected();                  // a reload or a shared link shows the selected run
   window.addEventListener('pagehide', keepBrowse);
   setInterval(() => refresh(false), POLL_MS);
+  // Back from the Plot page (the browser keeps this page as it was) or back to this tab: previews may have changed,
+  // so the thumbnails on screen are asked for again, once now and once after the Plot page's last write has landed.
+  const fresher = () => { app.thumbs.refresh(app.s.sel ? [app.s.sel] : []); };
+  window.addEventListener('pageshow', e => { if (e.persisted) { fresher(); setTimeout(fresher, 1500); } });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') fresher(); });
   window.__browse = app;                         // for inspection while debugging
 })();

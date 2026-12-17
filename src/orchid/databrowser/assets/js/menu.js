@@ -27,11 +27,12 @@ function outside(e) {
   if (open && !open.panel.contains(e.target) && !open.anchor.contains(e.target)) closeMenu(false);
 }
 
-export function openMenu(anchor, items, { onPick, onClose, cls = '', align = 'left', label = '', grid = 0, checks = false } = {}) {
+// With `field`, a form field's list (polish-01 X1): as wide as the field, the chosen item pressed in with a ✓.
+export function openMenu(anchor, items, { onPick, onClose, cls = '', align = 'left', label = '', grid = 0, checks = false, field = false } = {}) {
   if (open && open.anchor === anchor) { closeMenu(); return; }
   closeMenu(false);
   const panel = document.createElement('div');
-  panel.className = `menu ${cls}`;
+  panel.className = `menu ${cls}${field ? ' menu-field' : ''}`;
   panel.setAttribute('role', checks ? 'menu' : 'listbox');
   if (label) panel.setAttribute('aria-label', label);
   let html = '';
@@ -42,13 +43,15 @@ export function openMenu(anchor, items, { onPick, onClose, cls = '', align = 'le
     if (it.group) html += `<div class="menu-group" role="presentation">${it.group}</div>`;
     const state = it.action ? 'role="menuitem"' : checks ? `role="menuitemcheckbox" aria-checked="${!!it.checked}"` : `role="option" aria-selected="${!!it.current}"`;
     const body = it.action ? `${it.icon || ''}<span class="menu-text">${it.html}</span>`
-      : checks ? `${box(it.checked)}<span class="menu-text">${it.html}</span>${it.kbd ? `<kbd class="mono">${it.kbd}</kbd>` : ''}` : it.html;
+      : checks ? `${box(it.checked)}<span class="menu-text">${it.html}</span>${it.kbd ? `<kbd class="mono">${it.kbd}</kbd>` : ''}`
+      : field ? `${it.html}<span class="menu-tick">${it.current ? CHECK : ''}</span>` : it.html;
     html += `<div class="menu-opt${it.danger ? ' danger' : ''}${it.current ? ' current' : ''}" ${state} tabindex="-1" data-i="${i}"` +
       `${it.disabled ? ' aria-disabled="true"' : ''}${it.title ? ` title="${it.title}"` : ''}>${body}</div>`;
   });
   panel.innerHTML = grid ? `<div class="menu-grid" style="grid-template-columns:repeat(${grid},1fr)">${html}</div>` : html;
   document.body.append(panel);
   const r = anchor.getBoundingClientRect();
+  if (field) panel.style.width = `${r.width}px`;
   const w = panel.offsetWidth;
   let left = align === 'right' ? r.right - w : r.left;
   left = Math.max(8, Math.min(left, innerWidth - w - 8));

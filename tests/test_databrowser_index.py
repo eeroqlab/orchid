@@ -41,9 +41,8 @@ class TestSampleData:
 
     def test_every_run_matches_the_fixture(self, snapshot, fixture):
         runs = {r["path"]: r for r in snapshot["runs"]}
-        # the brief's fixture has the 19 Design runs; 2026-12-05/bluefors/0003 (a 1D lock-in run, components on a 1D
-        # run) was added to the sample data later and isn't in it
-        assert set(runs) - set(fixture) == {"2026-12-05/bluefors/0003"} and set(fixture) <= set(runs) and len(runs) == 20
+        # the 19 Design runs and 2026-12-05/bluefors/0003, the 1D lock-in run (polish-01 Data)
+        assert set(runs) == set(fixture) and len(runs) == 20
         for path, f in fixture.items():
             r = runs[path]
             for key in ("name", "kind", "status", "started", "dur", "sample", "operator", "tags", "settings", "axes", "events"):

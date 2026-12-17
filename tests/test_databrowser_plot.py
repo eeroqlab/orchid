@@ -66,18 +66,18 @@ def test_a_line_run(client):
     assert d["one_d"] and d["id"] == "0001" and d["day"] == "2026-12-03" and d["fridge"] == "iceox"
     assert d["controllers"] == [{"id": "Vgt", "name": "Vgt", "unit": "V", "n": 201}] and d["along"] == "Vgt"
     assert [(q["id"], q["unit"], q["color"], q["plot"]) for q in d["quantities"]] == [
-        ("current", "nA", "#257DE0", True), ("phase", "deg", "#AD7E00", True)]
+        ("current", "nA", "#0072B2", True), ("phase", "deg", "#E69F00", True)]
 
 
-def test_a_trace_over_one_axis_is_a_2d_run_and_one_over_more_waits(client):
+def test_a_trace_is_a_2d_readout_over_any_number_of_axes(client):
     # plot-2d: a trace in a 1-axis sweep is a map (Vgt × freq), its components named `vna.mag` / `vna.phase`;
-    # a trace in a 2+-axis sweep (the cube's spectrum) waits for the next round.
+    # a trace in a 2+-axis sweep (the cube's spectrum: B × Vsd × Vgt × freq) too, with sliders for the rest.
     d = describe(client, "2026-12-04/iceox/0004")
     q = {x["id"]: x for x in d["quantities"]}
     assert d["two_d"] and d["one_d"] is False
     assert q["vna.mag"]["map"] and q["vna.phase"]["map"] and q["vna_min"]["plot"] and not q["vna_min"]["map"]
     s = {x["id"]: x for x in describe(client, "2026-12-04/iceox/0001")["quantities"]}["spectrum"]
-    assert s["plot"] is False and s["why"] == "trace · next round"
+    assert s["plot"] and s["map"] and s["why"] is None and s["dims"] == ["B", "Vsd", "Vgt", "freq"]
 
 
 def test_a_monitor_offers_time(client):

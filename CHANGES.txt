@@ -1031,3 +1031,46 @@ Layouts saved before are translated when loaded.
     (X, Y), no image, to try Component on a 1D run in the Data Viewer; listed in examples/README.md. The sample-data
     index test names the 1D lock-in run added to the sample data (20 runs). examples/live_viewer_scenarios.py,
     examples/README.md, tests/test_databrowser_index.py.
+79. Data Viewer Plot: polish round 1 (briefs/plot-2d/polish-01). Bugs: a link or workspace.json with a step this
+    version doesn't know, or settings out of range, opens the run with those steps skipped and a toast ("Skipped
+    1 step this version doesn't know"), and any other field of a saved plot that doesn't fit takes its default
+    (B1); a cut's note says "To process it on its own, change its Plot type to Line." (B2); the steps chip makes
+    way for the value chip: top right, else bottom right, else shortened to `2 steps` with the full text on hover
+    (B3); Measurements: names never wrap, a long value wraps only at `·` and `,`, and Max at / Min at on a stacked
+    axis drop the `#850 ·` index (B4); the colour bar's middle label is left out within 14 px of an end label
+    (B5). Look: page #E3E3DF, wells and pressed keys #E8E8E4, a firmer panel edge, no #ECECE9 / #E4E4E0 left
+    (G2); the Okabe–Ito palette: readouts blue #0072B2, amber #E69F00, pink #CC79A7, the Colour row six colours
+    and ink, pins amber, pink, sky, green, vermilion, blue; colours in older saves map by place in the list (X3);
+    the lightest multi-line line and stacked block are at least 45 % from white to the readout colour (P3); no
+    ring around the selected plot, only the orange edge tab on the left edge of its data frame (P1). Edit form: Plot type is a
+    sunken track of four glyphs, the type's name on the label line, and the plot list's tiles use the glyphs (X2);
+    each field is one 32 px sunken row with its name inside, the value, the unit and a chevron, lists as wide as
+    the field with ✓ on the chosen item (X1); no colour dashes before names (G1); 1D "Plot against index" and
+    "Reverse colours" are checkbox rows (P6). Plots: the multi-line row says `· 41 lines` (P4); Draw as Auto with
+    25 points or fewer draws lines and points (P7); stacked axes: a faint full-height line at labelled ticks, a
+    6 px tick at the other block boundaries (P8). The Browse fixture gets 2026-12-05/bluefors/0003 and the index
+    test checks the 20 runs exactly. New tests/test_databrowser_page.py runs the page in headless Chrome (skipped
+    without Chrome or websockets) for B1 and the old colours. src/orchid/databrowser/plotdata.py,
+    assets/databrowser.css, assets/js/icons.js, assets/js/menu.js, assets/js/plot/ (model.js, main.js, left.js,
+    center.js, right.js, map.js), tests/test_databrowser_plot.py, tests/test_databrowser_index.py,
+    tests/test_databrowser_page.py, docs/design/briefs/browse/sample-runs.json, docs/orchid.md.
+80. Data Viewer Plot (2D): stacked-axis follow-up to polish-01. Tick labels at block starts give the outer value
+    only, never rotated and without the unit, which moves into the axis title (`Vsd (mV) ▸ Vgt`); when labels
+    would overlap, every k-th block start is labelled, k from the axis's length on screen and its zoom (checked
+    again after each zoom or resize), with the faint full separators at the labelled starts only. The same on a
+    stacked y axis and on map axes. Hover chips on stacked axes drop the `#n ·` index, as Measurements did
+    (`Vsd 0 mV · Vgt 0 V · B 0.5 T · 0.2969 nA`). assets/js/plot/center.js, model.js, main.js,
+    tests/test_databrowser_page.py, docs/orchid.md.
+81. Data Viewer: Plot 1 is always the run's preview in Browse; the "Preview in Browse" section (Use selected plot)
+    is gone from the Plot page's right panel. The preview is written when Plot 1 (or the heatmap a cut follows)
+    changes, including a reorder; opening a run still writes nothing. Browse shows new previews on return: the
+    Plot page writes a pending preview before going back (and with keepalive when the page closes), and Browse,
+    when the browser restores it from its page cache or its tab is shown again, asks again for the thumbnails on
+    screen and the selected run's. assets/js/plot/main.js, right.js, assets/js/thumbs.js, assets/js/main.js,
+    databrowser.css, docs/orchid.md.
+82. Data Viewer Plot (2D): a trace readout plots in a sweep of any number of axes, not only one or two. The
+    cube's `spectrum` (B × Vsd × Vgt × freq, iceox 0001 and 0002) is no longer greyed "trace · next round": it
+    can be a map of any two of its dimensions (or a stacked axis) with sliders for the others, a cut, a line or
+    Multi-line, with steps, Measurements, Copy Python and the Browse preview. The processing path was already
+    general; only the readout list held it back. src/orchid/databrowser/plot2d.py,
+    tests/test_databrowser_plot.py, tests/test_databrowser_plot2d.py, docs/orchid.md.

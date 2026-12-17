@@ -23,7 +23,7 @@ from . import process
 
 __all__ = ["axis_info", "describe_run", "plot_series", "python_text", "quantities", "raw", "spec_for", "spec_thumb"]
 
-SLOTS = ["#257DE0", "#AD7E00", "#D6578F"]          # colour.md: readout colours by order in the run
+SLOTS = ["#0072B2", "#E69F00", "#CC79A7"]          # colour.md: readout colours by order in the run (Okabe–Ito)
 INDEX = "index"
 TIME = "time"
 
@@ -365,7 +365,7 @@ def python_text(run_dir: str, run, plots: list) -> str:
 # ── preview.json ─────────────────────────────────────────────────────
 
 def spec_for(run, plot: dict) -> dict:
-    """The ``spec`` "Use selected plot" writes: the y quantity, its x, and the plot's steps with what they run
+    """The ``spec`` the Plot page writes for its Plot 1: the y quantity, its x, and the plot's steps with what they run
     against (its x, or the index). y may be the sweep axis (no readout then)."""
     p = _plan(run, plot)
     q = _q(run, p["y"])

@@ -6,8 +6,8 @@ import { esc } from '../format.js';
 import { icons } from '../icons.js';
 import { openMenu } from '../menu.js';
 import { drawTicks, laneHtml, wireLanes } from './lane.js';
-import { MAP_MARGIN, barHtml, edges, mapOverlay, paintMap, wireMap } from './map.js';
-import { MAX_LINES, RAW, atIndex, colorOf, colourScale, dimOf, drawMode, fmtNum, gradient, hiddenOf, isAxis, lineStops, mapFor, mapsOf, nearestIndex, partsOf,
+import { MAP_MARGIN, barHtml, edges, mapOverlay, paintMap, placeStepsChip, wireMap } from './map.js';
+import { MAX_LINES, RAW, atIndex, lineRows, colorOf, colourScale, dimOf, drawMode, fmtNum, gradient, hiddenOf, isAxis, lineStops, mapFor, mapsOf, nearestIndex, partsOf,
   stackText, stopAt, xKey } from './model.js';
 
 const S = (c, r, cs = 1, rs = 1) => [c, r, cs, rs];
@@ -252,11 +252,11 @@ export class Center {
     const ex = edges(c.XS), ey = edges(c.YS);
     const xr = s.zoom[p.x] || [ex.lo, ex.hi], yr = s.yzoom[p.id] || [ey.lo, ey.hi];
     const cat = this.app.cat;
-    const axis = (name, unit, r, d) => ({ title: { text: axisTitle(name, unit), font: AXIS_FONT, standoff: 8 }, showgrid: false, zeroline: false, showline: false,
-      ticks: '', tickfont: TICK_FONT, automargin: false, range: r, autorange: false, ...stackTicks(cat, d) });
-    const layout = { margin: MAP_MARGIN, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', font: AXIS_FONT, showlegend: false, hovermode: false,
-      dragmode: 'zoom', xaxis: axis(e.x_label, e.x_unit, xr, p.x), yaxis: axis(e.y_label, e.y_unit, yr, p.y),
-      shapes: [...blockLines(cat, p.x, 'x'), ...blockLines(cat, p.y, 'y')] };
+    const M = MAP_MARGIN, sp = this.stackFirst(c, p.x, p.y, M, xr, yr);
+    const axis = (name, unit, r, d, ticks) => ({ title: { text: titleOf(cat, d, name, unit), font: AXIS_FONT, standoff: 8 }, showgrid: false, zeroline: false,
+      showline: false, ticks: '', tickfont: TICK_FONT, automargin: false, range: r, autorange: false, ...ticks });
+    const layout = { margin: M, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', font: AXIS_FONT, showlegend: false, hovermode: false,
+      dragmode: 'zoom', xaxis: axis(e.x_label, e.x_unit, xr, p.x, sp.x), yaxis: axis(e.y_label, e.y_unit, yr, p.y, sp.y), shapes: sp.shapes };
     const trace = { type: 'scatter', x: [ex.lo, ex.hi], y: [ey.lo, ey.hi], mode: 'markers', marker: { opacity: 0 }, hoverinfo: 'skip' };
     this.guard = true;
     window.Plotly.react(c.gd, [trace], layout, { displayModeBar: false, doubleClick: false, responsive: true, scrollZoom: false, showTips: false });
@@ -356,7 +356,7 @@ export class Center {
       } else { Y = data.arrays[e.y]; R = data.arrays[e.raw]; }
       c.X = X; c.Y = Y; c.pinYs = pins;
       const col = colorOf(cat, p);
-      const mode = drawMode(cat, p);
+      const mode = drawMode(cat, p, X.length);
       const type = X.length > GL_ABOVE ? 'scattergl' : 'scatter';
       const traces = [];
       // Auto against a readout: points with a faint line in measurement order, except a derivative, where that line
@@ -392,14 +392,15 @@ export class Center {
       if (!xr && sweepAxis) xr = finiteRange(X);
       if (!xr && p.index) xr = [0, Math.max(1, X.length - 1)];
       const yr = s.yzoom[p.id] || (e.type === 'cut' ? (s.raw && e.has_steps && !e.unit_changed ? e.y_range_raw : e.y_range) : e.y_range) || null;
+      const M = { l: 64, r: 12, t: 8, b: 42 }, sp = this.stackFirst(c, p.x, null, M, xr, null);
       const layout = {
-        margin: { l: 64, r: 12, t: 8, b: 42 }, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', font: AXIS_FONT,
+        margin: M, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', font: AXIS_FONT,
         showlegend: false, hovermode: false, dragmode: 'zoom',
-        xaxis: { title: { text: axisTitle(e.x_label, e.x_unit), font: AXIS_FONT, standoff: 8 }, gridcolor: GRID, zeroline: false, showline: false,
-          ticks: '', tickfont: TICK_FONT, automargin: false, ...(xr ? { range: xr, autorange: false } : { autorange: true }), ...stackTicks(cat, p.x) },
+        xaxis: { title: { text: titleOf(cat, p.x, e.x_label, e.x_unit), font: AXIS_FONT, standoff: 8 }, gridcolor: GRID, zeroline: false, showline: false,
+          ticks: '', tickfont: TICK_FONT, automargin: false, ...(xr ? { range: xr, autorange: false } : { autorange: true }), ...sp.x },
         yaxis: { title: { text: axisTitle(e.y_label, e.y_unit), font: AXIS_FONT, standoff: 8 }, gridcolor: GRID, zeroline: false, showline: false,
           ticks: '', tickfont: TICK_FONT, automargin: false, ...(yr ? { range: yr, autorange: false } : { autorange: true }) },
-        shapes: blockLines(cat, p.x, 'x'),
+        shapes: sp.shapes,
       };
       this.guard = true;
       window.Plotly.react(c.gd, traces, layout, { displayModeBar: false, doubleClick: false, responsive: true, scrollZoom: false, showTips: false });
@@ -415,10 +416,9 @@ export class Center {
   // neighbours); the y axis then has no tick labels and its title says the spacing.
   drawMulti(c, p, e) {
     const { s, data, cat } = this.app;
+    c.stack = null;                                       // never stacked (restack() leaves it alone)
     const X = data.arrays[e.x], P = data.arrays[e.z], YS = data.arrays[e.ys], nx = e.nx, ny = e.ny;
-    const stride = Math.max(1, Math.ceil(ny / MAX_LINES)), rows = [];
-    for (let r = 0; r < ny; r += stride) rows.push(r);
-    if (rows.at(-1) !== ny - 1) rows.push(ny - 1);
+    const stride = Math.max(1, Math.ceil(ny / MAX_LINES)), rows = lineRows(ny);
     const stops = lineStops(cat, p);
     let lo = Infinity, hi = -Infinity;
     for (const v of YS) if (Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
@@ -548,6 +548,7 @@ export class Center {
     }
     if (e.chip.length) html += `<div class="chip-steps mono">${esc(e.chip.join(' → '))}</div>`;
     c.layer.innerHTML = `<div class="pc-clip" style="left:${L}px;top:${T}px;width:${W}px;height:${H}px">${html}</div>`;
+    placeStepsChip(c.layer.firstChild, e.chip.length);
   }
 
   // ── pointer, zoom ──────────────────────────────────────────────────
@@ -604,11 +605,33 @@ export class Center {
         if (c.kind === 'heat') paintMap(c, p);
         this.overlay(c);
       });
-      c.gd.on('plotly_afterplot', () => { if (c.kind === 'heat') paintMap(c, app.s.plots[c.i]); this.overlay(c); });
+      c.gd.on('plotly_afterplot', () => { if (c.kind === 'heat') paintMap(c, app.s.plots[c.i]); this.overlay(c); this.restack(c); });
     };
     c.hook = hook;
     const obs = new MutationObserver(() => { if (c.gd.on) { hook(); obs.disconnect(); } });
     obs.observe(c.gd, { childList: true });
+  }
+
+  // Stacked axes (polish-01 follow-up): which block starts get a label depends on the axis's length on screen and its
+  // range. The first draw estimates the length from the card; after each draw (a zoom, a resize) restack() checks it
+  // with Plotly's own and relays out the ticks and separators if the spacing changed.
+  stackFirst(c, xd, yd, M, xr, yr) {
+    const w = c.area.clientWidth - M.l - M.r, h = c.area.clientHeight - M.t - M.b;
+    c.stack = { xd, yd };
+    const sp = stackParts(this.app.cat, xd, yd, w, xr, h, yr);
+    c.stack.key = sp.key;
+    return sp;
+  }
+
+  restack(c) {
+    const fl = c.gd._fullLayout;
+    if (!c.stack || !fl?.xaxis || (!isStacked(this.app.cat, c.stack.xd) && !isStacked(this.app.cat, c.stack.yd))) return;
+    const sp = stackParts(this.app.cat, c.stack.xd, c.stack.yd, fl.xaxis._length, fl.xaxis.range, fl.yaxis._length, fl.yaxis.range);
+    if (sp.key === c.stack.key) return;
+    c.stack.key = sp.key;
+    const upd = { shapes: sp.shapes };
+    for (const [ax, t] of [['xaxis', sp.x], ['yaxis', sp.y]]) for (const [k, v] of Object.entries(t)) upd[`${ax}.${k}`] = v;
+    window.Plotly.relayout(c.gd, upd);
   }
 
   // Apply an x range to every plot with this x key (linked zoom), except the one it came from.
@@ -722,26 +745,50 @@ function barSvg(b, x0, y0) {
 
 const isStacked = (cat, d) => !!cat.byId.get(d)?.stack;
 
+
 // A stacked axis's ticks: at the start of the blocks, naming the outer value (at most about 8 named).
-function stackTicks(cat, d) {
-  const t = cat.byId.get(d);
-  if (!t?.stack) return {};
-  const [a, b] = t.parts.map(k => dimOf(cat, k)), every = Math.max(1, Math.ceil(a.n / 8)), vals = [], text = [];
-  for (let o = 0; o < a.n; o += every) { vals.push(o * b.n); text.push(`${fmtNum(a.values[o], 3)}${a.unit ? ` ${a.unit}` : ''}`); }
-  return { tickmode: 'array', tickvals: vals, ticktext: text };
+// A stacked axis's labels (polish-01 follow-up): the outer value at a block start, without its unit (the title has
+// it: `Vsd (mV) ▸ Vgt`), never rotated; every k-th block start, k chosen so the labels don't overlap at `px` pixels
+// for the blocks in `range` (all of them when there's no range).
+function stackEvery(cat, d, which, px, range) {
+  const [a, b] = cat.byId.get(d).parts.map(k => dimOf(cat, k));
+  const slot = which === 'x' ? Math.max(...a.values.map(v => fmtNum(v, 3).length)) * 6.8 + 16 : 22;
+  const blocks = range ? Math.abs(range[1] - range[0]) / b.n : a.n;
+  return Math.max(1, Math.ceil(blocks * slot / Math.max(px, 1)));
 }
 
-// Faint lines between the blocks of a stacked axis (`which`: the axis it is on).
-function blockLines(cat, d, which) {
-  const t = cat.byId.get(d);
-  if (!t?.stack) return [];
-  const [a, b] = t.parts.map(k => dimOf(cat, k)), out = [];
+function stackTicks(cat, d, every) {
+  const [a, b] = cat.byId.get(d).parts.map(k => dimOf(cat, k)), vals = [], text = [];
+  for (let o = 0; o < a.n; o += every) { vals.push(o * b.n); text.push(fmtNum(a.values[o], 3)); }
+  return { tickmode: 'array', tickvals: vals, ticktext: text, tickangle: 0 };
+}
+
+// The blocks of a stacked axis (`which`: the axis it is on), polish-01 P8: a faint full-length line only at the
+// labelled block starts, and a 6 px tick on the axis edge at every other block boundary.
+function blockLines(cat, d, which, every) {
+  const [a, b] = cat.byId.get(d).parts.map(k => dimOf(cat, k)), out = [];
   for (let o = 1; o < a.n; o++) {
-    const v = o * b.n - 0.5;
-    out.push(which === 'x' ? { type: 'line', xref: 'x', yref: 'paper', x0: v, x1: v, y0: 0, y1: 1, line: { color: 'rgba(24,24,23,.14)', width: 1 }, layer: 'above' }
-      : { type: 'line', xref: 'paper', yref: 'y', x0: 0, x1: 1, y0: v, y1: v, line: { color: 'rgba(24,24,23,.14)', width: 1 }, layer: 'above' });
+    const v = o * b.n - 0.5, full = o % every === 0;
+    const line = { color: full ? 'rgba(24,24,23,.09)' : 'rgba(24,24,23,.18)', width: 1 };
+    const across = full ? { y0: 0, y1: 1 } : { ysizemode: 'pixel', yanchor: 0, y0: 0, y1: 6 };
+    out.push(which === 'x' ? { type: 'line', xref: 'x', yref: 'paper', x0: v, x1: v, ...across, line, layer: 'above' }
+      : { type: 'line', xref: 'paper', yref: 'y', y0: v, y1: v, ...(full ? { x0: 0, x1: 1 } : { xsizemode: 'pixel', xanchor: 0, x0: 0, x1: 6 }), line, layer: 'above' });
   }
   return out;
+}
+
+// Ticks and separators of a plot's stacked axes (y only on a heatmap; null otherwise).
+function stackParts(cat, xd, yd, w, xr, h, yr) {
+  const ex = isStacked(cat, xd) ? stackEvery(cat, xd, 'x', w, xr) : 0, ey = yd && isStacked(cat, yd) ? stackEvery(cat, yd, 'y', h, yr) : 0;
+  return { x: ex ? stackTicks(cat, xd, ex) : {}, y: ey ? stackTicks(cat, yd, ey) : {}, key: `${ex}|${ey}`,
+    shapes: [...(ex ? blockLines(cat, xd, 'x', ex) : []), ...(ey ? blockLines(cat, yd, 'y', ey) : [])] };
+}
+
+// An axis title: `Vgt (V)`; a stacked axis's carries its outer part's unit, `Vsd (mV) ▸ Vgt`.
+function titleOf(cat, d, name, unit) {
+  if (!isStacked(cat, d)) return axisTitle(name, unit);
+  const [a, b] = cat.byId.get(d).parts.map(k => dimOf(cat, k));
+  return esc(`${a.name}${a.unit ? ` (${a.unit})` : ''} ▸ ${b.name}`);
 }
 
 // A line with a gap (NaN) after every block of n points.

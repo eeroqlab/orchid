@@ -117,7 +117,9 @@ function paintBar(c) {
   bar.querySelector('[data-h="hi"]').setAttribute('aria-valuetext', fmtNum(scale.hi));
   bar.querySelector('[data-h="lo"]').setAttribute('aria-valuetext', fmtNum(scale.lo));
   const midV = lo < 0 && hi > 0 ? 0 : (lo + hi) / 2;
-  bar.querySelector('.cb-ticks').innerHTML = [[hi, 0], [midV, 50], [lo, 100]].map(([v, t]) =>
+  // the middle label (0 on a signed map) is left out when it would sit within 14 px of an end label (B5)
+  const midPx = ((hi - midV) / (hi - lo || 1)) * H, midOk = midPx >= 14 && H - midPx >= 14;
+  bar.querySelector('.cb-ticks').innerHTML = [[hi, 0], ...(midOk ? [[midV, 50]] : []), [lo, 100]].map(([v, t]) =>
     `<span class="mono" style="top:${t === 50 ? pos(midV) : `${t}%`}">${fmtNum(v, 3)}</span>`).join('');
 }
 
@@ -127,6 +129,25 @@ export const barHtml = () => `<div class="cb-col"><canvas></canvas>
   <div class="cb-ticks"></div>`;
 
 // ── the layer: crosshair, chips, pin lines ───────────────────────────
+// The steps chip never covers the value chips (polish-01 B3): top right, else bottom right; if neither is free, it
+// shortens to its step count (`2 steps`) with the full text on hover, at the first spot that is free (else top right).
+export function placeStepsChip(clip, n) {
+  const st = clip?.querySelector('.chip-steps');
+  if (!st) return;
+  const box = clip.getBoundingClientRect();
+  const others = [...clip.querySelectorAll('.chip-v, .chip-map, .chip-x')].map(el => el.getBoundingClientRect());
+  const free = () => {
+    const r = st.getBoundingClientRect();
+    return r.left >= box.left - 1 && others.every(b => r.right <= b.left - 4 || r.left >= b.right + 4 || r.bottom <= b.top - 2 || r.top >= b.bottom + 2);
+  };
+  const full = st.textContent;
+  for (const short of [false, true]) {
+    if (short) { st.textContent = `${n} step${n === 1 ? '' : 's'}`; st.title = full; st.classList.add('short'); }
+    for (const low of [false, true]) { st.classList.toggle('low', low); if (free()) return; }
+  }
+  st.classList.remove('low');
+}
+
 
 export function mapOverlay(center, c) {
   const { app } = center, { s, cat } = app;
@@ -163,6 +184,7 @@ export function mapOverlay(center, c) {
   }
   if (e.chip.length) html += `<div class="chip-steps mono">${esc(e.chip.join(' → '))}</div>`;
   c.layer.innerHTML = `<div class="pc-clip" style="${box}">${html}</div>`;
+  placeStepsChip(c.layer.firstChild, e.chip.length);
   c.area.style.cursor = c.drag ? (c.drag.dir === 'h' ? 'ns-resize' : 'ew-resize') : c.hot ? 'pointer' : 'crosshair';
   c.area.title = c.hot ? 'Click to unpin; drag to move' : '';
 }

@@ -6,7 +6,7 @@ import { esc } from '../format.js';
 import { icons } from '../icons.js';
 import { openMenu } from '../menu.js';
 import { sliderHtml, wireSliders } from '../slider.js';
-import { STEPS, activeCount, colourIndex, colourScale, describe, dimOf, fmtNum, isAxis, lut, mapFor, nearestIndex, partsOf, qName, shownSteps, summary } from './model.js';
+import { STEPS, activeCount, describe, dimOf, fmtNum, isAxis, mapFor, nearestIndex, partsOf, qName, shownSteps, summary, wrapAt } from './model.js';
 
 const STEP_GAP = 6;                        // px between step cards (.steps gap)
 
@@ -18,11 +18,9 @@ export class Right {
     el.innerHTML = `<div class="pane-body rt">
       <section class="rt-sec" aria-labelledby="rt-proc"><div class="rt-proc"></div></section>
       <section class="rt-sec rt-pins-sec" aria-labelledby="rt-pins" hidden><div class="rt-pins"></div></section>
-      <section class="rt-sec" aria-labelledby="rt-meas"><div class="rt-meas"></div></section>
-      <section class="rt-sec" aria-labelledby="rt-prev"><div class="rt-prev"></div></section></div>`;
+      <section class="rt-sec" aria-labelledby="rt-meas"><div class="rt-meas"></div></section></div>`;
     this.proc = el.querySelector('.rt-proc');
     this.meas = el.querySelector('.rt-meas');
-    this.prev = el.querySelector('.rt-prev');
     this.pins = el.querySelector('.rt-pins');
     this.pinsSec = el.querySelector('.rt-pins-sec');
     this.wirePins();
@@ -36,7 +34,6 @@ export class Right {
       else if (b.dataset.act === 'meas-toggle') this.app.toggleMeasure();
       else if (b.dataset.act === 'find') this.app.setFind(b.dataset.find);
     });
-    this.prev.addEventListener('click', e => { if (e.target.closest('[data-act="preview"]')) this.app.togglePreview(); });
   }
 
   // ── what the list edits ────────────────────────────────────────────
@@ -54,7 +51,6 @@ export class Right {
     this.renderProc();
     this.renderPins();
     this.renderMeasure();
-    this.renderPreview();
   }
 
   renderProc() {
@@ -71,7 +67,7 @@ export class Right {
       const steps = (m?.steps || []).filter(st => STEPS[st.op]);
       const cards = steps.length ? `<ol class="steps ro" aria-label="The map's steps">${steps.map(st => `<li class="step${st.on === false ? ' off' : ''}"><div class="step-row">
         <span class="step-main"><span class="step-name">${STEPS[st.op].name}</span><span class="step-sum mono">${esc(summary(st, m.x, true))}</span></span></div></li>`).join('')}</ol>` : '';
-      this.proc.innerHTML = `${title}<p class="note rt-note">This cut is a ${p.x === m?.x ? 'row' : 'column'} of Plot ${mi + 1}'s map, so it shows the map's steps${steps.length ? '' : ' (none yet)'}. To process it on its own, Detach it from the ⋯ menu.</p>${cards}
+      this.proc.innerHTML = `${title}<p class="note rt-note">This cut is a ${p.x === m?.x ? 'row' : 'column'} of Plot ${mi + 1}'s map, so it shows the map's steps${steps.length ? '' : ' (none yet)'}. To process it on its own, change its Plot type to Line.</p>${cards}
         <button type="button" class="rt-add" data-act="edit-map" data-i="${mi}" data-fid="edit-map">${icons.enter}<span>Edit on Plot ${mi + 1}</span></button>`;
       return;
     }
@@ -286,7 +282,7 @@ export class Right {
     const rows = this.app.measureRows(), d = this.app.showDelta(e);
     this.meas.innerHTML = head + modes +
       `<table class="meas" id="meas-body"><thead><tr><th scope="col">Measure</th><th scope="col">Value</th>${d ? '<th scope="col">Δ vs raw</th>' : ''}</tr></thead><tbody>
-      ${rows.map(r => `<tr><th scope="row">${r.name}</th><td class="mono">${r.value}</td>${d ? `<td class="mono dim">${r.delta}</td>` : ''}</tr>`).join('')}
+      ${rows.map(r => `<tr><th scope="row">${r.name}</th><td class="mono">${wrapAt(r.value)}</td>${d ? `<td class="mono dim">${wrapAt(r.delta)}</td>` : ''}</tr>`).join('')}
       </tbody></table>
       <p class="note">${esc(this.app.measureNote(e, find))}${data.status === null ? ` Measured on the ${data.written} points so far.` : ''}</p>`;
   }
@@ -309,7 +305,7 @@ export class Right {
     if (!ready) { this.meas.innerHTML = head + `<p class="note">${e && !e.ok ? esc(e.why) : 'Measuring…'}</p>`; return; }
     if (p.type === 'heat') {
       this.meas.innerHTML = head + `<table class="meas" id="meas-body"><thead><tr><th scope="col">Measure</th><th scope="col">Value</th></tr></thead><tbody>
-        ${this.app.mapRows().map(r => `<tr><th scope="row">${r.name}</th><td class="mono">${esc(r.value)}</td></tr>`).join('')}</tbody></table>
+        ${this.app.mapRows().map(r => `<tr><th scope="row">${r.name}</th><td class="mono">${wrapAt(r.value)}</td></tr>`).join('')}</tbody></table>
         <p class="note">${esc(this.app.whereText())}</p>`;
       return;
     }
@@ -322,7 +318,7 @@ export class Right {
       : `${this.app.measureNote(m, find)} ${this.app.whereText()}`;
     this.meas.innerHTML = head + modes +
       `<table class="meas" id="meas-body"><thead><tr><th scope="col">Measure</th><th scope="col">Value</th>${d ? '<th scope="col">Δ vs raw</th>' : ''}</tr></thead><tbody>
-      ${rows.map(r => `<tr><th scope="row">${r.name}</th><td class="mono">${r.value}</td>${d ? `<td class="mono dim">${r.delta}</td>` : ''}</tr>`).join('')}
+      ${rows.map(r => `<tr><th scope="row">${r.name}</th><td class="mono">${wrapAt(r.value)}</td>${d ? `<td class="mono dim">${wrapAt(r.delta)}</td>` : ''}</tr>`).join('')}
       </tbody></table><p class="note">${esc(note)}</p>`;
   }
 
@@ -383,28 +379,6 @@ export class Right {
     this.pins.addEventListener('pointerover', e => { const r = e.target.closest('.pin-row'); app.hoverPin(r ? +r.dataset.k : null); });
     this.pins.addEventListener('pointerleave', () => app.hoverPin(null));
   }
-
-  // ── preview ────────────────────────────────────────────────────────
-  renderPreview() {
-    const { s, data, run } = this.app;
-    const p = this.plot();
-    const e = p && data?.byId.get(p.id);
-    let line = '';
-    if (e?.ok && e.type === 'heat') line = '<canvas class="prev-map" aria-hidden="true"></canvas>';
-    else if (e?.ok && e.type === 'multi') {                          // the line under the pointer, else the middle one
-      const r = this.app.lineHover?.id === p.id && Number.isInteger(this.app.lineHover.row) ? this.app.lineHover.row : Math.floor(e.ny / 2);
-      line = sparkline(data.arrays[e.z].subarray(r * e.nx, (r + 1) * e.nx), 120, 40);
-    } else if (e?.ok && e.type === 'cut') line = sparkline(this.app.measureEntry().off ? new Float32Array(0) : (center2dLine(this.app, p, e) || new Float32Array(0)), 120, 40);
-    else if (e?.ok) {
-      const Y = data.arrays[e.y];
-      line = sparkline(Y, 120, 40);
-    }
-    this.prev.innerHTML = `${secHead('rt-prev', 'Preview in Browse')}
-      ${(run.one_d || run.two_d) && p ? `<button type="button" class="key prev-key${s.preview ? ' pressed' : ''}" data-act="preview" data-fid="preview" aria-pressed="${s.preview}">
-        <span class="prev-thumb well">${line}</span><span class="prev-text"><span>Use selected plot</span><span class="note">${s.preview ? `Plot ${s.sel + 1} is the run’s preview` : 'Browse keeps its own choice'}</span></span></button>` : '<p class="note">Nothing plotted.</p>'}`;
-    const cv = this.prev.querySelector('.prev-map');
-    if (cv) mapThumb(cv, data, e);
-  }
 }
 
 // A section heading (polish-02 Q1): centred, with the target as a muted subline; `extra` (the copy key) sits on the
@@ -413,43 +387,3 @@ function secHead(id, name, sub = '', extra = '') {
   return `<header class="plot-head"><h2 class="plot-title" id="${id}">${name}</h2>${sub ? `<p class="plot-sub">${esc(sub)}</p>` : ''}${extra}</header>`;
 }
 
-// A polyline of the finite points in measurement order, as Browse draws thumbnails.
-function sparkline(Y, w, h) {
-  const idx = [];
-  for (let i = 0; i < Y.length; i++) if (Number.isFinite(Y[i])) idx.push(i);
-  if (idx.length < 2) return '';
-  let lo = Infinity, hi = -Infinity;
-  for (const i of idx) { lo = Math.min(lo, Y[i]); hi = Math.max(hi, Y[i]); }
-  const n = Y.length - 1 || 1, span = hi - lo || 1, pad = 4;
-  const step = Math.max(1, Math.floor(idx.length / 240));
-  const pts = [];
-  for (let k = 0; k < idx.length; k += step) {
-    const i = idx[k];
-    pts.push(`${(pad + (w - 2 * pad) * i / n).toFixed(1)},${(h - pad - (h - 2 * pad) * (Y[i] - lo) / span).toFixed(1)}`);
-  }
-  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><polyline points="${pts.join(' ')}" fill="none" stroke="#181817" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
-}
-
-// The map as Browse will show it: the plane with the Auto colours, no bar, no cursor (brief plot-2d §6d).
-function mapThumb(cv, data, e) {
-  const Z = data.arrays[e.z], nx = e.nx, ny = e.ny, XS = data.arrays[e.xs], YS = data.arrays[e.ys];
-  cv.width = nx; cv.height = ny;
-  const g = cv.getContext('2d'), img = g.createImageData(nx, ny), px = new Uint32Array(img.data.buffer);
-  const scale = colourScale({ cmap: 'auto', range: 'auto' }, e.stats), table = lut(scale.stops);
-  const xAsc = XS[nx - 1] >= XS[0], yAsc = YS[ny - 1] >= YS[0];
-  for (let r = 0; r < ny; r++) {
-    const j = yAsc ? ny - 1 - r : r;
-    for (let q = 0; q < nx; q++) px[r * nx + q] = table[colourIndex(scale, Z[j * nx + (xAsc ? q : nx - 1 - q)])];
-  }
-  g.putImageData(img, 0, 0);
-}
-
-// A cut's live line (at the map cursor), for the preview sparkline.
-function center2dLine(app, p, e) {
-  const j = app.mc.pos[e.other], P = app.data.arrays[e.z];
-  if (!Number.isInteger(j)) return null;
-  if (e.dir === 'x') return P.subarray(j * e.nx, (j + 1) * e.nx);
-  const out = new Float32Array(e.ny);
-  for (let r = 0; r < e.ny; r++) out[r] = P[r * e.nx + j];
-  return out;
-}
