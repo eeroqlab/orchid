@@ -1130,3 +1130,18 @@ Layouts saved before are translated when loaded.
     While a day or fridge is grouped by hour the sort menu reads Newest first / Oldest first, both "by start
     time", and leaves out Start time (the same there). assets/js/center.js, left.js, databrowser.css,
     tests/test_databrowser_page.py, docs/orchid.md.
+87. Data Viewer Plot: events on plots for monitor runs (brief plot-1d/events, E1–E7). A monitor's events.yaml is
+    served with the run on the plots' time axis (t = time − first sample time), each parameter with its kind
+    (number, on/off, text), count, range and unit. Units come from an event's own `unit`, else this run's
+    procedure.yaml, else the newest run in the root that sweeps a controller of that name, same fridge first.
+    Parameters get Okabe–Ito colours that skip the plotted lines' colours, fixed while the page is open. Every plot
+    against time, in 1D and 2D, gets a 14 px event strip (hover tooltip, click to select, follows zoom), and state
+    lanes under the plots show numbers as a step line with their range, on/off as bands and text as labelled
+    segments. A new Events section, last in the right panel, has a chip per parameter (hide or show), a lanes
+    checkbox, List | State, and a listbox stepped with ↑/↓. Selecting an event draws its line through the plots
+    and lanes, moves the value chips to the nearest point, shows `t 5.01 s · Vgt −0.5 → 0.25 V` under the time
+    axis, scrolls a zoomed plot to it (Esc clears), and is kept in the URL and workspace.json (`events`).
+    PNG/SVG include strips and lanes, CSV adds <run>-events.csv, Copy Python reads the events, and the Browse
+    inspector has an `events  262 · Vgt, RF, Vsd, B` row. src/orchid/databrowser/events.py (new), app.py,
+    index.py, plotdata.py, plot2d.py, assets/js/plot/events.js (new), center.js, main.js, right.js,
+    assets/js/inspector.js, databrowser.css, tests/test_databrowser_events.py (new), docs/orchid.md.

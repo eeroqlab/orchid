@@ -812,3 +812,73 @@ h1, h2, p { margin: 0; }
 .pin-del { flex: none; width: 30px; height: 30px; margin-left: 3px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted-on-well); }
 .pin-del:hover { color: var(--s-error); background: rgba(24,24,23,.05); }
 .pins-clear { position: absolute; right: 0; top: 0; }
+
+/* ── events on time plots (brief plot-1d/events) ─────────────────────── */
+/* E2: a 14 px strip above every time plot's data, ticks per event in the parameter's colour */
+.pc-ev { position: absolute; inset: 0; pointer-events: none; }
+.ev-strip { position: absolute; height: 14px; border-radius: 4px; background: #EFEFEC; pointer-events: auto; }
+.ev-strip svg { display: block; overflow: visible; }
+.ev-tip { position: absolute; bottom: 19px; transform: translateX(-50%); height: 22px; padding: 0 8px; border-radius: 6px; line-height: 22px; font-size: 11px; white-space: nowrap;
+  background: var(--text); color: #fff; pointer-events: none; z-index: 5; }
+.ev-tip[hidden] { display: none; }
+/* E5: the selected event's line through the plot, and its chip by the time axis */
+.ev-line { position: absolute; width: 2px; margin-left: -1px; pointer-events: none; }
+.chip-x.ev-mark i { width: 7px; height: 7px; border-radius: 50%; box-shadow: 0 0 0 1.5px rgba(255,255,255,.85); flex: none; }
+.pc-ev .chip-x.ev-mark { bottom: auto; }
+/* E3: state lanes under the time plots, on their time axis; the name in the plot's left margin */
+.ct-lanes { position: relative; flex: none; }
+.ct-lanes[hidden] { display: none; }
+.ev-lane { position: absolute; left: 0; right: 0; height: 26px; }
+.ev-lane-name { position: absolute; top: 0; line-height: 26px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+.ev-lane-box { position: absolute; top: 0; height: 26px; border-radius: 5px; background: #FBFBFA; overflow: hidden; }
+.ev-lane-box::after { content: ''; position: absolute; inset: 0; border-radius: 5px; box-shadow: inset 0 0 0 1px rgba(24,24,23,.10); pointer-events: none; }
+.ev-lane-box svg { position: absolute; left: 0; top: 0; display: block; }
+.ev-seg { position: absolute; top: 0; height: 26px; padding: 0 5px; line-height: 26px; font-size: 11px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ev-lane-range { position: absolute; right: 6px; top: 6px; height: 14px; padding: 0 3px; border-radius: 3px; line-height: 14px; font-size: 10px; color: var(--muted); background: rgba(251,251,250,.88); }
+
+/* E4: the Events section, last in the right panel; its list fills the rest of the panel */
+.rt-ev-sec { flex: 1 0 auto; min-height: 380px; display: flex; flex-direction: column; }
+.rt-ev-sec[hidden] { display: none; }
+.rt-ev { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ev-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.ev-chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border: 0; border-radius: 8px; background: var(--key); box-shadow: var(--key-shadow);
+  color: var(--text); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; }
+.ev-chip i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.ev-chip-n { font-size: 11px; font-weight: 400; color: var(--muted); }
+.ev-chip:not(.on) { background: transparent; box-shadow: inset 0 0 0 1px rgba(24,24,23,.10); color: var(--muted); }
+.ev-check { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 2px; margin-bottom: 6px; border: 0; border-radius: 7px; background: none;
+  color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.ev-track { height: 34px; margin-bottom: 10px; }
+.ev-track .pf-seg { font-size: 12px; font-weight: 500; }
+.ev-list { position: relative; flex: 1 1 0; min-height: 220px; overflow: auto; border-radius: 10px; background: var(--card); box-shadow: var(--raised); }
+.ev-list:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ev-lhead, .ev-row { display: grid; grid-template-columns: 44px 44px 1fr 14px 56px 22px; column-gap: 4px; align-items: center; padding: 0 10px; }
+.ev-lhead, .ev-shead { position: sticky; top: 0; z-index: 2; height: 28px; font-size: 11px; color: var(--muted); background: var(--card); box-shadow: 0 1px 0 var(--hairline); }
+.ev-lhead .r { text-align: right; }
+.ev-row, .ev-srow { position: relative; height: 30px; cursor: pointer; }
+.ev-row:hover, .ev-srow:hover { background: rgba(24,24,23,.035); }
+.ev-row.sel, .ev-srow.sel { background: var(--sel-row); }
+.ev-row.sel > .selbar, .ev-srow.sel > .selbar { display: block; }
+.ev-t { font-size: 11.5px; color: var(--muted); }
+.ev-pill { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 20px; border-radius: 5px; overflow: hidden;
+  font-size: 12px; font-weight: 500; color: var(--text); white-space: nowrap; }
+.ev-from { text-align: right; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ev-arrow { text-align: center; font-size: 11px; color: var(--muted); }
+.ev-to { text-align: right; font-size: 12.5px; font-weight: 500; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ev-to.rep { color: var(--muted); font-weight: 400; }                      /* a value set again, unchanged */
+.ev-unit { font-size: 11px; color: var(--muted); }
+.ev-row.bool .ev-to { grid-column: 3 / -1; display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding-right: 26px; font-size: 12px; }
+.ev-switch { position: relative; display: inline-block; flex: none; width: 22px; height: 12px; border-radius: 6px; background: #D6D6D1; vertical-align: middle; }
+.ev-switch i { position: absolute; top: 2px; left: 2px; width: 8px; height: 8px; border-radius: 50%; background: #fff; box-shadow: 0 1px 1px rgba(24,24,23,.2); }
+.ev-switch.on i { left: 12px; }
+/* State view (option D): one column per shown parameter, the changed value tinted, the others faint */
+.ev-sgrid { display: inline-block; min-width: 100%; vertical-align: top; }
+.ev-shead, .ev-srow { display: grid; column-gap: 6px; align-items: center; padding: 0 10px; }
+.ev-sc { text-align: right; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ev-sc.faint { color: #A8A8A2; }
+.ev-box { display: inline-block; padding: 1px 6px; border-radius: 5px; font-size: 12px; font-weight: 600; color: var(--text); }
+.ev-shead .ev-sc { overflow: visible; }
+.ev-state .ev-t { position: sticky; left: 0; z-index: 1; background: var(--card); align-self: stretch; display: flex; align-items: center; }
+.ev-state .ev-shead .ev-t { background: var(--card); }
+.ev-state .ev-srow.sel .ev-t { background: #FAEDE8; }
+.ev-foot { margin: 8px 0 0; font-size: 12px; }

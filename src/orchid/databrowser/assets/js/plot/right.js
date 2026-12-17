@@ -6,6 +6,7 @@ import { esc } from '../format.js';
 import { icons } from '../icons.js';
 import { openMenu } from '../menu.js';
 import { sliderHtml, wireSliders } from '../slider.js';
+import { revealRow, sectionHtml, wireSection } from './events.js';
 import { STEPS, activeCount, describe, dimOf, fmtNum, isAxis, mapFor, nearestIndex, partsOf, qName, shownSteps, summary, wrapAt } from './model.js';
 
 const STEP_GAP = 6;                        // px between step cards (.steps gap)
@@ -18,11 +19,15 @@ export class Right {
     el.innerHTML = `<div class="pane-body rt">
       <section class="rt-sec" aria-labelledby="rt-proc"><div class="rt-proc"></div></section>
       <section class="rt-sec rt-pins-sec" aria-labelledby="rt-pins" hidden><div class="rt-pins"></div></section>
-      <section class="rt-sec" aria-labelledby="rt-meas"><div class="rt-meas"></div></section></div>`;
+      <section class="rt-sec" aria-labelledby="rt-meas"><div class="rt-meas"></div></section>
+      <section class="rt-sec rt-ev-sec" aria-labelledby="rt-ev" hidden><div class="rt-ev"></div></section></div>`;
     this.proc = el.querySelector('.rt-proc');
     this.meas = el.querySelector('.rt-meas');
     this.pins = el.querySelector('.rt-pins');
     this.pinsSec = el.querySelector('.rt-pins-sec');
+    this.ev = el.querySelector('.rt-ev');
+    this.evSec = el.querySelector('.rt-ev-sec');
+    wireSection(this.ev, app);
     this.wirePins();
     this.proc.addEventListener('click', e => this.click(e));
     this.proc.addEventListener('keydown', e => this.key(e));
@@ -51,6 +56,22 @@ export class Right {
     this.renderProc();
     this.renderPins();
     this.renderMeasure();
+    this.renderEvents();
+  }
+
+  // ── events (E4): below Measurements, the list filling the rest of the panel ─────
+  renderEvents() {
+    const app = this.app;
+    this.evSec.hidden = !app.ev;
+    if (!app.ev) { this.ev.innerHTML = ''; return; }
+    const was = this.ev.querySelector('.ev-list'), top = was?.scrollTop ?? 0, left = was?.scrollLeft ?? 0, focused = was && was.contains(document.activeElement);
+    const view = app.s.ev.view;
+    this.ev.innerHTML = sectionHtml(app);
+    const list = this.ev.querySelector('.ev-list');
+    if (list && this.evView === view) { list.scrollTop = top; list.scrollLeft = left; }
+    this.evView = view;
+    if (app.s.ev.sel !== null) revealRow(this.ev, app.s.ev.sel);
+    if (focused) list?.focus({ preventScroll: true });
   }
 
   renderProc() {

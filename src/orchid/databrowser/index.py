@@ -312,6 +312,12 @@ class RootIndex:
         path = os.path.join(self.root, *rel.split("/"))
         return path if is_run(path) else None
 
+    def entries(self) -> list[dict]:
+        """The runs listed so far, without a new scan (a full scan when nothing is listed yet)."""
+        with self._lock:
+            runs = [e for _, e in self._entries.values()]
+        return runs or self.scan()
+
     def scan(self) -> list[dict]:
         with self._lock:
             entries = {}

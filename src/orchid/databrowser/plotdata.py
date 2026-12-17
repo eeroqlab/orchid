@@ -427,7 +427,11 @@ def python_text(run_dir: str, run, plots: list) -> str:
             body.append(f"y{k} = {_call(step, f'y{k}', f'x{k}')}")
     if needs_np or any("np." in line for line in body):
         head.insert(0, "import numpy as np")
-    return "\n".join(head + [""] + body) + "\n"
+    from . import events as E
+    imp, ev = E.python_lines(run_dir, _pystr(str(run_dir)))
+    if imp:
+        head.append(imp)
+    return "\n".join(head + [""] + body + ev) + "\n"
 
 
 # ── preview.json ─────────────────────────────────────────────────────

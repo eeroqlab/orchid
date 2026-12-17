@@ -5,6 +5,7 @@
 import { esc } from '../format.js';
 import { icons } from '../icons.js';
 import { openMenu } from '../menu.js';
+import { STRIP_SPACE, drawLanes, drawStrip, evChipAt, evPoint, eventsCsv, exportSvg, isTimePlot, lanesHeight, lanesShown, wireStrip } from './events.js';
 import { drawTicks, laneHtml, wireLanes } from './lane.js';
 import { MAP_MARGIN, barHtml, edges, mapOverlay, paintMap, placeStepsChip, wireMap } from './map.js';
 import { MAX_LINES, RAW, atIndex, lineRows, colorOf, colourScale, dimOf, drawMode, fmtNum, gradient, hiddenOf, isAxis, lineStops, mapFor, mapsOf, nearestIndex, partsOf,
@@ -46,12 +47,13 @@ export class Center {
     this.el = el; this.app = app;
     this.cards = new Map();                    // plot id -> {card, gd, layer, title}
     this.guard = false;
-    el.innerHTML = `<div class="pane-body ct"><div class="ct-head"></div><p class="note ct-skipped" hidden></p><div class="ct-grid"></div><div class="ct-extra"></div><div class="ct-note" hidden></div>
+    el.innerHTML = `<div class="pane-body ct"><div class="ct-head"></div><p class="note ct-skipped" hidden></p><div class="ct-grid"></div><div class="ct-lanes" hidden></div><div class="ct-extra"></div><div class="ct-note" hidden></div>
       <p class="note ct-foot"></p></div>`;
     this.head = el.querySelector('.ct-head');
     this.skipped = el.querySelector('.ct-skipped');
     this.grid = el.querySelector('.ct-grid');
     this.extra = el.querySelector('.ct-extra');
+    this.lanes = el.querySelector('.ct-lanes');
     this.note = el.querySelector('.ct-note');
     this.foot = el.querySelector('.ct-foot');
     this.head.addEventListener('click', e => this.headClick(e));
@@ -149,13 +151,14 @@ export class Center {
     const card = document.createElement('div');
     card.className = 'pc';
     card.setAttribute('role', 'group');
-    card.innerHTML = `<div class="pc-title"></div><div class="pc-area"><div class="pc-bg" hidden></div><canvas class="pc-map" hidden></canvas><div class="pc-plot"></div><div class="pc-frame" hidden></div><div class="pc-layer"></div><div class="pc-cbar" hidden>${barHtml()}</div></div><div class="pc-lanes" hidden></div>`;
+    card.innerHTML = `<div class="pc-title"></div><div class="pc-area"><div class="pc-bg" hidden></div><canvas class="pc-map" hidden></canvas><div class="pc-plot"></div><div class="pc-frame" hidden></div><div class="pc-layer"></div><div class="pc-ev"></div><div class="pc-cbar" hidden>${barHtml()}</div></div><div class="pc-lanes" hidden></div>`;
     const c = { card, title: card.querySelector('.pc-title'), area: card.querySelector('.pc-area'), gd: card.querySelector('.pc-plot'), layer: card.querySelector('.pc-layer'),
       bg: card.querySelector('.pc-bg'), frame: card.querySelector('.pc-frame'), canvas: card.querySelector('.pc-map'), cbar: card.querySelector('.pc-cbar'),
-      lanes: card.querySelector('.pc-lanes'), id: p.id, drawn: false, kind: p.type === 'heat' ? 'heat' : 'line', hk: null };
+      lanes: card.querySelector('.pc-lanes'), ev: card.querySelector('.pc-ev'), id: p.id, drawn: false, kind: p.type === 'heat' ? 'heat' : 'line', hk: null };
     card.classList.toggle('heat', c.kind === 'heat');
     this.cards.set(p.id, c);
     this.wireCard(c);
+    wireStrip(this, c);
     if (c.kind === 'heat') wireMap(this, c);
     c.title.addEventListener('click', e => { const b = e.target.closest('[data-act="range"]'); if (b) this.rangeMenu(b, c); });
     return c;
@@ -225,16 +228,37 @@ export class Center {
       this.grid.append(cell);
     }
     this.extra.hidden = !this.extra.children.length;
+    this.lanes.hidden = !lanesShown(this.app, this);
+    if (!this.lanes.hidden) this.lanes.style.height = `${lanesHeight(this.app)}px`;
     this.fitHeight();
+    this.lanesSoon();
     requestAnimationFrame(() => this.resizeAll());
+  }
+
+  // Is plot i in the layout grid (not below it)?
+  inGrid(i) {
+    const { s } = this.app;
+    return this.narrow || i < layoutById(s.layout).slots.length;
+  }
+
+  // The state lanes (events, E3), redrawn once per frame after the plots under them moved.
+  lanesSoon() {
+    if (this.lanesFrame) return;
+    this.lanesFrame = requestAnimationFrame(() => { this.lanesFrame = 0; drawLanes(this); });
+  }
+
+  // A time plot gets room above its data for the event strip (E2).
+  topped(M, p) {
+    return this.app.ev && isTimePlot(p) ? { ...M, t: M.t + STRIP_SPACE } : M;
   }
 
   // The layout fills the pane's height, less the header and the footer note (P9); extra plots go below it.
   fitHeight() {
     if (this.narrow || !(this.app.run?.one_d || this.app.run?.two_d)) { this.grid.style.height = ''; return; }
     const body = this.grid.parentElement, cs = getComputedStyle(body), gap = parseFloat(cs.rowGap) || 14;
+    const lanes = lanesShown(this.app, this) ? lanesHeight(this.app) + gap : 0;
     const avail = body.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - this.head.offsetHeight - this.foot.offsetHeight - 2 * gap
-      - (this.skipped.hidden ? 0 : this.skipped.offsetHeight + gap);
+      - (this.skipped.hidden ? 0 : this.skipped.offsetHeight + gap) - lanes;
     this.grid.style.height = `${Math.max(320, Math.floor(avail))}px`;
   }
 
@@ -252,7 +276,7 @@ export class Center {
     const ex = edges(c.XS), ey = edges(c.YS);
     const xr = s.zoom[p.x] || [ex.lo, ex.hi], yr = s.yzoom[p.id] || [ey.lo, ey.hi];
     const cat = this.app.cat;
-    const M = MAP_MARGIN, sp = this.stackFirst(c, p.x, p.y, M, xr, yr);
+    const M = this.topped(MAP_MARGIN, p), sp = this.stackFirst(c, p.x, p.y, M, xr, yr);
     const axis = (name, unit, r, d, ticks) => ({ title: { text: titleOf(cat, d, name, unit), font: AXIS_FONT, standoff: 8 }, showgrid: false, zeroline: false,
       showline: false, ticks: '', tickfont: TICK_FONT, automargin: false, range: r, autorange: false, ...ticks });
     const layout = { margin: M, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', font: AXIS_FONT, showlegend: false, hovermode: false,
@@ -392,7 +416,7 @@ export class Center {
       if (!xr && sweepAxis) xr = finiteRange(X);
       if (!xr && p.index) xr = [0, Math.max(1, X.length - 1)];
       const yr = s.yzoom[p.id] || (e.type === 'cut' ? (s.raw && e.has_steps && !e.unit_changed ? e.y_range_raw : e.y_range) : e.y_range) || null;
-      const M = { l: 64, r: 12, t: 8, b: 42 }, sp = this.stackFirst(c, p.x, null, M, xr, null);
+      const M = this.topped({ l: 64, r: 12, t: 8, b: 42 }, p), sp = this.stackFirst(c, p.x, null, M, xr, null);
       const layout = {
         margin: M, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', font: AXIS_FONT,
         showlegend: false, hovermode: false, dragmode: 'zoom',
@@ -438,7 +462,7 @@ export class Center {
     const per = dimOf(cat, p.per);
     const title = step ? `${axisTitle(e.y_label, e.y_unit)} · +${esc(fmtNum(step, 3))}${e.y_unit ? ` ${esc(e.y_unit)}` : ''} per ${esc(per?.name || p.per)} step` : axisTitle(e.y_label, e.y_unit);
     const layout = {
-      margin: { l: 64, r: 12, t: 8, b: 42 }, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', font: AXIS_FONT,
+      margin: this.topped({ l: 64, r: 12, t: 8, b: 42 }, p), paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', font: AXIS_FONT,
       showlegend: false, hovermode: false, dragmode: 'zoom',
       xaxis: { title: { text: axisTitle(e.x_label, e.x_unit), font: AXIS_FONT, standoff: 8 }, gridcolor: GRID, zeroline: false, showline: false,
         ticks: '', tickfont: TICK_FONT, automargin: false, ...(xr ? { range: xr, autorange: false } : { autorange: true }) },
@@ -484,7 +508,7 @@ export class Center {
     const { s, data, cat } = this.app;
     const e = c.entry;
     if (!e || !c.drawn) return;
-    if (c.kind === 'heat') { mapOverlay(this, c); return; }
+    if (c.kind === 'heat') { mapOverlay(this, c); this.evOverlay(c); return; }
     const fl = c.gd._fullLayout;
     if (!fl || !fl.xaxis || !fl.yaxis) return;
     const xa = fl.xaxis, ya = fl.yaxis;
@@ -536,8 +560,8 @@ export class Center {
           const y = py(q.y[k]);
           if (x >= -4 && x <= W + 4 && y >= -4 && y <= H + 4) html += `<div class="cur-dot" style="left:${x}px;top:${y}px;background:${q.c}"></div>`;
         }
-        const xt = esc(xText(xv));
-        html += `<div class="chip-x mono" style="left:${Math.max(0, Math.min(W, x))}px">${xt}</div>`;
+        const xt = esc(xText(xv)), evc = evChipAt(this.app, c, p, k);
+        html += `<div class="chip-x mono${evc ? ' ev-mark' : ''}" style="left:${Math.max(0, Math.min(W, x))}px">${evc || xt}</div>`;
       }
       const val = v => (Number.isFinite(v) ? `${fmtNum(v)}${e.y_unit ? ` ${esc(e.y_unit)}` : ''}` : '—');
       if (lines.length) html += `<div class="chip-v mono">${lines.map(q => `<span class="chip-part"><i style="background:${q.c}"></i>${val(q.y[k])}</span>`).join('')}</div>`;
@@ -549,6 +573,14 @@ export class Center {
     if (e.chip.length) html += `<div class="chip-steps mono">${esc(e.chip.join(' → '))}</div>`;
     c.layer.innerHTML = `<div class="pc-clip" style="left:${L}px;top:${T}px;width:${W}px;height:${H}px">${html}</div>`;
     placeStepsChip(c.layer.firstChild, e.chip.length);
+    this.evOverlay(c);
+  }
+
+  // The event strip and line on a time plot; the lanes follow the plot they hang from.
+  evOverlay(c) {
+    const p = this.app.s.plots[c.i];
+    drawStrip(this, c, p);
+    if (this.app.ev && isTimePlot(p)) this.lanesSoon();
   }
 
   // ── pointer, zoom ──────────────────────────────────────────────────
@@ -558,7 +590,7 @@ export class Center {
     // A click anywhere on the card (title, axes, data) selects the plot; a drag (zoom) doesn't. Plotly covers the
     // page while a drag may start, so the release lands on its cover, not here: it is caught on the window.
     c.card.addEventListener('pointerdown', e => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || e.target.closest?.('.ev-strip')) return;     // a click on the event strip picks an event
       const x0 = e.clientX, y0 = e.clientY;
       window.addEventListener('pointerup', u => {
         if (Math.hypot(u.clientX - x0, u.clientY - y0) < 4) app.select(c.i);
@@ -587,7 +619,7 @@ export class Center {
     c.area.addEventListener('pointerleave', () => {
       if (!app.run.two_d || c.kind === 'heat' || c.hk === null) return;
       cancelAnimationFrame(frame);
-      c.hk = null; c.hrow = null;
+      c.hk = evPoint(app, c, app.s.plots[c.i]); c.hrow = null;      // with an event chosen, the chips go back to it
       this.overlay(c);
       this.hovered(c, null);
     });
@@ -677,7 +709,11 @@ export class Center {
   async export(kind) {
     const app = this.app;
     const name = `${app.run.id}-plots`;
-    if (kind === 'csv') { download(new Blob([app.csv()], { type: 'text/csv' }), `${name}.csv`); return; }
+    if (kind === 'csv') {
+      download(new Blob([app.csv()], { type: 'text/csv' }), `${name}.csv`);
+      if (app.ev) setTimeout(() => download(new Blob([eventsCsv(app.ev.list)], { type: 'text/csv' }), `${app.run.id}-events.csv`), 300);
+      return;
+    }
     const cards = [...this.cards.values()].filter(c => c.drawn).sort((a, b) => a.i - b.i);
     if (!cards.length) return;
     const box = this.grid.parentElement.getBoundingClientRect();
@@ -690,8 +726,10 @@ export class Center {
       return { url, title: `Plot ${c.i + 1}`, x: r.left - box.left, y: r.top - box.top, ax: a.left - box.left, ay: a.top - box.top, w: a.width, h: a.height, right: r.right - box.left, bottom: a.bottom - box.top,
         fx: xa._offset, fy: ya._offset, fw: xa._length, fh: ya._length, heat };
     }));
-    const W = Math.ceil(Math.max(...items.map(i => i.right)) + 16), H = Math.ceil(Math.max(...items.map(i => i.bottom)) + 16);
+    const lanesBox = !this.lanes.hidden && app.ev ? this.lanes.getBoundingClientRect() : null;
+    const W = Math.ceil(Math.max(...items.map(i => i.right)) + 16), H = Math.ceil(Math.max(...items.map(i => i.bottom), lanesBox ? lanesBox.bottom - box.top : 0) + 16);
     const ox = 16 - Math.min(...items.map(i => i.x)), oy = 16 - Math.min(...items.map(i => i.y));
+    const evSvg = exportSvg(this, box, ox, oy);                          // the event strips and lanes, as drawn (E7)
     if (kind === 'svg') {
       // The frame is the hairline one: exports never draw the selection outline (P8).
       const body = items.map(i => `<text x="${i.x + ox + 64}" y="${i.y + oy + 14}" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#181817">${i.title}</text>` +
@@ -699,7 +737,7 @@ export class Center {
         (i.heat ? `<image x="${i.ax + ox + i.fx}" y="${i.ay + oy + i.fy}" width="${i.fw}" height="${i.fh}" preserveAspectRatio="none" style="image-rendering:pixelated" href="${i.heat.map}"/>` + barSvg(i.heat.bar, i.ax + ox, i.ay + oy) : '') +
         `<image x="${i.ax + ox}" y="${i.ay + oy}" width="${i.w}" height="${i.h}" href="${i.url}"/>` +
         `<rect x="${i.ax + ox + i.fx + 0.5}" y="${i.ay + oy + i.fy + 0.5}" width="${i.fw - 1}" height="${i.fh - 1}" rx="7.5" fill="none" stroke="rgba(24,24,23,.10)"/>`).join('');
-      const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><rect width="100%" height="100%" fill="#F7F7F5"/>${body}</svg>`;
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><rect width="100%" height="100%" fill="#F7F7F5"/>${body}${evSvg}</svg>`;
       download(new Blob([svg], { type: 'image/svg+xml' }), `${name}.svg`);
       return;
     }
@@ -724,6 +762,10 @@ export class Center {
       }
       g.drawImage(img, i.ax + ox, i.ay + oy, i.w, i.h);
       g.beginPath(); g.roundRect(fx + 0.5, fy + 0.5, i.fw - 1, i.fh - 1, 7.5); g.strokeStyle = 'rgba(24,24,23,.10)'; g.lineWidth = 1; g.stroke();
+    }
+    if (evSvg) {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${evSvg}</svg>`;
+      g.drawImage(await loadImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`), 0, 0, W, H);
     }
     cv.toBlob(b => download(b, `${name}.png`), 'image/png');
   }

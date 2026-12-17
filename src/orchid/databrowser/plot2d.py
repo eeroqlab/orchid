@@ -765,7 +765,11 @@ def python_text(run_dir: str, run, plots: list, cursor: dict | None = None) -> s
             body += ["", f"# Plot {k}: {label}{_u(unit)} against {p['x']}" + (f" at {_at_text(ctx, hid, p['hidden'])}" if p["hidden"] else "")] + lines + xline
             for s in p["steps"]:                                    # the plot's steps, against its x
                 body.append(f"y{k} = {_step_call(s, f'y{k}', None, f'x{k}', None)}")
-    return "\n".join(head + [""] + defs + body) + "\n"
+    from . import events as E
+    imp, ev = E.python_lines(run_dir, _pystr(str(run_dir)))
+    if imp:
+        head.append(imp)
+    return "\n".join(head + [""] + defs + body + ev) + "\n"
 
 
 # ── preview.json ─────────────────────────────────────────────────────

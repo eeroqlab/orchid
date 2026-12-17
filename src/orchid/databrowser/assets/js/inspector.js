@@ -33,6 +33,14 @@ function axisRows(run, detail) {
     `</span><span class="n mono">${a.n}</span></div>`).join('');
 }
 
+// E7: a monitor run with events: `events  262 · Vgt, RF, Vsd, B` (the count and parameters, from events.yaml).
+function eventsRow(run, detail) {
+  if (run.kind !== 'monitor' || !run.events) return '';
+  const n = detail?.event_count, names = detail?.event_params || [];
+  if (n === undefined) return '';
+  return `<div class="kv kv-events"><span class="k">events</span><span class="v"><span><span class="mono">${n ?? '—'}</span>${names.length ? ` · ${names.map(esc).join(', ')}` : ''}</span></span></div>`;
+}
+
 // I3: what the preview shows, as a badge inside it ("current · nA"; a derived preview gives its rule's text) and
 // its data range for the tooltip ("current: -1.29 … 2.96 nA").
 function previewText(rec, thumb) {
@@ -145,7 +153,7 @@ export class Inspector {
         <div class="kv"><span class="k">sample · operator</span><span class="v">${esc(run.sample || '—')} · ${esc(run.operator || '—')}</span></div>
         <div class="kv"><span class="k">started</span><span class="v mono">${stamp(run.started)}</span></div>
         <div class="kv"><span class="k">duration</span><span class="v mono">${duration(run.dur)}</span></div>
-        <div class="kv"><span class="k">size</span><span class="v mono">${size(rec?.size)}</span></div>
+        <div class="kv"><span class="k">size</span><span class="v mono">${size(rec?.size)}</span></div>${eventsRow(run, detail)}
         <div class="kv"><span class="k">write mode</span><span class="v mono">${esc(run.settings?.write_mode || (run.kind === 'monitor' ? 'streaming' : '—'))}</span></div>
         <div class="kv"><span class="k">files</span><span class="v mono wrap">${esc(files)}</span></div>
       </div></div>`;

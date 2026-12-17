@@ -41,7 +41,7 @@ from flask import Flask, Response, abort, jsonify, request, send_file, send_from
 from ..vault import open_run
 from .index import RootIndex
 from .roots import NoAnswer, check, display_names, make_entry, within
-from . import plot2d, plotdata, workspace
+from . import events, plot2d, plotdata, workspace
 from .store import Store
 from .thumbs import ThumbQueue, made_from
 
@@ -167,8 +167,10 @@ def create_app(roots: list[str | Path] = (), *, store: Store | None = None, work
 
     @app.get("/api/plot/run")
     def api_plot_run():
-        _, rel, path, run = plot_run(request.args)
-        return jsonify({**plotdata.describe_run(run, rel), "version": _version(path, run), "workspace": workspace.read(path)})
+        lv, rel, path, run = plot_run(request.args)
+        evs = events.describe(path, run, lv.index.entries() if run.kind == "monitor" else None, rel)
+        return jsonify({**plotdata.describe_run(run, rel), "version": _version(path, run), "workspace": workspace.read(path),
+                        "events": evs})
 
     @app.post("/api/plot/data")
     def api_plot_data():
@@ -329,8 +331,9 @@ def create_app(roots: list[str | Path] = (), *, store: Store | None = None, work
         if entry["events"]:
             try:
                 import yaml
-                events = yaml.safe_load(Path(path, "events.yaml").read_text()) or []
-                detail["event_count"] = len(events) if isinstance(events, list) else None
+                evs = yaml.safe_load(Path(path, "events.yaml").read_text()) or []
+                detail["event_count"] = len(evs) if isinstance(evs, list) else None
+                detail["event_params"] = list(dict.fromkeys(e["param"] for e in evs if isinstance(e, dict) and isinstance(e.get("param"), str))) if isinstance(evs, list) else []
             except (OSError, ValueError):
                 detail["event_count"] = None
         cached = live_for(request.args.get("root", 0)).queue.cached(path)

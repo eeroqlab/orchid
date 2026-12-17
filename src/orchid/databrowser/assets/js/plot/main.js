@@ -9,6 +9,7 @@ import { Center, layoutById } from './center.js';
 import { renderLeft, wireLeft } from './left.js';
 import { CMAPS, MAX_PINS, apart, atIndex, catalogue, change, change2d, defaults, dimOf, dimText, dimsOf, fmtNum, hiddenOf, makeHeat, makeMulti, makePlot, mapFor, mapOf,
   cleanSteps, nearestIndex, newId, newPlot, newPlot2d, newStep, partsOf, pinColor, qName, savedColour, settleCuts, stackAt, stackText, stepsFor, xKey } from './model.js';
+import { evStateIn, initEvents, isTimePlot, nearestK } from './events.js';
 import { Right } from './right.js';
 
 const $ = s => document.querySelector(s);
@@ -39,7 +40,7 @@ window.plotApp = app;                     // for inspection in the browser's con
 function fresh() {
   const plots = defaults(app.run);
   const layout = app.run.two_d && plots.length === 3 ? 'over2' : plots.length === 1 ? 'single' : 'stack2';
-  return { plots, sel: 0, raw: true, hover: true, outline: true, meas: true, layout, cur: null, zoom: {}, yzoom: {} };
+  return { plots, sel: 0, raw: true, hover: true, outline: true, meas: true, layout, cur: null, zoom: {}, yzoom: {}, ev: evStateIn(null, app.run.events) };
 }
 
 const isOk = () => app.run.one_d || app.run.two_d;
@@ -205,7 +206,7 @@ function fromHash() {
     for (const p of s.plots) delete p.own;
     if (!s.plots.length && app.run.two_d) return null;
     if (!s.plots.length && app.run.one_d) return null;
-    return { ...fresh(), ...s, yzoom: {}, sel: Math.min(Math.max(0, s.sel | 0), Math.max(0, s.plots.length - 1)), layout: layoutById(s.layout).id };
+    return { ...fresh(), ...s, yzoom: {}, ev: evStateIn(s.ev, app.run.events), sel: Math.min(Math.max(0, s.sel | 0), Math.max(0, s.plots.length - 1)), layout: layoutById(s.layout).id };
   } catch { return null; }
 }
 
@@ -230,6 +231,7 @@ function workspaceOf(s) {
     version: 3,
     plots: s.plots.map(p => (app.run.two_d ? plot2dOut(p, s.plots) : { type: 'line', y: p.y, x: p.x, cut: false, at: {}, index: !!p.index, draw: p.draw, color: p.color, steps: p.steps || [], find: p.find || 'auto' })),
     layout: s.layout, hover: s.hover, outline: s.outline, raw: s.raw, meas: s.meas !== false, sel: s.sel,
+    ...(app.run.events ? { events: s.ev } : {}),                  // E5: the selected event, List/State, chips, lanes
   };
 }
 
@@ -257,7 +259,7 @@ function fromWorkspace(ws) {
   const flag = (v, d) => (typeof v === 'boolean' ? v : d);
   ownSteps(plots, ws.version < 3 ? ws.stacks : null);
   return { ...base, plots: plots.length || !isOk() ? plots : base.plots, layout: layoutById(ws.layout).id,
-    hover: flag(ws.hover, true), outline: flag(ws.outline, true), raw: flag(ws.raw, true), meas: flag(ws.meas, true),
+    hover: flag(ws.hover, true), outline: flag(ws.outline, true), raw: flag(ws.raw, true), meas: flag(ws.meas, true), ev: evStateIn(ws.events, app.run.events),
     sel: Math.min(Math.max(0, ws.sel | 0), Math.max(0, (plots.length || base.plots.length) - 1)) };
 }
 
@@ -305,7 +307,7 @@ function undo() {
   const text = app.undo.pop();
   if (!text) { toast('Nothing to undo'); return; }
   const was = JSON.parse(text);
-  app.s = { ...fresh(), ...was, yzoom: {}, plots: app.run.two_d ? plots2dIn(was.plots, []) : was.plots.map(p => makePlot(p.y, p.x, { ...p, steps: p.steps || [] })) };
+  app.s = { ...fresh(), ...was, yzoom: {}, ev: evStateIn(was.ev, app.run.events), plots: app.run.two_d ? plots2dIn(was.plots, []) : was.plots.map(p => makePlot(p.y, p.x, { ...p, steps: p.steps || [] })) };
   app.ui.form = null; app.ui.open = null;
   saveHash(true);
   renderAll();
@@ -974,6 +976,66 @@ app.csv = () => {
   return lines.join('\n') + '\n';
 };
 
+// ── events (brief plot-1d/events) ────────────────────────────────────
+
+// E5: choose an event (null clears it). Its line goes through every time plot and lane; each time plot's value
+// chips move to the measured point nearest its time; a zoomed plot scrolls to show it, keeping its zoom width.
+app.selectEvent = i => {
+  if (!app.ev) return;
+  const row = Number.isInteger(i) ? app.ev.rows[i] : null;
+  app.s.ev.sel = row ? i : null;
+  if (row) {
+    const z = app.s.zoom.time;
+    if (z) {
+      const lo = Math.min(...z), hi = Math.max(...z), w = hi - lo;
+      if (row.t < lo || row.t > hi) {
+        const a = Math.max(Math.min(0, lo), Math.min(row.t - w / 2, Math.max(app.ev.end, hi) - w));
+        app.zoomTo('time', z[0] <= z[1] ? [a, a + w] : [a + w, a]);
+      }
+    }
+    if (!app.run.two_d) {
+      const c = [...center.cards.values()].find(q => q.X && isTimePlot(app.s.plots[q.i]));
+      const k = c ? nearestK(c.X, row.t) : null;
+      if (k !== null) app.s.cur = k;
+    } else {
+      for (const c of center.cards.values()) {
+        const p = app.s.plots[c.i];
+        if (c.kind !== 'heat' && !c.rows && c.X && isTimePlot(p)) c.hk = nearestK(c.X, row.t);
+      }
+    }
+  }
+  center.overlays();
+  center.lanesSoon();
+  right.renderEvents();
+  saveHash();
+};
+
+app.toggleEvParam = name => {
+  const off = new Set(app.s.ev.off);
+  if (off.has(name)) off.delete(name); else off.add(name);
+  app.s.ev.off = app.ev.params.map(p => p.name).filter(n => off.has(n));
+  evChanged(`ev-chip:${name}`);
+};
+
+app.setEvLanes = on => { app.s.ev.lanes = !!on; evChanged('ev-lanes'); };
+
+app.setEvView = view => {
+  if (app.s.ev.view === view) return;
+  app.s.ev.view = view === 'state' ? 'state' : 'list';
+  saveHash();
+  right.renderEvents();
+  app.focusFid(`ev-view:${app.s.ev.view}`);
+};
+
+// Chips or lanes changed: the strips, the lanes (and the grid's height under them), the section.
+function evChanged(focus) {
+  saveHash();
+  center.layoutGrid();
+  center.overlays();
+  right.renderEvents();
+  if (focus) app.focusFid(focus);
+}
+
 // ── measurements ─────────────────────────────────────────────────────
 
 // The Δ vs raw column shows only when the plot has steps on (P15).
@@ -1117,7 +1179,9 @@ document.addEventListener('keydown', e => {
   if (menuOpen() || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === 'Escape') {
     e.preventDefault();
-    if (app.ui.form) app.cancelForm(); else app.back();
+    if (app.ui.form) app.cancelForm();
+    else if (app.ev && app.s.ev.sel !== null) app.selectEvent(null);            // E5: Esc clears the event first
+    else app.back();
   } else if (/^[hor]$/i.test(e.key)) {
     if (!isOk()) return;
     e.preventDefault();
@@ -1150,6 +1214,7 @@ async function start() {
     // A state in the URL (a reload, Back, a link) wins; else the workspace saved with the run; else the defaults.
     app.s = fromHash();
     if (!app.s) { app.ui.dropped = 0; app.s = fromWorkspace(run.workspace) || fresh(); }
+    initEvents(app);                                         // E1: parameter colours, fixed while the page is open
     wsSaved = JSON.stringify(workspaceOf(app.s));           // opening writes nothing; the first change does
     previewSent = previewKey();                              // the same for the preview: a change of Plot 1 writes it
     saveHash(true);
