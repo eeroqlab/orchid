@@ -6,9 +6,12 @@ Dimensions (``dims``): the run's grid dimensions, outer to inner, each named by 
 GHz (or MHz, kHz) when the values are that large, and everything here (processing, derivative units, measurements)
 uses those coordinates, as Copy Python does.
 
-Readout ids are as in 1D: ``current``, one component as ``s21.mag``. A readout's ``dims`` are the grid dimensions,
-plus its trace dimension for a trace. A readout can be a map with 2 or more dimensions; a trace in a sweep of 2 or
-more axes (4+ dimensions) and images wait for a later round.
+Readout ids are as in 1D: ``current``, one label as ``s21.mag`` (an axis of text labels, ``component`` or any other
+such as I/Q, gives one quantity per label). A readout's ``dims`` are the grid dimensions (a monitor's: ``time``),
+then its own axes: a trace's ``freq``, or both axes of a 2-D trace per point (``gate × freq``). An own axis stored
+without values runs over the point index. A readout can be a map with 2 or more dimensions. A readout of more than
+:data:`MAX_VALUES` values is listed but not plotted yet ("too large"): the page reads a readout whole; reading only
+the part shown is in TODO.md.
 
 Plots (as the page keeps them)::
 
@@ -43,7 +46,8 @@ from collections import OrderedDict
 import numpy as np
 
 from . import process
-from .plotdata import RESERVED, SLOTS, TIME, _clean, _ident, _pystr, _unit
+from .plotdata import (RESERVED, SLOTS, TIME, _clean, _ident, _is_text, _pystr, _unit, label_call, label_values,
+                       labels_of, text_axes, trailing_names)
 
 __all__ = ["describe", "dims", "is_two_d", "plot_series", "python_text", "readouts", "spec_for", "spec_thumb", "stacks"]
 
@@ -51,6 +55,9 @@ SCALES = [(1e9, "G"), (1e6, "M"), (1e3, "k")]
 FREQ_NAMES = ("freq", "frequency", "f")
 LINE_OPS = ("smooth", "background", "derivative")
 STACK = "stack:"
+#: The most values a readout can have for the page to plot it: it is read whole (8 bytes a value, so about 200 MB),
+#: and kept in the cache below. Larger readouts wait for reads of the shown part only (TODO.md).
+MAX_VALUES = 25_000_000
 CHIP = {"smooth": "smoothed along {a}", "background": "background off along {a}", "derivative": "d/d{a}",
         "normalize": "normalized", "offset_scale": "a·y + b"}
 
@@ -87,20 +94,28 @@ def dims(run) -> dict[str, dict]:
         out[a.name] = {"id": a.name, "name": a.name, "unit": unit, "values": values, "n": int(values.size),
                        "source": ("axis", a.name), "factor": k, "grid": d}
     for r in run.readouts.values():
-        for name, coords in (run.trailing_coords.get(r.name) or {}).items():
-            if name == "component":
-                continue
-            raw = np.asarray(coords, dtype=np.float64)
-            units = (run.trailing_units.get(r.name) or {}).get(name)
-            unit = _unit(units if isinstance(units, str) else None)
-            if unit is None and name.lower() in FREQ_NAMES and raw.size and np.nanmax(np.abs(raw)) >= 1e3:
-                unit = "Hz"                    # the vault keeps no unit for a trace's freq; it is in Hz
+        coords_of = run.trailing_coords.get(r.name) or {}
+        lab = labels_of(run, r)
+        for i, name in enumerate(trailing_names(r)):
+            if lab is not None and name == lab[0]:
+                continue                       # a label axis: one quantity per label, not a dimension
+            coords = coords_of.get(name)
+            if coords is None or _is_text(coords) or len(coords) != r.shape[i]:
+                # no values stored (or text on a second label axis): the point index
+                raw, unit, source = np.arange(r.shape[i], dtype=np.float64), None, ("index", r.name, name)
+            else:
+                raw = np.asarray(coords, dtype=np.float64)
+                unit = _unit((getattr(run, "_dim_unit", None) or {}).get(r.name, {}).get(name))   # the axis' own unit
+                if unit is None and name.lower() in FREQ_NAMES and raw.size and np.nanmax(np.abs(raw)) >= 1e3:
+                    unit = "Hz"                # the vault keeps no unit for a trace's freq; it is in Hz
+                source = ("trailing", r.name, name)
             values, unit, k = _scaled(raw, unit)
             ident = name
-            if ident in out and not (out[ident]["n"] == values.size and np.allclose(out[ident]["values"], values)):
+            if ident in out and not (out[ident]["n"] == values.size and np.allclose(out[ident]["values"], values)
+                                     and out[ident]["grid"] is None):
                 ident = f"{name}·{r.name}"
             out.setdefault(ident, {"id": ident, "name": ident, "unit": unit, "values": values, "n": int(values.size),
-                                   "source": ("trailing", r.name, name), "factor": k, "grid": None})
+                                   "source": source, "factor": k, "grid": None})
     return out
 
 
@@ -108,12 +123,17 @@ def _trace_dim(run, D: dict, readout: str, name: str) -> str | None:
     """The dimension of a readout's trace axis: its own (``freq·vna``), else the one it shares with an earlier
     readout because the coordinates are the same (``freq``)."""
     for d in D.values():
-        if d["source"] == ("trailing", readout, name):
+        if d["source"][0] in ("trailing", "index") and d["source"][1:] == (readout, name):
             return d["id"]
     for d in D.values():
-        if d["source"][0] == "trailing" and d["source"][2] == name and d["id"] == name:
+        if d["source"][0] in ("trailing", "index") and d["source"][2] == name and d["id"] == name:
             return d["id"]
     return None
+
+
+def _count(n: int) -> str:
+    """``55 M``, ``2.5 M``, ``900 k``, ``120``."""
+    return f"{n / 1e6:.0f} M" if n >= 1e7 else f"{n / 1e6:.1f} M" if n >= 1e6 else f"{n / 1e3:.0f} k" if n >= 1e3 else str(n)
 
 
 def readouts(run, D: dict | None = None) -> list[dict]:
@@ -124,24 +144,23 @@ def readouts(run, D: dict | None = None) -> list[dict]:
     out = []
     for order, r in enumerate(run.readouts.values()):
         colour = SLOTS[order % len(SLOTS)]
-        trailing = tuple(r.trailing_dims or ())
-        own = [t for t in trailing if t != "component"]
+        lab = labels_of(run, r)
+        own = [t for t in trailing_names(r) if lab is None or t != lab[0]]
         labels = [None]
         units = [_unit(r.unit) if isinstance(r.unit, str) else None]
-        if "component" in trailing:
-            labels = [str(v) for v in (run.trailing_coords.get(r.name) or {}).get("component", [])]
-            cu = (run.trailing_units.get(r.name) or {}).get("component") or []
-            units = [_unit(cu[i]) if i < len(cu) else None for i in range(len(labels))]
+        if lab is not None:
+            labels, units = lab[1], lab[2]
         base = {"readout": r.name, "color": colour}
-        if len(own) >= 2:
-            entry = {"plot": False, "map": False, "why": "image · next round", "dims": grid}
-        elif len(own) == 1:
-            t = _trace_dim(run, D, r.name, own[0])
-            ds = grid + ([t] if t else [])
-            ok = t is not None
-            entry = {"plot": ok, "map": ok and len(ds) >= 2, "why": None if ok else "trace · next round", "dims": ds}
+        ds = grid + [_trace_dim(run, D, r.name, t) for t in own]
+        n = int(np.prod([D[d]["n"] for d in ds if d is not None])) if ds else 0
+        if text_axes(run, r) > 1:
+            entry = {"plot": False, "map": False, "why": "two label axes · not yet", "dims": grid}
+        elif None in ds or not ds:
+            entry = {"plot": False, "map": False, "why": "no axes", "dims": grid}
+        elif n > MAX_VALUES:
+            entry = {"plot": False, "map": False, "why": f"too large · {_count(n)} values", "dims": ds}
         else:
-            entry = {"plot": bool(grid), "map": len(grid) >= 2, "why": None, "dims": grid}
+            entry = {"plot": True, "map": len(ds) >= 2, "why": None, "dims": ds}
         for label, unit in zip(labels, units):
             ident = r.name if label is None else f"{r.name}.{label}"
             out.append({"id": ident, "name": ident, "component": label, "unit": unit, **base, **entry})
@@ -193,8 +212,9 @@ def describe(run) -> dict:
 # ── reading and processing ───────────────────────────────────────────
 
 #: Raw readout arrays kept between requests, by (run folder, data version, readout): a slider drag on the VNA run
-#: (21 × 41 × 801) would otherwise reread the vault every time.
-CACHE_ITEMS = 8
+#: (21 × 41 × 801) would otherwise reread the vault every time. Bounded by memory, not by count: the oldest go
+#: first once the arrays kept add up to more than this (the newest always stays).
+CACHE_BYTES = 1 << 30
 _cache: OrderedDict = OrderedDict()
 _cache_lock = threading.Lock()
 
@@ -227,9 +247,7 @@ class _Ctx:
                     if hit is not None:
                         _cache.move_to_end((*self.key, rid))
             if hit is None:
-                v = self.run.values(q["readout"], component=q["component"]) if q["component"] is not None \
-                    else self.run.values(q["readout"])
-                hit = np.asarray(v, dtype=np.float64)
+                hit = np.asarray(label_values(self.run, q["readout"], q["component"]), dtype=np.float64)
                 if self.run.kind == "monitor":         # a monitor still recording: as many samples as times read
                     hit = _samples(hit, self.D[TIME]["n"])
                 hit = hit.reshape([self.D[d]["n"] for d in q["dims"]])
@@ -237,8 +255,7 @@ class _Ctx:
                 if self.key is not None:
                     with _cache_lock:
                         _cache[(*self.key, rid)] = hit
-                        while len(_cache) > CACHE_ITEMS:
-                            _cache.popitem(last=False)
+                        _trim_cache()
             elif self.run.kind == "monitor" and hit.shape[0] != self.D[TIME]["n"]:
                 hit = _samples(hit, self.D[TIME]["n"])
             self._raw[rid] = hit
@@ -254,6 +271,13 @@ class _Ctx:
         except (TypeError, ValueError):
             i = n // 2
         return max(0, min(n - 1, i))
+
+
+def _trim_cache() -> None:
+    """Drop the oldest arrays until the cache holds at most :data:`CACHE_BYTES` (call with the lock held)."""
+    total = sum(a.nbytes for a in _cache.values())
+    while len(_cache) > 1 and total > CACHE_BYTES:
+        total -= _cache.popitem(last=False)[1].nbytes
 
 
 def _samples(a: np.ndarray, n: int) -> np.ndarray:
@@ -607,6 +631,8 @@ def _coord_line(ctx: _Ctx, d: str, var: str) -> str:
     div = "" if k == 1 else f" / {k:.0e}".replace("e+0", "e")
     if info["source"][0] == "time":
         expr = "run.time - run.time[0]"
+    elif info["source"][0] == "index":
+        return f"{var} = np.arange({info['n']})".ljust(52) + f"  # {d}: stored without values, the point index"
     elif info["source"][0] == "axis":
         expr = f"run.axes[{info['source'][1]!r}].values{div}"
     else:
@@ -649,8 +675,7 @@ def python_text(run_dir: str, run, plots: list, cursor: dict | None = None) -> s
 
     def readout_var(rid: str) -> str:
         q = ctx.readout(rid)
-        call = f"run.values({q['readout']!r}, component={q['component']!r})" if q["component"] is not None \
-            else f"run.values({rid!r})"
+        call = label_call(run, q["readout"], q["component"])
         return var(rid, lambda v: f"{v} = {call}".ljust(52) + f"  # {q['unit'] or 'no unit'}; {' × '.join(q['dims'])}")
 
     def dim_var(d: str) -> str:

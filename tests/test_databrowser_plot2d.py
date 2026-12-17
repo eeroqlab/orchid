@@ -518,3 +518,152 @@ def test_a_monitor_still_recording_reads_as_many_samples_as_times():
     assert plot2d._samples(a, 4) is a and plot2d._samples(a, 3).shape == (3, 3)
     padded = plot2d._samples(a, 6)
     assert padded.shape == (6, 3) and np.isnan(padded[4:]).all() and (padded[:4] == a).all()
+
+
+# ── readouts of any shape (step 1 of the "image" round): 2-D traces per point, label axes, axes without values ──
+
+FREQ = np.linspace(4e9, 8e9, 6)
+GATE = np.linspace(-1.0, 1.0, 4)
+
+
+def write_run(root, rel, readouts, sweep=(1.0, 2.0, 3.0, 4.0, 5.0)):
+    """A 1-axis sweep over ``x`` written by zarro into the root at ``rel``; ``readouts``: {name: add_readout kwargs
+    with ``get(x)``}. Values depend on x and on the position in the readout, so planes can be checked."""
+    import zarro  # noqa: F401  - TrailingDim comes from the callers
+    from orchid import Bench, ExperimentRunner, Procedure, Sweep
+    target = root / rel
+    if target.exists():
+        return rel
+    state = {"x": 0.0}
+    bench = Bench(data_root=root / "_written")
+    bench.add_controller("x", get_func=lambda: state["x"], set_func=lambda v: state.__setitem__("x", v), unit="V")
+    for name, kw in readouts.items():
+        get = kw.pop("get")
+        bench.add_readout(name, get_func=lambda g=get: g(state["x"]), **kw)
+    ExperimentRunner(use_experiment_id=False).run(Procedure(name="p", bench=bench, sweeps=[Sweep("x", list(sweep))],
+                                                            readouts=list(readouts)), plotter=None, save_plot=False)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(root / "_written" / "p", target)
+    shutil.rmtree(root / "_written")
+    return rel
+
+
+def grid_value(x, shape):
+    return x * 1000 + np.arange(int(np.prod(shape)), dtype=np.float64).reshape(shape)
+
+
+def test_a_2d_trace_per_point_maps_any_two_of_its_axes_and_copies(client, root):
+    # A fast readout giving gate × freq (4 × 6) at each of 5 sweep points: a map of gate × freq at one point, of
+    # x × freq at one gate, its cut, Multi-line per gate; Copy Python gives the page's arrays.
+    import zarro
+    rel = write_run(root, "2026-12-10/fast/0001", {"fr": dict(
+        kind="image", shape=(4, 6), unit="V", get=lambda x: grid_value(x, (4, 6)),
+        trailing_dims=[zarro.TrailingDim("gate", unit="V", values=GATE), zarro.TrailingDim("freq", unit="Hz", values=FREQ)])})
+    d = describe(client, rel)
+    assert d["two_d"] and [(x["id"], x["n"], x["unit"]) for x in d["dims"]] == [("x", 5, "V"), ("gate", 4, "V"), ("freq", 6, "GHz")]
+    assert [(q["id"], q["plot"], q["map"], q["dims"], q["why"]) for q in d["quantities"]] == [("fr", True, True, ["x", "gate", "freq"], None)]
+    plots = [{"type": "heat", "z": "fr", "x": "freq", "y": "gate", "at": {"x": 3}},
+             {"type": "heat", "z": "fr", "x": "freq", "y": "x", "at": {"gate": 1}},
+             {"type": "line", "y": "fr", "x": "freq", "cut": True, "map": 0, "at": {"x": 3}},
+             {"type": "multi", "y": "fr", "x": "freq", "per": "gate", "at": {"x": 0}}]
+    head, arrays = data(client, plots, path=rel)
+    m1, m2, cut, multi = head["plots"]
+    assert all(e["ok"] for e in head["plots"])
+    raw = np.stack([grid_value(x, (4, 6)) for x in (1.0, 2.0, 3.0, 4.0, 5.0)])
+    assert np.allclose(plane(arrays, m1), raw[3]) and np.allclose(plane(arrays, m2), raw[:, 1, :])
+    assert np.allclose(plane(arrays, multi), raw[0])
+    text, s = run_copied(client, rel, plots, {"gate": 2, "freq": 4})
+    close = lambda a, b: np.allclose(np.asarray(a, dtype="f4"), b, rtol=1e-5, atol=1e-3, equal_nan=True)
+    assert close(s["z1"], plane(arrays, m1)) and close(s["z2"], plane(arrays, m2))
+    assert close(s["y3"], plane(arrays, cut)[2, :]) and close(s["z4"], plane(arrays, multi))
+
+
+def test_text_labels_are_components_on_both_pages(client, root):
+    # An axis of text labels that isn't called `component` (I/Q, re/im) gives one quantity per label: on the 1D page
+    # for a pair of numbers per point, in 2D for a re/im trace per point (shape (2, 6)). The run used to fail to open.
+    import zarro
+    iq = write_run(root, "2026-12-10/iq/0001", {"iq": dict(
+        kind="trace", shape=(2,), get=lambda x: np.array([x, -x]),
+        trailing_dims=[zarro.TrailingDim("quad", data_units=["V", "mV"], values=["I", "Q"])])})
+    d = describe(client, iq)
+    assert d["one_d"] and not d["two_d"]
+    assert [(q["id"], q["unit"], q["plot"]) for q in d["quantities"]] == [("iq.I", "V", True), ("iq.Q", "mV", True)]
+    r = client.post("/api/plot/data", json={"root": 0, "path": iq, "plots": [{"y": "iq.Q", "x": "x"}], "sel": 0})
+    body = r.data
+    n = struct.unpack("<I", body[:4])[0]
+    head = json.loads(body[4:4 + n])
+    flat = np.frombuffer(body[4 + n:], dtype="<f4")
+    y = head["plots"][0]["y"]
+    assert np.allclose(flat[head["arrays"][y]["offset"]:][:5], [-1, -2, -3, -4, -5])
+    text = client.post("/api/plot/python", json={"root": 0, "path": iq, "plots": [{"y": "iq.Q", "x": "x"}]}).get_json()["text"]
+    scope: dict = {}
+    exec(compile(text, "<copied>", "exec"), scope)
+    assert "np.take(run.values('iq'), 1, axis=-1)" in text and text.startswith("import numpy as np")
+
+    reim = write_run(root, "2026-12-10/vna/0001", {"s21": dict(
+        kind="image", shape=(2, 6), get=lambda x: np.stack([np.full(6, x), -np.arange(6.0)]),
+        trailing_dims=[zarro.TrailingDim("part", data_units=["V", "V"], values=["re", "im"]),
+                       zarro.TrailingDim("freq", unit="Hz", values=FREQ)])})
+    d = describe(client, reim)
+    assert d["two_d"] and [(q["id"], q["dims"]) for q in d["quantities"]] == [("s21.re", ["x", "freq"]), ("s21.im", ["x", "freq"])]
+    plots = [{"type": "heat", "z": "s21.im", "x": "freq", "y": "x"}]
+    head, arrays = data(client, plots, path=reim)
+    assert np.allclose(plane(arrays, head["plots"][0]), np.tile(-np.arange(6.0), (5, 1)))
+    text, s = run_copied(client, reim, plots, {})
+    assert "np.take(run.values('s21'), 1, axis=-2)" in text and np.allclose(s["z1"], plane(arrays, head["plots"][0]))
+
+
+def test_an_axis_stored_without_values_runs_over_the_point_index(client, root):
+    # A trace axis declared without values (`freq`) and a trace declared with no axis at all (`dim0`).
+    import zarro
+    rel = write_run(root, "2026-12-10/bare/0001", {
+        "tr": dict(kind="trace", shape=(6,), get=lambda x: x + np.arange(6.0), trailing_dims=[zarro.TrailingDim("freq", unit="Hz")]),
+        "raw": dict(kind="trace", shape=(3,), get=lambda x: x * np.ones(3))})
+    d = describe(client, rel)
+    assert d["two_d"] and [(x["id"], x["n"], x["unit"], x["values"]) for x in d["dims"]][1:] == [
+        ("freq", 6, None, [0, 1, 2, 3, 4, 5]), ("dim0", 3, None, [0, 1, 2])]
+    assert [(q["id"], q["dims"]) for q in d["quantities"]] == [("tr", ["x", "freq"]), ("raw", ["x", "dim0"])]
+    plots = [{"type": "heat", "z": "tr", "x": "freq", "y": "x"}, {"type": "heat", "z": "raw", "x": "dim0", "y": "x"}]
+    head, arrays = data(client, plots, path=rel)
+    assert all(e["ok"] for e in head["plots"]) and np.allclose(plane(arrays, head["plots"][1]), np.repeat(np.arange(1.0, 6.0), 3).reshape(5, 3))
+    text, s = run_copied(client, rel, plots, {})
+    assert "freq = np.arange(6)" in text and "stored without values" in text and np.allclose(s["z1"], plane(arrays, head["plots"][0]))
+
+
+def test_a_readout_over_the_limit_is_listed_as_too_large(client, root, monkeypatch):
+    # The page reads a readout whole; past MAX_VALUES it says so on both pages instead of "image · next round", and a
+    # run with nothing else says why it can't plot anything.
+    import zarro
+    rel = write_run(root, "2026-12-10/fast/0002", {"fr": dict(
+        kind="image", shape=(4, 6), unit="V", get=lambda x: grid_value(x, (4, 6)),
+        trailing_dims=[zarro.TrailingDim("gate", values=GATE), zarro.TrailingDim("freq", unit="Hz", values=FREQ)])})
+    monkeypatch.setattr(plot2d, "MAX_VALUES", 100)                     # the readout has 5 × 4 × 6 = 120
+    d = describe(client, rel)
+    assert not d["two_d"] and not d["one_d"]                            # nothing to plot: the reason, not empty plots
+    assert [(q["id"], q["plot"], q["why"]) for q in d["quantities"]] == [("fr", False, "too large · 120 values")]
+    assert d["note"] == "Nothing here can be plotted yet: fr (too large, 120 values)."
+    monkeypatch.setattr(plot2d, "MAX_VALUES", 120)                     # at the limit: plotted
+    assert describe(client, rel)["two_d"]
+
+
+def test_the_sample_camera_opens_in_2d_as_frames_with_sweep_sliders(client, root):
+    shutil.copytree(DATA / "2026-12-04/iceox/0003", root / "2026-12-04/iceox/0003", ignore=shutil.ignore_patterns(".orchid"),
+                    dirs_exist_ok=True)
+    d = describe(client, "2026-12-04/iceox/0003")
+    assert d["two_d"] and d["note"] is None
+    assert [(q["id"], q["plot"], q["map"], q["dims"]) for q in d["quantities"]] == [("camera", True, True, ["B", "Vgt", "y", "x"])]
+    head, arrays = data(client, [{"type": "heat", "z": "camera", "x": "x", "y": "y", "at": {"B": 2, "Vgt": 20}}], path="2026-12-04/iceox/0003")
+    frame = open_run(root / "2026-12-04/iceox/0003").values("camera")[2, 20]
+    assert np.allclose(plane(arrays, head["plots"][0]), frame, equal_nan=True)
+
+
+def test_the_raw_cache_is_bounded_by_memory(monkeypatch):
+    monkeypatch.setattr(plot2d, "CACHE_BYTES", 3000)
+    monkeypatch.setattr(plot2d, "_cache", plot2d.OrderedDict())
+    for k in range(5):
+        plot2d._cache[("run", "v", k)] = np.zeros(125)                    # 1000 bytes each
+        plot2d._trim_cache()
+    assert list(plot2d._cache) == [("run", "v", 2), ("run", "v", 3), ("run", "v", 4)]
+    plot2d._cache[("run", "v", "big")] = np.zeros(1000)                 # one array over the budget stays alone
+    plot2d._trim_cache()
+    assert list(plot2d._cache) == [("run", "v", "big")]

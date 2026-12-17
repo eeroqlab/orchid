@@ -32,6 +32,62 @@ def _unit(u) -> str | None:
     return u if isinstance(u, str) and u else None
 
 
+# ── a readout's own axes ─────────────────────────────────────────────
+
+def trailing_names(r) -> tuple[str, ...]:
+    """The names of a readout's own axes (after the sweep grid): as declared, else ``dim0``, ``dim1``, …"""
+    names = tuple(r.trailing_dims or ())
+    return names if len(names) == len(r.shape or ()) else tuple(f"dim{i}" for i in range(len(r.shape or ())))
+
+
+def _is_text(values) -> bool:
+    return values is not None and len(values) > 0 and np.asarray(values).dtype.kind in "USO"
+
+
+def labels_of(run, r) -> tuple[str, list[str], list] | None:
+    """A readout's axis of labels (``component``, or any axis whose values are text, as I/Q or re/im), with its
+    labels and their units: ``(name, labels, units)``, or None. Each label is plotted as its own quantity."""
+    coords = run.trailing_coords.get(r.name) or {}
+    for i, name in enumerate(trailing_names(r)):
+        values = coords.get(name)
+        if name == "component" or _is_text(values):
+            labels = [str(v) for v in values] if values is not None else [str(k) for k in range(r.shape[i])]
+            units = (run.trailing_units.get(r.name) or {}).get(name)
+            units = list(units) if isinstance(units, (list, tuple)) else []
+            return name, labels, [_unit(units[k]) if k < len(units) else _unit(r.unit) for k in range(len(labels))]
+    return None
+
+
+def text_axes(run, r) -> int:
+    """How many of a readout's own axes hold text labels (only one can be plotted, as components)."""
+    coords = run.trailing_coords.get(r.name) or {}
+    return sum(1 for name in trailing_names(r) if name == "component" or _is_text(coords.get(name)))
+
+
+def label_values(run, readout: str, label: str | None) -> np.ndarray:
+    """A readout's values, or one label's (its label axis dropped), NaN where not measured."""
+    if label is None:
+        return run.values(readout)
+    r = run.readouts[readout]
+    name, labels, _ = labels_of(run, r)
+    if name == "component":
+        return run.values(readout, component=label)
+    v = run.values(readout)
+    return np.take(v, labels.index(label), axis=trailing_names(r).index(name) - len(r.shape))
+
+
+def label_call(run, readout: str, label: str | None) -> str:
+    """The Copy Python expression for :func:`label_values`."""
+    if label is None:
+        return f"run.values({readout!r})"
+    r = run.readouts[readout]
+    name, labels, _ = labels_of(run, r)
+    if name == "component":
+        return f"run.values({readout!r}, component={label!r})"
+    axis = trailing_names(r).index(name) - len(r.shape)
+    return f"np.take(run.values({readout!r}), {labels.index(label)}, axis={axis})"
+
+
 def axis_info(run) -> dict:
     """The run's sweep axis for the Plot page: its controllers (or ``time``), the id steps run along, and whether
     the 1D workspace can show the run (one sweep axis, or a monitor)."""
@@ -46,28 +102,30 @@ def axis_info(run) -> dict:
 
 
 def quantities(run) -> list[dict]:
-    """Every readout as the Plot page lists it: scalars and each component of a component-only readout can be
-    plotted; traces and images are listed with why not (``trace · in 2D``). ``slot`` is the readout's colour, by
-    its order in the run."""
-    out = []
+    """Every readout as the Plot page lists it: scalars and each label of a readout whose only own axis is a label
+    axis (``lockin.X``, ``iq.I``) can be plotted; readouts with an axis of their own are listed with why not
+    (``trace · in 2D``, or the 2D page's reason when it can't take them either). ``slot`` is the readout's
+    colour, by its order in the run."""
+    from . import plot2d
+    out, later = [], None
     for order, r in enumerate(run.readouts.values()):
         colour = SLOTS[order % len(SLOTS)]
-        dims = tuple(r.trailing_dims or ())
+        lab = labels_of(run, r)
         if not r.shape:
             out.append({"id": r.name, "name": r.name, "readout": r.name, "component": None, "unit": _unit(r.unit),
                         "color": colour, "plot": True})
-        elif len(r.shape) == 1 and dims == ("component",):
-            labels = [str(v) for v in run.trailing_coords.get(r.name, {}).get("component", range(r.shape[0]))]
-            units = run.trailing_units.get(r.name, {}).get("component") or []
-            for i, label in enumerate(labels):
-                unit = _unit(units[i]) if i < len(units) else _unit(r.unit)
+        elif len(r.shape) == 1 and lab is not None:
+            for label, unit in zip(lab[1], lab[2]):
                 out.append({"id": f"{r.name}.{label}", "name": f"{r.name}.{label}", "readout": r.name, "component": label,
                             "unit": unit, "color": colour, "plot": True})
         else:
-            own = len(r.shape) - (1 if "component" in dims else 0)      # dimensions besides the components
-            kind = "image" if own >= 2 else "trace"
+            if later is None:
+                later = {q["readout"]: q for q in plot2d.readouts(run)}
+            q2 = later.get(r.name) or {}
+            own = len(r.shape) - (1 if lab is not None else 0)          # axes besides the labels
+            why = q2.get("why") or ("trace · in 2D" if own == 1 else "2-D trace · in 2D")
             out.append({"id": r.name, "name": r.name, "readout": r.name, "component": None, "unit": _unit(r.unit) if isinstance(r.unit, str) else None,
-                        "color": colour, "plot": False, "why": f"{kind} · in 2D"})
+                        "color": colour, "plot": False, "why": why})
     return out
 
 
@@ -85,6 +143,14 @@ def _written(run) -> tuple[int, int | None]:
         return 0, total
 
 
+def _nothing(run) -> str:
+    """Why a run opens on neither page, from its readouts' reasons."""
+    from . import plot2d
+    why = [f"{q['readout']} ({q['why'].split(' · ')[-1] if 'too large' not in q['why'] else q['why'].replace(' · ', ', ')})"
+           for q in plot2d.readouts(run) if q["why"]]
+    return "Nothing here can be plotted yet" + (f": {', '.join(dict.fromkeys(why))}." if why else ".")
+
+
 def describe_run(run, rel: str) -> dict:
     """What ``/api/plot/run`` returns. A run where some readout has 2 or more swept dimensions opens in the 2D
     workspace (``two_d``, with ``dims`` and 2D ``quantities``: see plot2d)."""
@@ -95,9 +161,11 @@ def describe_run(run, rel: str) -> dict:
     out = {"path": rel, "id": parts[-1], "day": parts[0] if len(parts) > 2 else None,
            "fridge": parts[-2] if len(parts) > 2 else None, "kind": run.kind, "name": run.name, "status": run.status,
            "written": written, "total": total, **info, "quantities": quantities(run), "two_d": False,
-           "note": None if info["one_d"] else "Nothing here can be plotted yet: images come in a later round."}
+           "note": None if info["one_d"] else _nothing(run)}
     if plot2d.is_two_d(run):
         out.update(plot2d.describe(run), one_d=False, note=None)
+    elif out["one_d"] and not any(q["plot"] for q in out["quantities"]):
+        out.update(one_d=False, note=_nothing(run))        # e.g. one readout, too large: say so instead of empty plots
     return out
 
 
@@ -121,7 +189,7 @@ def raw(run, qid: str) -> np.ndarray:
     q = _q(run, qid)
     if q is None:
         raise KeyError(f"{qid!r} is not a 1-D quantity of this run")
-    values = run.values(q["readout"], component=q["component"]) if q["component"] is not None else run.values(q["readout"])
+    values = label_values(run, q["readout"], q["component"])
     return np.asarray(values, dtype=np.float64).reshape(-1)
 
 
@@ -332,7 +400,7 @@ def python_text(run_dir: str, run, plots: list) -> str:
         elif qid in run.axes:
             body.append(f"{v} = run.axes[{qid!r}].values".ljust(44) + f"  # sweep axis{f' ({unit})' if unit else ''}")
         elif q["component"] is not None:
-            body.append(f"{v} = run.values({q['readout']!r}, component={q['component']!r})".ljust(44) + f"  # {unit or 'no unit'}, NaN where not measured")
+            body.append(f"{v} = {label_call(run, q['readout'], q['component'])}".ljust(44) + f"  # {unit or 'no unit'}, NaN where not measured")
         else:
             body.append(f"{v} = run.values({qid!r})".ljust(44) + f"  # {unit or 'no unit'}, NaN where not measured")
         return v
@@ -357,7 +425,7 @@ def python_text(run_dir: str, run, plots: list) -> str:
         body.append(f"y{k} = {names[p['y']]}")
         for step in _active(p["y_steps"]):                    # the plot's steps run against its x
             body.append(f"y{k} = {_call(step, f'y{k}', f'x{k}')}")
-    if needs_np:
+    if needs_np or any("np." in line for line in body):
         head.insert(0, "import numpy as np")
     return "\n".join(head + [""] + body) + "\n"
 

@@ -1110,3 +1110,16 @@ Layouts saved before are translated when loaded.
     trace axis is its own before one shared by name, so a monitor's vna (41 freq points) no longer took the
     spectrum's `freq` (61). src/orchid/databrowser/plot2d.py, tests/test_databrowser_plot.py,
     tests/test_databrowser_plot2d.py, docs/orchid.md.
+85. Data Viewer Plot (2D): readouts of any shape, up to a size limit (step 1 of "images"). A readout with two axes
+    of its own, a 2-D trace per point (a fast readout's gate × freq (41, 801), a VNA's re/im × freq, a camera
+    frame), is no longer greyed "image · next round": it maps any two of its axes with sliders for the rest, with
+    cuts, lines, Multi-line, steps, Measurements, Copy Python and the Browse preview, like the cube's spectrum. An
+    axis of text labels that isn't called `component` (I/Q, re/im) gives one quantity per label on both pages
+    (the run used to fail to open: "could not convert string to float"); Copy Python uses `np.take`. An own axis
+    stored without values, or a readout declared without axes (`dim0`), runs over the point index (it was greyed,
+    or failed to draw on a 2-axis sweep: "cannot reshape"). A trace axis shows its own unit (`gate (V)`), read
+    from where zarro keeps it; before, only a `freq` guessed as Hz had one. A readout of more than 25 M values
+    is listed as "too large to plot yet (55 M values)" under Not yet, and a run with nothing else to plot says so
+    in the middle instead of showing empty plots. The raw-readout cache is bounded at 1 GB instead of 8 arrays.
+    Reading only the part shown (step 2) is in src/orchid/databrowser/TODO.md. src/orchid/databrowser/plot2d.py,
+    plotdata.py, assets/js/plot/left.js, TODO.md, tests/test_databrowser_plot2d.py, docs/orchid.md.

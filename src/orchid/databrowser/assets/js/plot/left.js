@@ -210,14 +210,20 @@ export function renderLeft(el, app) {
       <button type="button" class="key icon pl-more" data-act="more" data-i="${i}" data-fid="more:${p.id}" aria-label="Plot ${i + 1} actions" aria-haspopup="listbox" aria-expanded="false">${icons.more}</button>
     </div>`;
   }).join('');
-  const notIn = cat.readouts.filter(q => !q.plot);
+  // Readouts not plotted here: on a 1D run, those that open in 2D ("trace · in 2D"); on either, those the page can't
+  // take yet, said as why ("too large · 55 M values" → "is too large to plot yet (55 M values)").
+  const notIn = cat.readouts.filter(q => !q.plot && q.why?.endsWith('in 2D'));
+  const later = cat.readouts.filter(q => !q.plot && !q.why?.endsWith('in 2D'));
+  const laterWhy = q => q.why?.startsWith('too large') ? `is too large to plot yet (${q.why.split(' · ')[1]})`
+    : q.why?.startsWith('two label') ? 'has two label axes' : 'has no axes to plot against';
+  const big = later.some(q => q.why?.startsWith('too large'));
   el.innerHTML = `<div class="pane-body pl${s.outline === false ? ' no-outline' : ''}">
     ${head}
     <div class="pl-list" role="list">${rows}</div>
     <button type="button" class="rt-add pl-add" data-act="add" data-fid="add">${icons.plus}<span>Add plot</span></button>
     ${ui.form && s.plots[ui.form.target] ? formHtml(app) : ''}
     ${notIn.length && !run.two_d ? `<div class="pl-not well"><span class="pl-not-title">Not in 1D</span><span>${notIn.map(q => `<span class="mono">${esc(q.name)}</span> is a ${esc(q.why.split(' · ')[0])}`).join('; ')}. ${notIn.length === 1 ? 'It opens' : 'They open'} in the 2D workspace.</span></div>` : ''}
-    ${notIn.length && run.two_d ? `<div class="pl-not well"><span class="pl-not-title">Not yet</span><span>${notIn.map(q => `<span class="mono">${esc(q.name)}</span> is ${q.why.startsWith('image') ? 'an image per point' : `a trace per point (× ${esc(q.dims.at(-1))})`}`).join('; ')}. ${notIn.length === 1 ? 'It comes' : 'They come'} in the next round.</span></div>` : ''}
+    ${later.length ? `<div class="pl-not well"><span class="pl-not-title">Not yet</span><span>${later.map(q => `<span class="mono">${esc(q.name)}</span> ${esc(laterWhy(q))}`).join('; ')}.${big ? ' The page reads a readout whole, up to 25 M values; reading only the part shown comes later.' : ''}</span></div>` : ''}
   </div>`;
 }
 
