@@ -43,7 +43,7 @@ from collections import OrderedDict
 import numpy as np
 
 from . import process
-from .plotdata import RESERVED, SLOTS, _clean, _ident, _pystr, _unit
+from .plotdata import RESERVED, SLOTS, TIME, _clean, _ident, _pystr, _unit
 
 __all__ = ["describe", "dims", "is_two_d", "plot_series", "python_text", "readouts", "spec_for", "spec_thumb", "stacks"]
 
@@ -69,13 +69,16 @@ def _scaled(values: np.ndarray, unit: str | None) -> tuple[np.ndarray, str | Non
 
 def dims(run) -> dict[str, dict]:
     """Every swept dimension of a gridded run, by id: ``{"id", "name", "unit", "values", "n", "source", "factor"}``.
-    ``source`` says where Copy Python reads the coordinates: ``("axis", controller)`` or
-    ``("trailing", readout, name)``."""
-    if run.kind == "monitor":
-        return {}
+    ``source`` says where Copy Python reads the coordinates: ``("axis", controller)``, ``("time",)`` (a monitor's
+    samples, seconds from the first) or ``("trailing", readout, name)``."""
     out: dict[str, dict] = {}
+    if run.kind == "monitor":                          # a monitor's one grid dimension is its samples' time
+        t = np.asarray(run.time, dtype=np.float64)
+        t = t - t[0] if t.size else t
+        out[TIME] = {"id": TIME, "name": TIME, "unit": "s", "values": t, "n": int(t.size), "source": ("time",),
+                     "factor": 1.0, "grid": 0}
     by_dim: dict[int, object] = {}
-    for a in run.axes.values():
+    for a in ([] if run.kind == "monitor" else run.axes.values()):
         by_dim.setdefault(a.dim, a)
     for d in sorted(by_dim):
         a = by_dim[d]
@@ -102,9 +105,13 @@ def dims(run) -> dict[str, dict]:
 
 
 def _trace_dim(run, D: dict, readout: str, name: str) -> str | None:
+    """The dimension of a readout's trace axis: its own (``freq·vna``), else the one it shares with an earlier
+    readout because the coordinates are the same (``freq``)."""
     for d in D.values():
-        if d["source"] == ("trailing", readout, name) or (d["source"][0] == "trailing" and d["source"][2] == name
-                                                           and d["id"] == name):
+        if d["source"] == ("trailing", readout, name):
+            return d["id"]
+    for d in D.values():
+        if d["source"][0] == "trailing" and d["source"][2] == name and d["id"] == name:
             return d["id"]
     return None
 
@@ -142,9 +149,8 @@ def readouts(run, D: dict | None = None) -> list[dict]:
 
 
 def is_two_d(run) -> bool:
-    """A sweep where some readout has 2 or more swept dimensions."""
-    if run.kind == "monitor":
-        return False
+    """A run where some readout has 2 or more dimensions: a sweep's axes and its trace, or a monitor's time and
+    its trace."""
     return any(q["map"] for q in readouts(run))
 
 
@@ -223,13 +229,18 @@ class _Ctx:
             if hit is None:
                 v = self.run.values(q["readout"], component=q["component"]) if q["component"] is not None \
                     else self.run.values(q["readout"])
-                hit = np.asarray(v, dtype=np.float64).reshape([self.D[d]["n"] for d in q["dims"]])
+                hit = np.asarray(v, dtype=np.float64)
+                if self.run.kind == "monitor":         # a monitor still recording: as many samples as times read
+                    hit = _samples(hit, self.D[TIME]["n"])
+                hit = hit.reshape([self.D[d]["n"] for d in q["dims"]])
                 hit.setflags(write=False)
                 if self.key is not None:
                     with _cache_lock:
                         _cache[(*self.key, rid)] = hit
                         while len(_cache) > CACHE_ITEMS:
                             _cache.popitem(last=False)
+            elif self.run.kind == "monitor" and hit.shape[0] != self.D[TIME]["n"]:
+                hit = _samples(hit, self.D[TIME]["n"])
             self._raw[rid] = hit
         return self._raw[rid]
 
@@ -243,6 +254,17 @@ class _Ctx:
         except (TypeError, ValueError):
             i = n // 2
         return max(0, min(n - 1, i))
+
+
+def _samples(a: np.ndarray, n: int) -> np.ndarray:
+    """A monitor's readout cut or NaN-padded to ``n`` samples: its times and values are read one after the other
+    while it records, so either may hold a sample or two more."""
+    if a.shape[0] > n:
+        return a[:n]
+    if a.shape[0] < n:
+        pad = np.full((n - a.shape[0], *a.shape[1:]), np.nan)
+        return np.concatenate([a, pad])
+    return a
 
 
 def _active(steps) -> list[dict]:
@@ -583,7 +605,9 @@ def _coord_line(ctx: _Ctx, d: str, var: str) -> str:
         return f"{var} = np.arange({info['n']})".ljust(52) + f"  # {info['name']}: {a} = index // {nb}, {b} = index % {nb}"
     k = info["factor"]
     div = "" if k == 1 else f" / {k:.0e}".replace("e+0", "e")
-    if info["source"][0] == "axis":
+    if info["source"][0] == "time":
+        expr = "run.time - run.time[0]"
+    elif info["source"][0] == "axis":
         expr = f"run.axes[{info['source'][1]!r}].values{div}"
     else:
         expr = f"np.asarray(run.trailing_coords[{info['source'][1]!r}][{info['source'][2]!r}]){div}"

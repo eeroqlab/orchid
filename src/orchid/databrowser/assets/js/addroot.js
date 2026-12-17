@@ -47,9 +47,11 @@ export function message(r) {
   }
 }
 
+// `onToggle(open, refocus)` (polish-07): the root menu hides its "Add root…" item while the panel is open, and
+// takes the focus back when it closes.
 export class AddRoot {
-  constructor(host, onAdded) {
-    this.onAdded = onAdded;
+  constructor(host, onAdded, { onToggle } = {}) {
+    this.onAdded = onAdded; this.onToggle = onToggle;
     host.innerHTML = `
       <button type="button" class="tree-row add-row" data-fid="add-root">${icons.plus}<span class="tr-name">Add root…</span></button>
       <div class="add-panel" hidden>
@@ -92,6 +94,7 @@ export class AddRoot {
 
   open() {
     this.row.hidden = true; this.panel.hidden = false;
+    this.onToggle?.(true);
     this.field.focus();
     this.field.select();
   }
@@ -101,7 +104,8 @@ export class AddRoot {
     const had = this.panel.contains(document.activeElement);
     this.panel.hidden = true; this.row.hidden = false;
     this.field.value = ''; this.result = null; this.show(null);
-    if (refocus && had) this.row.focus({ preventScroll: true });
+    if (this.onToggle) this.onToggle(false, refocus && had);
+    else if (refocus && had) this.row.focus({ preventScroll: true });
   }
 
   pending() { this.result = null; this.addBtn.disabled = true; }

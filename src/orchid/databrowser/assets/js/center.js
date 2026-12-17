@@ -1,16 +1,24 @@
-// Center pane: the scope header, then the runs as list rows, grouped by fridge (or <date> · <fridge>). The list is
-// the only view (polish-04 L1). It is virtualised: the layout is computed as blocks with fixed heights, and only
-// the blocks in view (plus about a screen ahead) are in the DOM. Blocks keep their element while their content
-// is unchanged.
+// Center pane: the scope header, then the runs as list rows. One day (or one fridge of it) is grouped by start
+// hour (polish-07 L5); Starred and All days by <date> · <fridge>. The list is the only view (polish-04 L1). It is
+// virtualised: the layout is computed as blocks with fixed heights, and only the blocks in view (plus about a
+// screen ahead) are in the DOM. Blocks keep their element while their content is unchanged. The heading of the
+// group at the top stays pinned while its rows scroll (a copy drawn over the list, pushed up by the next one).
 
-import { axisLabel, clock, duration, esc, pct, size } from './format.js';
+import { axisLabel, clock, duration, esc, fridgeColour, pct, size } from './format.js';
 import { icons } from './icons.js';
-import { fridgeCounts, items, scopeRuns, filterRuns, sections, seriesRange, seriesTimes } from './model.js';
+import { byHour, fridgeCounts, items, scopeRuns, filterRuns, sections, seriesRange, seriesTimes, thin } from './model.js';
 import { drawInto } from './thumbs.js';
 
 // SEC_H fits the 14 px section heading (B3); list panels have no inner padding, so rows reach its edges (B5);
 // rows are 60 px for the 120 × 40 preview strip (L2).
 const SEC_H = 46, ROW_H = 60, PAD = 0, SEC_GAP = 14;
+// The pinned heading is 34 px with its text 8 px down; a heading's own text is 14 px down its block, so the pin
+// takes over when the heading has scrolled 6 px up, and the next heading pushes it out 1:1.
+const PIN_H = 34, PIN_AT = 6;
+
+function secHead(b) {
+  return `<h2 class="sec-head${b.hourly ? ' hour' : ''}"><span class="sec-name${b.hourly ? ' mono' : ''}">${esc(b.name)}</span><span class="sec-meta">${esc(b.meta)}</span></h2>`;
+}
 
 // B8: the sort choices, in menu order. `value` is what the URL keeps.
 const SORTS = [
@@ -40,8 +48,15 @@ function star(app, run, extra = '') {
     `aria-pressed="${on}" aria-label="${on ? 'Unstar' : 'Star'} run ${esc(run.id)}" title="${on ? 'Unstar' : 'Star'} (S)">${on ? icons.starFilled : icons.star}</button>`;
 }
 
+// One line of squares, oldest to newest. A long series (polish-07: ×40 in an hour) shows its newest 5 and `+N`,
+// whose tooltip counts the rest by status.
+const SQ_MAX = 6;
 function squares(app, runs) {
-  return `<span class="squares">${[...runs].reverse().map(r =>
+  const shown = runs.length > SQ_MAX ? runs.slice(0, SQ_MAX - 1) : runs, rest = runs.slice(shown.length);
+  const by = {};
+  for (const r of rest) by[r.status] = (by[r.status] || 0) + 1;
+  const more = rest.length ? `<span class="sq-more mono" title="${rest.length} earlier: ${esc(Object.entries(by).map(([k, v]) => `${v} ${k}`).join(', '))}">+${rest.length}</span>` : '';
+  return `<span class="squares">${more}${[...shown].reverse().map(r =>
     `<i class="sq s-${r.status} ${app.s.sel === r.path ? 'sel' : ''}" title="${esc(r.id)} · ${esc(r.status)}"></i>`).join('')}</span>`;
 }
 
@@ -58,11 +73,17 @@ function seriesSize(app, runs) {
 
 // ── list rows ────────────────────────────────────────────────────────
 
-function runRow(app, it) {
+// L5: with all fridges of a day in one list, each row says its fridge under its ID (icon in the fridge colour).
+const fridgeTag = f => `<span class="rfr"><span class="fr-ic" style="color:${fridgeColour(f)}">${icons.fridgeSmall}</span>${esc(f)}</span>`;
+const ridCell = (id, fridge, cls = '') => fridge === undefined ? `<span class="rid mono ${cls}">${esc(id)}</span>`
+  : `<span class="rid-cell"><span class="rid mono ${cls}">${esc(id)}</span>${fridgeTag(fridge)}</span>`;
+const selbar = '<span class="selbar" aria-hidden="true"></span>';
+
+function runRow(app, it, fr) {
   const r = it.run, rec = app.thumbs.get(r.path), sel = app.s.sel === r.path;
-  return `<div class="row-wrap ${it.child ? 'child' : ''} ${sel ? 'selected' : ''}" data-path="${esc(r.path)}">
-    <button type="button" class="lrow" data-act="select" data-path="${esc(r.path)}" data-fid="row:${esc(r.path)}" aria-pressed="${sel}" aria-label="Run ${esc(r.id)} ${esc(r.name)}">
-      <span class="sdot s-${r.status}"></span><span class="rid mono">${esc(r.id)}</span>
+  return `<div class="row-wrap ${it.child ? 'child' : ''} ${sel ? 'selected' : ''}" data-path="${esc(r.path)}">${sel ? selbar : ''}
+    <button type="button" class="lrow" data-act="select" data-path="${esc(r.path)}" data-fid="row:${esc(r.path)}" aria-pressed="${sel}" aria-label="Run ${esc(r.id)} ${esc(r.name)}${fr ? `, ${esc(r.fridge)}` : ''}">
+      <span class="sdot s-${r.status}"></span>${ridCell(r.id, fr ? r.fridge : undefined)}
       <span class="well mini thumb" data-thumb="${esc(r.path)}"></span>
       <span class="rmain"><span class="rname">${esc(r.name)}${statusBadge(app, r, 'ibadge')}</span><span class="rgrid mono">${esc(r.grid)}</span></span>
       <span class="rreads">${esc(readoutNames(r))}</span>
@@ -71,11 +92,11 @@ function runRow(app, it) {
     </button>${star(app, r)}</div>`;
 }
 
-function seriesRow(app, it) {
+function seriesRow(app, it, fr) {
   const r = it.latest, sel = it.runs.some(m => m.path === app.s.sel);
   return `<div class="row-wrap series ${sel ? 'has-sel' : ''}">
     <button type="button" class="lrow" data-act="series" data-series="${esc(it.id)}" data-fid="${esc(it.key)}" aria-expanded="${it.open}">
-      <span class="chev ${it.open ? 'open' : ''}">${icons.chevron}</span><span class="rid mono range">${esc(seriesRange(it.runs))}</span>
+      <span class="chev ${it.open ? 'open' : ''}">${icons.chevron}</span>${ridCell(seriesRange(it.runs), fr ? r.fridge : undefined, 'range')}
       <span class="well mini thumb" data-thumb="${esc(r.path)}"></span>
       <span class="rmain"><span class="rname">${esc(r.name)}<span class="ibadge count">× ${it.runs.length}</span></span><span class="rgrid mono">${esc(r.grid)}</span></span>
       <span class="rreads">${squares(app, it.runs)}</span>
@@ -141,7 +162,7 @@ export class Center {
               `<span class="sort-name">${o.label}</span><span class="sort-hint">${o.hint}</span></div>`).join('')}</div>
           </div>
         </div>
-      </div><div class="center-scroll" tabindex="-1"><div class="vspace"></div></div>`;
+      </div><div class="center-scroll" tabindex="-1"><div class="pin" aria-hidden="true"><div class="pin-in"></div></div><div class="vspace"></div></div>`;
     this.head = el.querySelector('.center-head');
     this.titleEl = el.querySelector('.ch-title h1'); this.metaEl = el.querySelector('.ch-title .meta');
     this.sortKey = el.querySelector('.sort-key'); this.sortMenu = el.querySelector('.sort-menu');
@@ -149,6 +170,7 @@ export class Center {
     this.wireSort();
     this.scroller = el.querySelector('.center-scroll');
     this.space = el.querySelector('.vspace');
+    this.pin = el.querySelector('.pin'); this.pinIn = el.querySelector('.pin-in');
     this.nodes = new Map();                      // block key -> {el, sig}
     this.blocks = [];
     this.sections = []; this.missing = [];       // the resize observer can fire before the first index arrives
@@ -170,6 +192,7 @@ export class Center {
     this.sections = sections(shown, s);
     const missing = s.day === 'starred' ? app.starredList.filter(p => !app.byPath.has(p)) : [];
     this.missing = missing;
+    this.showFridge = byHour(s) && !s.fridge;       // L5: all fridges of one day in one list
     const title = s.day === 'starred' ? 'Starred' : !s.day || s.day === 'all' ? 'All days' : `${s.day}${s.fridge ? ` / ${s.fridge}` : ''}`;
     const fr = fridgeCounts(scoped).map(([f, n]) => `${esc(f)} ${n}`).join(' · ');
     const hidden = scoped.length !== shown.length ? ` · ${shown.length} shown` : '';
@@ -202,11 +225,12 @@ export class Center {
       y += 120;
     }
     for (const sec of this.sections) {
-      const n = sec.runs.length;
-      const name = `${sec.multiDay ? `${sec.day} · ` : ''}${sec.fridge}`;
-      const meta = `${n} run${n === 1 ? '' : 's'}` +
+      const n = sec.runs.length, hourly = 'hour' in sec;
+      const name = hourly ? (sec.hour === null ? 'no start time' : `${String(sec.hour).padStart(2, '0')}:00`)
+        : `${sec.multiDay ? `${sec.day} · ` : ''}${sec.fridge}`;
+      const meta = `${thin(n)} run${n === 1 ? '' : 's'}` +
         (sec.samples.length ? ` · sample${sec.samples.length > 1 ? 's' : ''} ${sec.samples.join(', ')}` : '');
-      blocks.push({ key: `sec:${sec.key}`, kind: 'section', y, h: SEC_H, name, meta, label: `${name}|${meta}` });
+      blocks.push({ key: `sec:${sec.key}`, kind: 'section', y, h: SEC_H, name, meta, hourly, hour: sec.hour, label: `${name}|${meta}|${hourly}` });
       y += SEC_H;
       const its = items(sec, app.s, app.s.open);
       blocks.push({ key: `panel:${sec.key}`, kind: 'panel', y, h: its.length * ROW_H + 2 * PAD });
@@ -237,19 +261,19 @@ export class Center {
     const runSig = r => [r.path, r.status, r.written, app.s.sel === r.path, app.starred.has(r.path), rec(r.path)].join('|');
     if (b.kind === 'row') {
       const it = b.item;
-      return `${b.first}${b.last}` + (it.kind === 'series' ? `S${it.open}${it.runs.map(runSig).join(',')}` : `R${it.child}${runSig(it.run)}`);
+      return `${b.first}${b.last}${this.showFridge}` + (it.kind === 'series' ? `S${it.open}${it.runs.map(runSig).join(',')}` : `R${it.child}${runSig(it.run)}`);
     }
     return b.label || b.kind;
   }
 
   html(b) {
     const app = this.app;
-    if (b.kind === 'section') return `<h2 class="sec-head"><span class="sec-name">${esc(b.name)}</span><span class="sec-meta">${esc(b.meta)}</span></h2>`;
+    if (b.kind === 'section') return secHead(b);
     if (b.kind === 'empty') return `<div class="well empty">No runs match these filters.</div>`;
     if (b.kind === 'state') return stateHtml(app, this.state);
     if (b.kind === 'scanning') return scanHtml(app);
     if (b.kind === 'panel') return '';
-    if (b.kind === 'row') return b.item.kind === 'series' ? seriesRow(app, b.item) : runRow(app, b.item);
+    if (b.kind === 'row') return b.item.kind === 'series' ? seriesRow(app, b.item, this.showFridge) : runRow(app, b.item, this.showFridge);
     if (b.kind === 'missing') return missingRow(b.path);
     return '';
   }
@@ -278,6 +302,7 @@ export class Center {
       node.el.style.height = `${b.h}px`;
     }
     for (const [key, node] of this.nodes) if (!keep.has(key)) { node.el.remove(); this.nodes.delete(key); }
+    this.paintPin(top);
     // Keep DOM order = visual order, so Tab and screen readers go top to bottom.
     const order = this.blocks.filter(b => keep.has(b.key)).map(b => this.nodes.get(b.key).el);
     if (order.some((el, i) => this.space.children[i] !== el)) for (const el of order) this.space.appendChild(el);
@@ -306,6 +331,28 @@ export class Center {
         ? [it.latest.path, ...it.runs.map(r => r.path).filter(p => p !== it.latest.path)] : [it.run.path]));
     }
     return out;
+  }
+
+  // The heading of the group under the top edge, pinned there until the next heading pushes it up.
+  paintPin(top) {
+    const secs = this.blocks.filter(b => b.kind === 'section');
+    let cur = null, next = null;
+    for (const b of secs) { if (b.y <= top) cur = b; else { next = b; break; } }
+    if (!cur || top <= cur.y + PIN_AT) { this.pin.hidden = true; return; }
+    this.pin.hidden = false;
+    const html = secHead(cur);
+    if (this.pinIn._html !== html) { this.pinIn.innerHTML = html; this.pinIn._html = html; }
+    const push = next ? Math.min(0, next.y + PIN_AT - top - PIN_H) : 0;
+    this.pinIn.style.transform = `translateY(${push}px)`;
+  }
+
+  // L3: a strip bar was clicked: the group of that hour at the top (or the nearest hour that has runs).
+  scrollToHour(h) {
+    const secs = this.blocks.filter(b => b.kind === 'section' && b.hourly && b.hour !== null);
+    if (!secs.length) return;
+    const b = secs.find(x => x.hour === h) || secs.reduce((a, x) => (Math.abs(x.hour - h) < Math.abs(a.hour - h) ? x : a));
+    this.scroller.scrollTop = b === secs[0] ? 0 : b.y + SEC_H - PIN_H;
+    this.paint();
   }
 
   scrollToTop() { this.scroller.scrollTop = 0; }

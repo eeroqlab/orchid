@@ -59,3 +59,7 @@ export function axisLabel(axis) {
 }
 
 export const STATUS_LABEL = { completed: 'Completed', stopped: 'Stopped', error: 'Error', running: 'Running', interrupted: 'Interrupted' };
+
+// Fridges in Browse (colour.md): muted on purpose, always beside the name; any other fridge is grey.
+export const FRIDGE_COLOURS = { bluefors: '#5E7FA8', iceox: '#7E8F4E' };
+export const fridgeColour = f => FRIDGE_COLOURS[f] || '#C8C8C3';

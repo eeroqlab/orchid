@@ -24,6 +24,7 @@ except ImportError:                            # pragma: no cover
 
 NONE = "—"                                     # a day or fridge the layout doesn't give
 _ID = re.compile(r"^(\d+)")
+_HOUR = re.compile(r"^\d{4}-\d\d-\d\d[T ](\d\d):")
 
 
 def _read_yaml(path: str) -> dict:
@@ -91,6 +92,13 @@ def normalize(path: str | Path) -> str:
     a mapped drive (``Z:\\data``) into its network path."""
     path = os.path.expanduser(str(path))
     return os.path.abspath(path) if os.name == "nt" else os.path.realpath(path)
+
+
+def start_hour(started) -> int | None:
+    """The hour a run started, in its own recorded local time (``2026-12-16T14:05:00-06:00`` → 14), as the page
+    shows its start time; None without a start time."""
+    m = _HOUR.match(started) if isinstance(started, str) else None
+    return int(m.group(1)) if m and int(m.group(1)) < 24 else None
 
 
 def run_number(run_id: str) -> int | None:
@@ -318,7 +326,8 @@ class RootIndex:
             return [e for _, e in entries.values()]
 
     def snapshot(self) -> dict:
-        """Everything the page needs to list this root: runs, series, and the day → fridge tree."""
+        """Everything the page needs to list this root: runs, series, and the day → fridge tree, each day with
+        ``hours``: its runs per start hour, 0–23 (the left pane's activity strip)."""
         if not self.ready:
             if self._first is None:
                 self._first = threading.Thread(target=self._first_scan, name="scan", daemon=True)
@@ -336,9 +345,12 @@ class RootIndex:
         series = fold_series(runs)
         days: dict[str, dict] = {}
         for r in runs:
-            d = days.setdefault(r["day"], {"day": r["day"], "count": 0, "fridges": {}})
+            d = days.setdefault(r["day"], {"day": r["day"], "count": 0, "fridges": {}, "hours": [0] * 24})
             d["count"] += 1
             d["fridges"][r["fridge"]] = d["fridges"].get(r["fridge"], 0) + 1
+            h = start_hour(r.get("started"))
+            if h is not None:                                                  # polish-07 L3: the activity strip
+                d["hours"][h] += 1
         tree = sorted(days.values(), key=lambda d: d["day"], reverse=True)    # newest first
         tree.sort(key=lambda d: d["day"] == NONE)                              # runs outside a day folder last
         for d in tree:

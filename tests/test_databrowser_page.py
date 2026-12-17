@@ -226,3 +226,273 @@ class TestPlotOneIsThePreview:
         ]))
         assert "d/dVgt" in json.dumps(got["source"]) or "deriv" in json.dumps(got["source"]).lower(), got
         assert got["kept"] is True                                         # Browse came back from the page cache
+
+
+# ── Browse polish-07: the left pane for busy labs, runs grouped by hour, one selection mark ──────────────────────
+
+PROC = "kind: sweep\nname: {name}\nsweeps:\n- {{axis: 0, controller: x, n: 5, min: 0, max: 1, unit: V}}\n"
+
+
+def _run(root, rel, name, started, status="completed"):
+    d = root / rel
+    (d / "vault.zarr").mkdir(parents=True)
+    (d / "vault.zarr" / "zarr.json").write_text("{}")
+    (d / "procedure.yaml").write_text(PROC.format(name=name))
+    (d / "metadata.yaml").write_text(f"started: '{started}'\nstatus: {status}\nduration_s: 30\n")
+
+
+@pytest.fixture(scope="module")
+def browse(tmp_path_factory):
+    """A root with today (the page's own date) busy, yesterday, and one run a day back 40 days, plus a second
+    root. Today on fridge `a`: a `rep` series 0001–0004 at 09:58, 09:59, 10:00, 10:01 (it crosses an hour), then
+    0005–0006 `line` at 14:10 and 14:20 (0006 stopped); on `b`: 0001 at 14:30 (error), 0002 at 23:05."""
+    from datetime import date, timedelta
+    from werkzeug.serving import make_server
+    tmp = tmp_path_factory.mktemp("browse")
+    root, other = tmp / "lab", tmp / "other"
+    today = date.today()
+    t = lambda d, hm: f"{d.isoformat()}T{hm}:00-06:00"                                 # noqa: E731
+    for i, hm in enumerate(["09:58", "09:59", "10:00", "10:01"], 1):
+        _run(root, f"{today}/a/{i:04d}", "rep", t(today, hm))
+    _run(root, f"{today}/a/0005", "line", t(today, "14:10"))
+    _run(root, f"{today}/a/0006", "line", t(today, "14:20"), "stopped")
+    _run(root, f"{today}/b/0001", "scan", t(today, "14:30"), "error")
+    _run(root, f"{today}/b/0002", "scan", t(today, "23:05"))
+    for k in range(1, 41):
+        d = today - timedelta(days=k)
+        _run(root, f"{d}/a/0001", "line", t(d, "11:00"))
+    _run(other, f"{today}/a/0001", "line", t(today, "08:00"))
+    srv = make_server("127.0.0.1", 0, create_app([root, other], store=Store(tmp / "home"), workers=0), threaded=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_port}"
+    roots = json.load(urllib.request.urlopen(f"{base}/api/roots"))
+    yield {"base": base, "rid": roots[0]["id"], "other": roots[1]["id"], "today": today.isoformat(),
+           "back35": (today - timedelta(days=35)).isoformat()}
+    srv.shutdown()
+
+
+def model_eval(server, chrome, body):
+    """Run ``body`` (JS using ``m``, the Browse model module) on a blank Browse page; returns its JSON value."""
+    run = f"import('/assets/js/model.js').then(m => {{ window.__t = JSON.stringify((() => {{ {body} }})()); }})"
+    return asyncio.run(_flow(chrome, [("go", f"{server['base']}/assets/index.html"), ("run", run),
+                                      ("until", "window.__t ? JSON.parse(window.__t) : null")]))
+
+
+def R(path, started, **kw):
+    day, fridge, rid = path.split("/")
+    return {"path": path, "day": day, "fridge": fridge, "id": rid, "number": int(rid), "name": "p", "kind": "sweep",
+            "status": "completed", "started": started, "series": None, **kw}
+
+
+class TestBrowseModel:
+    def test_day_names_today_yesterday_weekdays_then_dates(self, server, chrome):
+        got = model_eval(server, chrome, """const t = '2026-12-16';
+          return ['2026-12-16', '2026-12-15', '2026-12-14', '2026-12-10', '2026-12-09', '2026-11-30', '2026-12-17', '—']
+            .map(d => m.dayLabel(d, t));""")
+        assert got == [{"name": "Today", "date": "Wed 12-16"}, {"name": "Yesterday", "date": "Tue 12-15"},
+                       {"name": "Monday", "date": "12-14"}, {"name": "Thursday", "date": "12-10"},
+                       {"name": "2026-12-09", "date": ""}, {"name": "2026-11-30", "date": ""},
+                       {"name": "2026-12-17", "date": ""}, {"name": "—", "date": ""}]
+        # across a month and a year, and the browser's own date
+        got = model_eval(server, chrome, """return [m.dayLabel('2026-12-31', '2027-01-01'), m.dayLabel('2026-12-28', '2027-01-01'),
+          m.localToday(new Date(2026, 11, 16, 23, 59)), m.thin(6214), m.thin(312), m.thin(1234567)]""")
+        assert got == [{"name": "Yesterday", "date": "Thu 12-31"}, {"name": "Monday", "date": "12-28"},
+                       "2026-12-16", "6 214", "312", "1 234 567"]
+
+    def test_activity_strip_counts_runs_per_start_hour(self, server, chrome):
+        got = model_eval(server, chrome, """
+          const runs = ['09:05', '09:59', '14:00', '14:00', '14:01', '23:30'].map((hm, i) => ({started: `2026-12-16T${hm}:00-06:00`}))
+            .concat([{started: null}, {started: '2026-12-16T00:10:00+01:00'}]);
+          const hours = m.perHour(runs), bars = m.stripBars(hours);
+          return {hours, f: bars.map(b => b.f), tips: [bars[14].tip, bars[9].tip, bars[0].tip, bars[23].tip, bars[5].tip],
+                  empty: m.stripBars(new Array(24).fill(0)).every(b => b.f === 0)};""")
+        assert got["hours"] == [1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+        assert got["f"][14] == 1 and abs(got["f"][9] - 2 / 3) < 1e-9 and got["f"][1] == 0     # ÷ the busiest hour
+        assert got["tips"] == ["14:00–15:00 · 3 runs", "09:00–10:00 · 2 runs", "00:00–01:00 · 1 run",
+                               "23:00–00:00 · 1 run", "05:00–06:00 · 0 runs"]
+        assert got["empty"] is True
+
+    def test_one_day_groups_by_hour_and_a_fold_never_crosses_an_hour(self, server, chrome):
+        runs = [R(f"2026-12-16/a/{i:04d}", f"2026-12-16T{hm}:00-06:00", series="S") for i, hm in
+                enumerate(["09:58", "09:59", "10:00", "10:01", "10:02"], 1)]
+        runs += [R("2026-12-16/b/0001", "2026-12-16T10:30:00-06:00"), R("2026-12-16/b/0002", "2026-12-16T14:00:00-06:00"),
+                 R("2026-12-16/b/0003", None)]
+        body = f"""const runs = {json.dumps(runs)};
+          const out = s => m.sections(m.scopeRuns(runs, s, new Set()), s).map(sec => [sec.hour, m.items(sec, s, new Set(['S@10'])).map(it =>
+            it.kind === 'series' ? ['fold', it.id, it.runs.map(r => r.id)] : [it.child ? 'child' : 'run', it.run.path])]);
+          return {{day: out({{day: '2026-12-16'}}), oldest: out({{day: '2026-12-16', sort: 'oldest'}}).map(x => x[0]),
+                  fridge: out({{day: '2026-12-16', fridge: 'a'}}).map(x => x[0]),
+                  all: m.sections(runs, {{day: 'all'}}).map(s => [s.key, 'hour' in s]),
+                  starred: m.byHour({{day: 'starred'}}), oneDay: m.byHour({{day: '2026-12-16'}})}};"""
+        got = model_eval(server, chrome, body)
+        day = dict((h, its) for h, its in got["day"])
+        assert [h for h, _ in got["day"]] == [14, 10, 9, None]                 # newest hour first; no start time last
+        assert day[9] == [["fold", "S@9", ["0002", "0001"]]]                   # 09:58 and 09:59: their own fold
+        assert day[10] == [["run", "2026-12-16/b/0001"], ["fold", "S@10", ["0005", "0004", "0003"]],
+                           ["child", "2026-12-16/a/0005"], ["child", "2026-12-16/a/0004"], ["child", "2026-12-16/a/0003"]]
+        assert day[14] == [["run", "2026-12-16/b/0002"]] and day[None] == [["run", "2026-12-16/b/0003"]]
+        assert got["oldest"] == [9, 10, 14, None] and got["fridge"] == [10, 9]
+        assert got["all"] == [["2026-12-16/a", False], ["2026-12-16/b", False]]  # All days: by day and fridge, as before
+        assert got["starred"] is False and got["oneDay"] is True
+
+    def test_filter_counts_follow_the_day_or_fridge_and_the_other_filter(self, server, chrome):
+        runs = [R("2026-12-16/a/0001", None), R("2026-12-16/a/0002", None, status="error"),
+                R("2026-12-16/a/0003", None, kind="monitor"), R("2026-12-16/b/0001", None, status="stopped"),
+                R("2026-12-16/b/0002", None, kind="monitor", status="error"), R("2026-12-15/a/0001", None)]
+        body = f"""const runs = {json.dumps(runs)}, c = s => m.counts(m.scopeRuns(runs, s, new Set()), s);
+          return [c({{day: '2026-12-16'}}), c({{day: '2026-12-16', fridge: 'a'}}), c({{day: '2026-12-16', status: 'error'}}),
+                  c({{day: '2026-12-16', type: 'monitor'}}), c({{day: 'all'}}).type];"""
+        day, fridge, error, monitor, alldays = model_eval(server, chrome, body)
+        assert day["type"] == {"all": 5, "sweep": 3, "monitor": 2}
+        assert day["status"] == {"all": 5, "completed": 2, "error": 2, "stopped": 1}
+        assert fridge["type"] == {"all": 3, "sweep": 2, "monitor": 1} and fridge["status"] == {"all": 3, "completed": 2, "error": 1}
+        assert error["type"] == {"all": 2, "sweep": 1, "monitor": 1}            # Type counts with Status = error applied
+        assert error["status"]["all"] == 5                                     # its own counts don't apply itself
+        assert monitor["status"] == {"all": 2, "completed": 1, "error": 1}
+        assert alldays == {"all": 6, "sweep": 4, "monitor": 2}
+
+
+def browse_url(b, **h):
+    return f"{b['base']}/#" + urllib.parse.urlencode({"root": b["rid"], **h})
+
+
+PANE = "document.querySelector('.days-tree .day') && window.__browse?.runs.length ? true : null"
+
+
+class TestLeftPane:
+    def test_the_pane_reads_card_places_days_then_show(self, browse, chrome):
+        got = asyncio.run(_flow(chrome, [("go", browse_url(browse)), ("until", PANE), ("until", """(() => {
+          const lp = document.querySelector('#left'), text = lp.innerText;
+          const order = ['.root-card', '.places', '.days-head', '.days-tree', '.lp-show'].map(s => lp.querySelector(s).getBoundingClientRect().top);
+          const today = document.querySelector('.days-tree .day');
+          return {order, text: [text.includes('Data root'), text.includes('Quick access')],
+                  card: document.querySelector('.root-card').innerText, places: [...document.querySelectorAll('.place')].map(p => p.innerText.replace(/\\s+/g, ' ')),
+                  today: today.getAttribute('aria-expanded'), names: [...document.querySelectorAll('.day-name')].slice(0, 3).map(e => e.textContent),
+                  shown: document.querySelectorAll('.days-tree .day').length, earlier: document.querySelector('.earlier')?.textContent,
+                  fridges: [...today.querySelectorAll('.fr .tr-name')].map(e => e.textContent),
+                  tracks: [...document.querySelectorAll('.track')].map(t => [t.getAttribute('role'), [...t.querySelectorAll('.tseg')].map(s => s.getAttribute('aria-label'))])};
+        })()""")]))
+        assert got["order"] == sorted(got["order"]) and got["text"] == [False, False]
+        name, sub = got["card"].split("\n")
+        assert name.endswith("/lab") and sub == "local · 2 roots"
+        assert got["places"] == ["Starred 0", "All days 48"]
+        assert got["today"] == "true" and got["names"] == ["Today", "Yesterday", got["names"][2]] and got["fridges"] == ["a", "b"]
+        assert got["shown"] == 14 and got["earlier"].startswith("Earlier: ") and got["earlier"].endswith(" ↓")
+        assert got["tracks"][0] == ["radiogroup", ["All types, 8 runs", "Sweep, 8 runs", "Monitor, 0 runs"]]
+        assert got["tracks"][1] == ["radiogroup", ["All statuses, 8 runs", "Completed, 6 runs", "Stopped, 1 run", "Error, 1 run"]]
+
+    def test_the_strip_matches_the_start_hours_and_a_bar_scrolls_to_its_hour(self, browse, chrome):
+        got = asyncio.run(_flow(chrome, [
+            ("go", browse_url(browse)), ("until", PANE),
+            ("run", "window.__strip = [...document.querySelectorAll('.days-tree .day')[0].querySelectorAll('.hb')].map(b => "
+                    "[+b.dataset.hour, b.firstElementChild.offsetHeight, b.title])"),
+            ("run", "document.querySelector('.pane.center').style.height = '300px'"),     # so the list scrolls
+            ("run", "document.querySelectorAll('.days-tree .day')[0].querySelector('.hb[data-hour=\"14\"]').click()"),
+            ("until", """(() => { const sc = document.querySelector('.center-scroll'), pin = document.querySelector('.pin');
+              return sc.scrollTop > 0 && !pin.hidden ? {strip: window.__strip, top: sc.scrollTop, pin: pin.innerText} : null; })()"""),
+        ]))
+        strip = {h: (px, tip) for h, px, tip in got["strip"]}
+        assert len(strip) == 24
+        assert {h for h, (px, _) in strip.items() if px > 1} == {9, 10, 14, 23}
+        assert strip[14][0] == 12 and strip[9][0] == strip[10][0] == 8 and strip[23][0] == 4   # ÷ the busiest hour (3)
+        assert strip[14][1] == "14:00–15:00 · 3 runs" and strip[5] == (1, "05:00–06:00 · 0 runs")
+        assert got["pin"].startswith("14:00")                                      # the 14:00 group is at the top
+
+    def test_go_to_date_opens_a_day_five_weeks_back(self, browse, chrome):
+        got = asyncio.run(_flow(chrome, [
+            ("go", browse_url(browse)), ("until", PANE),
+            ("run", "document.querySelector('.goto').click()"), ("until", "document.querySelector('.goto-pop') ? true : null"),
+            ("run", f"""(() => {{ const want = '{browse['back35']}'.slice(0, 7);
+               for (let i = 0; i < 3 && !document.querySelector('.goto-pop [data-day=\"{browse['back35']}\"]'); i++)
+                 document.querySelector('.gp-nav[data-m=\"-1\"]').click();
+               document.querySelector('.goto-pop [data-day=\"{browse['back35']}\"]').click(); }})()"""),
+            ("until", f"""(() => {{ const d = document.querySelector('.days-tree .day[data-day="{browse['back35']}"]');
+               return d && !document.querySelector('.goto-pop') ? {{day: __browse.s.day, open: d.getAttribute('aria-expanded'),
+                 selected: d.getAttribute('aria-selected'), focus: document.activeElement === d, hash: location.hash,
+                 none: [...document.querySelectorAll('.gp-day')].length}} : null; }})()"""),
+        ]))
+        assert got["day"] == browse["back35"] and got["open"] == "true" and got["selected"] == "true" and got["focus"] is True
+        assert f"day={browse['back35']}" in got["hash"]
+
+    def test_go_to_date_shades_days_by_runs_and_mutes_empty_ones(self, browse, chrome):
+        got = asyncio.run(_flow(chrome, [
+            ("go", browse_url(browse)), ("until", PANE),
+            ("run", "document.querySelector('.goto').click()"),
+            ("until", """(() => { const p = document.querySelector('.goto-pop'); if (!p) return null;
+               const t = p.querySelector('.gp-day.today'); return {today: t && [t.disabled, t.classList.contains('chosen'), t.title, t.style.background],
+                 off: [...p.querySelectorAll('.gp-day:disabled')].every(b => !b.style.background), focus: document.activeElement === t}; })()"""),
+        ]))
+        assert got["today"] == [False, True, f"{browse['today']} · 8 runs", "rgb(201, 201, 195)"]   # the month's busiest day
+        assert got["off"] is True and got["focus"] is True
+
+    def test_keyboard_tree_tracks_and_root_menu(self, browse, chrome):
+        key = lambda k: f"document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {{key: '{k}', bubbles: true}}))"   # noqa: E731
+        got = asyncio.run(_flow(chrome, [
+            ("go", browse_url(browse)), ("until", PANE),
+            ("run", "document.querySelector('.days-tree .day').focus()"),
+            ("run", key("ArrowDown")), ("run", "window.__k = [document.activeElement.dataset.fid]"),
+            ("run", key("Enter")), ("run", "window.__k.push(__browse.s.fridge)"),
+            ("run", key("ArrowLeft")), ("run", "window.__k.push(document.activeElement.dataset.fid)"),
+            ("run", key("ArrowLeft")), ("run", "window.__k.push(document.activeElement.getAttribute('aria-expanded'))"),
+            ("run", key("ArrowRight")), ("run", "window.__k.push(document.activeElement.getAttribute('aria-expanded'))"),
+            ("run", "document.querySelector('.tseg[data-fid=\"status:all\"]').focus()"),
+            ("run", key("ArrowRight")), ("run", "window.__k.push(__browse.s.status, document.activeElement.dataset.fid)"),
+            ("run", key("End")), ("run", "window.__k.push(__browse.s.status)"),
+            ("run", "document.querySelector('.root-card').focus()"), ("run", key("ArrowDown")),
+            ("run", "window.__k.push(document.activeElement.getAttribute('aria-checked'), !document.querySelector('.root-pop').hidden)"),
+            ("run", key("ArrowDown")), ("run", key("Enter")),
+            ("until", f"__browse.root === '{browse['other']}' ? window.__k.concat([document.querySelector('.root-pop').hidden]) : null"),
+        ]))
+        today = browse["today"]
+        assert got == [f"fridge:{today}/a", "a", f"day:{today}", "false", "true",
+                       "completed", "status:completed", "error", "true", True, True]
+
+    def test_root_menu_lists_roots_with_a_tick_and_adds_and_removes(self, browse, chrome):
+        got = asyncio.run(_flow(chrome, [
+            ("go", browse_url(browse)), ("until", PANE),
+            ("run", "document.querySelector('.root-card').click()"),
+            ("until", """(() => { const items = [...document.querySelectorAll('.rm-item')]; return items.length ? items.map(i =>
+               [i.getAttribute('role'), i.getAttribute('aria-checked'), i.querySelector('.rm-name').textContent, !!i.querySelector('.rm-tick svg'), i.title]) : null; })()"""),
+        ]))
+        assert [g[:2] + g[3:4] for g in got] == [["menuitemradio", "true", True], ["menuitemradio", "false", False], ["menuitem", None, False]]
+        assert got[0][2].endswith("/lab") and got[1][2].endswith("/other") and got[2][2] == "Add root…"
+        assert got[0][4].endswith("/lab")                                          # the full path on hover
+        opened = asyncio.run(_flow(chrome, [
+            ("go", browse_url(browse)), ("until", PANE),
+            ("run", "document.querySelector('.root-card').click()"), ("run", "document.querySelector('.rm-add').click()"),
+            ("until", "document.activeElement?.id === 'add-field' ? [document.querySelector('.rm-add').hidden, "
+                      "!document.querySelector('.root-pop').hidden] : null"),
+        ]))
+        assert opened == [True, True]
+
+    def test_one_selection_mark_a_tint_and_a_short_straight_bar(self, browse, chrome):
+        today = browse["today"]
+        got = asyncio.run(_flow(chrome, [
+            ("go", browse_url(browse, day=today, fridge="b", sel=f"{today}/b/0001")), ("until", PANE),
+            ("until", """(() => { const row = document.querySelector('.row-wrap.selected'); if (!row) return null;
+              const mark = el => { const b = el.querySelector(':scope > .selbar'), cs = b && getComputedStyle(b), r = el.getBoundingClientRect(), q = b && b.getBoundingClientRect();
+                return b ? {w: q.width, top: q.top - r.top, bottom: r.bottom - q.bottom, left: q.left - r.left, bg: cs.backgroundColor, radius: cs.borderRadius, display: cs.display} : null; };
+              const fr = document.querySelector('.fr.selected');
+              return {fridge: mark(fr), frBg: getComputedStyle(fr).backgroundColor, row: mark(row),
+                      ring: getComputedStyle(row.querySelector('.lrow')).boxShadow, rowBg: getComputedStyle(row.querySelector('.lrow')).backgroundColor,
+                      selected: document.querySelectorAll('#left .selected').length, dayMarked: !!document.querySelector('.day-row.selected')}; })()"""),
+        ]))
+        bar = {"w": 3, "top": 9, "bottom": 9, "left": 0, "bg": "rgb(244, 81, 30)", "radius": "0px 2px 2px 0px", "display": "block"}
+        assert got["fridge"] == bar and got["row"] == bar
+        assert got["frBg"] == got["rowBg"] == "rgba(244, 81, 30, 0.08)" and got["ring"] == "none"
+        assert got["selected"] == 1 and got["dayMarked"] is False              # one thing selected in the left pane
+
+    def test_a_click_on_a_day_opens_it_and_a_second_closes_it(self, browse, chrome):
+        day = "document.querySelectorAll('.days-tree .day')[1]"
+        state = f"[{day}.dataset.day === __browse.s.day, {day}.getAttribute('aria-expanded'), {day}.querySelectorAll('.fr').length]"
+        got = asyncio.run(_flow(chrome, [
+            ("go", browse_url(browse)), ("until", PANE),
+            ("run", f"window.__k = [{state}]"),
+            ("run", f"{day}.querySelector('.day-row').click()"), ("run", f"window.__k.push({state})"),
+            ("run", f"{day}.querySelector('.day-name').click()"), ("run", f"window.__k.push({state})"),
+            ("run", f"{day}.focus()"),
+            ("run", "document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}))"),
+            ("until", f"window.__k.concat([{state}])"),
+        ]))
+        # Yesterday: closed; a click chooses and opens it; a second click closes it (still chosen); Enter opens it again
+        assert got == [[False, "false", 0], [True, "true", 1], [True, "false", 0], [True, "true", 1]]

@@ -201,7 +201,8 @@ export function renderLeft(el, app) {
     // the Plot type's glyph (X2), in the line's colour; a heatmap's in ink
     const col = p.type === 'heat' ? '#181817' : colorOf(cat, p);
     const tile = `<span class="pl-tile well" style="color:${col}">${GLYPH[kindOf(p)]}</span>`;
-    return `<div class="pl-row${i === s.sel ? ' sel' : ''}" role="listitem">
+    // S1 (Browse polish-07): the selected row's tint and short bar, no ring
+    return `<div class="pl-row${i === s.sel ? ' sel' : ''}" role="listitem">${i === s.sel ? '<span class="selbar" aria-hidden="true"></span>' : ''}
       <button type="button" class="pl-main" data-act="select" data-i="${i}" data-fid="row:${p.id}" aria-pressed="${i === s.sel}">
         ${tile}
         <span class="pl-text"><span class="pl-name">Plot ${i + 1}</span><span class="pl-sub">${esc(subtitle(cat, p))}</span></span>

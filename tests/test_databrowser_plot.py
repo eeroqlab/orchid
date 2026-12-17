@@ -80,13 +80,42 @@ def test_a_trace_is_a_2d_readout_over_any_number_of_axes(client):
     assert s["plot"] and s["map"] and s["why"] is None and s["dims"] == ["B", "Vsd", "Vgt", "freq"]
 
 
-def test_a_monitor_offers_time(client):
-    d = describe(client, "2026-12-04/bluefors/0002")
-    assert d["one_d"] and d["along"] == "time" and d["controllers"][0] == {"id": "time", "name": "time", "unit": "s", "n": 5252}
-    assert {x["id"]: x["plot"] for x in d["quantities"]}["spectrum"] is False
-    head, arrays = data(client, [{"y": "current", "x": "time"}], path="2026-12-04/bluefors/0002")
+def scalar_monitor(root):
+    """A monitor with scalar readouts only, written by zarro into the root as 2026-12-04/bluefors/0009."""
+    from orchid import Bench, ExperimentRunner, MonitorProcedure
+    state = {"n": 0}
+    bench = Bench(data_root=root / "_written")
+
+    def reading():
+        state["n"] += 1
+        return 1.0 + 0.01 * state["n"]
+
+    bench.add_readout("temp", kind="scalar", unit="K", get_func=reading)
+    proc = MonitorProcedure(name="mon", bench=bench, readouts=["temp"], interval=0.005, duration=0.1, chunk_size=4)
+    ExperimentRunner(use_experiment_id=False).run_monitor(proc, plotter=None, save_plot=False)
+    shutil.move(root / "_written" / "mon", root / "2026-12-04" / "bluefors" / "0009")
+    shutil.rmtree(root / "_written")
+    return "2026-12-04/bluefors/0009"
+
+
+def test_a_monitor_of_scalars_offers_time(client, root):
+    path = scalar_monitor(root)
+    d = describe(client, path)
+    assert d["one_d"] and not d["two_d"] and d["along"] == "time" and d["controllers"][0]["id"] == "time"
+    assert [(q["id"], q["plot"]) for q in d["quantities"]] == [("temp", True)]
+    head, arrays = data(client, [{"y": "temp", "x": "time"}], path=path)
     t = arrays[head["plots"][0]["x"]]
     assert t[0] == 0 and np.all(np.diff(t) > 0) and head["plots"][0]["x_label"] == "time"
+
+
+def test_a_monitor_with_a_trace_opens_in_2d_with_time_as_its_axis(client):
+    # 2026-12-04/bluefors/0002: current and phase per sample, spectrum (61 freq) per sample. The spectrum used to be
+    # greyed "trace · in 2D" on a page that never offered 2D for a monitor.
+    d = describe(client, "2026-12-04/bluefors/0002")
+    assert d["two_d"] and d["one_d"] is False and d["note"] is None
+    assert [(x["id"], x["n"], x["unit"]) for x in d["dims"]] == [("time", 5252, "s"), ("freq", 61, "GHz")]
+    assert [(q["id"], q["plot"], q["map"], q["dims"]) for q in d["quantities"]] == [
+        ("current", True, False, ["time"]), ("phase", True, False, ["time"]), ("spectrum", True, True, ["time", "freq"])]
 
 
 def test_a_three_axis_run_opens_in_the_2d_workspace(client):

@@ -1,6 +1,7 @@
 """The Data Viewer's index: card fields from the three small files of each run (checked against the design's
-fixture, docs/design/briefs/browse/sample-runs.json), the day tree, back-to-back series, and that listing never
-looks inside vault.zarr beyond zarr.json."""
+fixture, docs/design/briefs/browse/sample-runs.json), the day tree with each day's runs per hour (the left pane's
+activity strip, Browse polish-07 L3), back-to-back series, and that listing never looks inside vault.zarr beyond
+zarr.json."""
 
 import builtins
 import json
@@ -10,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from orchid.databrowser.index import NONE, RootIndex, find_runs, fold_series, grid_text, run_number
+from orchid.databrowser.index import NONE, RootIndex, find_runs, fold_series, grid_text, run_number, start_hour
 
 REPO = Path(__file__).parents[1]
 DATA = REPO / "docs" / "design" / "data"
@@ -169,3 +170,38 @@ class TestSeries:
 
 def test_grid_text_monitor_without_a_count():
     assert grid_text({"kind": "monitor", "settings": {"interval": 0.5}, "count": None}) == "monitor · every 500 ms"
+
+
+# ── runs per hour (Browse polish-07 L3: the activity strip) ─────────────
+
+def _started(root, rel, started):
+    run_dir = root / rel
+    (run_dir / "vault.zarr").mkdir(parents=True)
+    (run_dir / "vault.zarr" / "zarr.json").write_text("{}")
+    (run_dir / "procedure.yaml").write_text("kind: sweep\nname: p\n")
+    if started is not None:
+        (run_dir / "metadata.yaml").write_text(f"started: '{started}'\nstatus: completed\n")
+
+
+class TestRunsPerHour:
+    def test_each_day_counts_its_runs_by_start_hour(self, tmp_path):
+        for rel, t in [("2026-12-16/a/0001", "2026-12-16T09:05:00-06:00"), ("2026-12-16/a/0002", "2026-12-16T09:59:59-06:00"),
+                       ("2026-12-16/b/0001", "2026-12-16T14:00:00-06:00"), ("2026-12-16/b/0002", "2026-12-16T23:30:00-06:00"),
+                       ("2026-12-16/b/0003", None), ("2026-12-15/a/0001", "2026-12-15T00:10:00+01:00")]:
+            _started(tmp_path, rel, t)
+        days = {d["day"]: d for d in RootIndex(tmp_path).snapshot()["days"]}
+        today = days["2026-12-16"]["hours"]
+        assert len(today) == 24 and sum(today) == 4                    # the run without a start time has no hour
+        assert {h: n for h, n in enumerate(today) if n} == {9: 2, 14: 1, 23: 1}
+        assert {h: n for h, n in enumerate(days["2026-12-15"]["hours"]) if n} == {0: 1}
+
+    def test_the_hour_is_the_runs_own_clock_not_utc(self):
+        # As the list shows a run's start time: the recorded local time, whatever its offset.
+        assert start_hour("2026-12-16T14:05:00-06:00") == 14 and start_hour("2026-12-16T00:10:00+01:00") == 0
+        assert start_hour("2026-12-16 07:00:00") == 7
+        assert start_hour(None) is None and start_hour("") is None and start_hour("yesterday") is None and start_hour(1765900000) is None
+
+    @needs_sample
+    def test_the_sample_days_sum_to_their_counts(self, snapshot):
+        for d in snapshot["days"]:
+            assert len(d["hours"]) == 24 and sum(d["hours"]) == d["count"]

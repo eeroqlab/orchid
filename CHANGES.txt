@@ -1074,3 +1074,39 @@ Layouts saved before are translated when loaded.
     Multi-line, with steps, Measurements, Copy Python and the Browse preview. The processing path was already
     general; only the readout list held it back. src/orchid/databrowser/plot2d.py,
     tests/test_databrowser_plot.py, tests/test_databrowser_plot2d.py, docs/orchid.md.
+83. Data Viewer Browse (polish-07): the left pane for busy labs, runs grouped by hour, one selection mark. L1: the
+    root rows become one card at the top (icon in a sunken tile, `parent/folder`, `local · 2 roots`, a NAS's
+    status dot or `offline`, full path on hover); it opens a menu of the roots (✓ on the open one, Remove on
+    hover or Delete, Undo for 8 s) with Add root… opening the paste field in the menu; arrows, Enter, Esc. L2:
+    Starred and All days under it, no "Data root" / "Quick access" headings, counts with thin-space thousands.
+    L3: days named Today / Yesterday (`Wed 12-16`), weekdays for the last 7 days, then dates; a 24-bar
+    activity strip per day from the runs' start hours (the index sends `hours` per day), with tooltips; a bar
+    click chooses the day and scrolls the list to that hour; a click on a day (or Enter) chooses it and opens
+    it to its fridges (icon in the fridge colour of colour.md, a guide line), a second click closes it again,
+    the chevron only opens and closes; Today open on first look, then as left (per root, per tab); 14 days at
+    first, more on scrolling or the `Earlier: … ↓` row; role="tree" with ↑/↓/←/→/Enter. L4: Go to date, a
+    month calendar shaded by runs per day, empty days muted, today outlined, the chosen day ringed; picking
+    lists down to the day, opens and chooses it. L5: one day (or one fridge) lists in groups by start hour,
+    newest first, with a heading pinned at the top while its runs scroll; rows show their fridge when the
+    day's fridges share the list; runs in an hour go by start time (IDs are per fridge); a series folds per
+    hour, so a fold never spans two hours; a long series shows 5 squares and `+N`. L6: Type and Status become
+    two sunken radiogroup tracks under Show at the bottom, counts following the day or fridge. S1: the
+    selected row everywhere (left pane, list rows, the Plot page's plot list) is a tint plus a 3 px orange bar
+    on its left edge from 9 px below its top to 9 px above its bottom, flat on the edge with its right corners
+    rounded (2 px, as the plot frame's edge tab); the list's and plot list's rings are gone; Selection outline
+    (O) off hides the plot list's bar. The "Watching …" note at the bottom of the pane is
+    gone (the center shows a missing root); the read-only note stays under Show. Fix: a link with a selected run
+    keeps it while the root's first scan is still listing runs (it was dropped if not found yet); it is dropped
+    only once the root is fully listed. src/orchid/databrowser/index.py,
+    assets/js/left.js (rewritten), main.js, center.js, model.js, addroot.js, format.js, icons.js,
+    plot/left.js, databrowser.css, tests/test_databrowser_index.py, tests/test_databrowser_page.py,
+    docs/orchid.md.
+84. Data Viewer Plot (2D): a monitor with a trace opens in the 2D workspace with `time` as its axis. A monitor's
+    `spectrum` (time × freq, 2026-12-04/bluefors/0002, 2026-12-03 and 2026-12-05/bluefors/0001) was greyed
+    "trace · in 2D" on a 1D page that never offered 2D for a monitor. It is now a spectrogram (freq × time) with
+    cuts at one time or one freq, lines and Multi-line, steps, Measurements, Copy Python (`run.time -
+    run.time[0]`) and the Browse preview; its scalars are lines against time. A monitor still recording reads as
+    many samples as times (cut or NaN-padded). Monitors of scalars only stay on the 1D page. Fix: a readout's
+    trace axis is its own before one shared by name, so a monitor's vna (41 freq points) no longer took the
+    spectrum's `freq` (61). src/orchid/databrowser/plot2d.py, tests/test_databrowser_plot.py,
+    tests/test_databrowser_plot2d.py, docs/orchid.md.

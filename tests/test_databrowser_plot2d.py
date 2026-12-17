@@ -20,12 +20,14 @@ BRIEF = REPO / "docs" / "design" / "briefs" / "plot-2d"
 pytestmark = pytest.mark.skipif(not DATA.is_dir(), reason="docs/design/data (sample runs) is not in this checkout")
 CUBE = "2026-12-04/iceox/0001"
 VNA = "2026-12-04/bluefors/0001"
+MON = "2026-12-04/bluefors/0002"        # a monitor: current, phase, spectrum (61 freq) per sample
+MON2 = "2026-12-03/bluefors/0001"       # a monitor with spectrum (61 freq) and vna (41 freq, mag and phase)
 
 
 @pytest.fixture(scope="module")
 def root(tmp_path_factory):
     tmp = tmp_path_factory.mktemp("plot2d")
-    for run in (CUBE, VNA, "2026-12-03/iceox/0001"):
+    for run in (CUBE, VNA, "2026-12-03/iceox/0001", MON, MON2):
         shutil.copytree(DATA / run, tmp / "data" / run, ignore=shutil.ignore_patterns(".orchid"))
     return tmp / "data"
 
@@ -474,3 +476,45 @@ def test_a_saved_line_preview_runs_its_steps_against_its_x(root, cube):
     want = P.derivative(np.array(cube["current"], dtype=float)[4, :, 30], np.array(cube["Vsd"]))
     v = np.array(thumb["v"])
     assert len(v) == len(want) and np.argmax(v) == np.argmax(want)
+
+
+def test_a_monitors_trace_is_a_map_over_time_with_cuts_lines_and_copy_python(client, root):
+    # A spectrogram (freq × time) with a background step along freq, its cut at one time, the spectrum against
+    # time at one freq, and current against time; Copy Python gives the page's arrays.
+    run = open_run(root / MON)
+    t = np.asarray(run.time, dtype=np.float64) - run.time[0]
+    raw = np.asarray(run.values("spectrum"), dtype=np.float64)
+    plots = [{"type": "heat", "z": "spectrum", "x": "freq", "y": "time",
+              "steps": [{"op": "background", "on": True, "mode": "linear", "region": 15, "along": "freq"}]},
+             {"type": "line", "y": "spectrum", "x": "freq", "cut": True, "map": 0},
+             {"type": "line", "y": "spectrum", "x": "time", "at": {"freq": 30}},
+             {"type": "line", "y": "current", "x": "time", "steps": [{"op": "smooth", "on": True, "window": 5}]}]
+    head, arrays = data(client, plots, path=MON)
+    m, cut, along_t, cur = head["plots"]
+    assert all(e["ok"] for e in head["plots"]) and (m["nx"], m["ny"]) == (61, 5252)
+    assert np.allclose(arrays[along_t["x"]], t, rtol=1e-5) and np.allclose(arrays[along_t["y"]], raw[:, 30], rtol=1e-5)
+    z = plane(arrays, m)
+    assert z.shape in ((5252, 61), (61, 5252)) and not np.allclose(z if z.shape == raw.shape else z.T, raw, atol=1e-3)
+    text, s = run_copied(client, MON, plots, {"time": 100})
+    close = lambda a, b: np.allclose(np.asarray(a, dtype="f4"), b, rtol=1e-4, atol=1e-4, equal_nan=True)
+    assert "run.time - run.time[0]" in text
+    assert close(s["z1"], plane(arrays, m)) and close(s["y2"], plane(arrays, cut)[100, :])
+    assert close(s["y3"], arrays[along_t["y"]]) and close(s["x4"], arrays[cur["x"]]) and close(s["y4"], arrays[cur["y"]])
+
+
+def test_two_traces_on_their_own_freq_grids_keep_their_own_axis(client):
+    # MON2's spectrum runs over freq (61 points), its vna over freq·vna (41): each readout takes its own trace axis,
+    # not the first one with the same name.
+    d = describe(client, MON2)
+    q = {x["id"]: x["dims"] for x in d["quantities"]}
+    assert q["spectrum"] == ["time", "freq"] and q["vna.mag"] == q["vna.phase"] == ["time", "freq·vna"]
+    assert {x["id"]: x["n"] for x in d["dims"]} == {"time": 4539, "freq": 61, "freq·vna": 41}
+    head, _ = data(client, [{"type": "heat", "z": "vna.mag", "x": "freq·vna", "y": "time"}], path=MON2)
+    assert head["plots"][0]["ok"] and (head["plots"][0]["nx"], head["plots"][0]["ny"]) == (41, 4539)
+
+
+def test_a_monitor_still_recording_reads_as_many_samples_as_times():
+    a = np.arange(12.0).reshape(4, 3)
+    assert plot2d._samples(a, 4) is a and plot2d._samples(a, 3).shape == (3, 3)
+    padded = plot2d._samples(a, 6)
+    assert padded.shape == (6, 3) and np.isnan(padded[4:]).all() and (padded[:4] == a).all()

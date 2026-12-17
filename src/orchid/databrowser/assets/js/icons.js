@@ -4,6 +4,12 @@ const svg = (body, fill = 'none', px = 16) =>
   `<svg class="ic" width="${px}" height="${px}" viewBox="0 0 16 16" fill="${fill}" stroke="currentColor" stroke-width="1.75" ` +
   `stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 
+// The same look on a 24 px grid (polish-07 icons, drawn on 24): stroke 2.4 there is about 1.6 px at 16.
+const svg24 = (body, px = 16) =>
+  `<svg class="ic" width="${px}" height="${px}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" ` +
+  `stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+const CAL = '<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>';
+
 const STAR = '<path d="M8 1.9l1.85 3.75 4.13.6-2.99 2.92.7 4.12L8 11.35l-3.69 1.94.7-4.12L2.02 6.25l4.13-.6z"/>';
 
 export const icons = {
@@ -44,5 +50,14 @@ export const icons = {
   dots: '<svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="15" r="1.9"/><circle cx="9" cy="9" r="1.9"/><circle cx="12.5" cy="16.5" r="1.9"/><circle cx="16" cy="8" r="1.9"/><circle cx="19.5" cy="13" r="1.9"/></svg>',
   resetAll: svg('<path d="M2.75 8a5.25 5.25 0 1 0 1.6-3.8M2.75 2.75v2.9h2.9"/>'),
   swap: svg('<path d="M5.25 13V3M2.9 5.35L5.25 3l2.35 2.35M10.75 3v10M8.4 10.65l2.35 2.35 2.35-2.35"/>'),
+  // polish-07: the root card, places, days and fridges
+  calendar: svg24(CAL),
+  calendarSmall: svg24(CAL, 14),
+  upDown: svg24('<path d="M8 9l4-4 4 4M8 15l4 4 4-4"/>'),
+  fridge: svg24('<circle cx="12" cy="12" r="3"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/>'),
+  fridgeSmall: svg24('<circle cx="12" cy="12" r="3"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/>', 12),
+  treeChev: svg24('<path d="M9 6l6 6-6 6"/>', 14),
+  monthPrev: svg24('<path d="M15 6l-6 6 6 6"/>'),
+  monthNext: svg24('<path d="M9 6l6 6-6 6"/>'),
   eye: svg('<path d="M1.75 8s2.3-4.25 6.25-4.25S14.25 8 14.25 8 11.95 12.25 8 12.25 1.75 8 1.75 8z"/><circle cx="8" cy="8" r="1.75"/>'),
 };

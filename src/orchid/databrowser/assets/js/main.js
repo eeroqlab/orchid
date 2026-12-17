@@ -1,11 +1,11 @@
 // The Browse screen: state, the URL hash, polling, clicks and keys. The panes draw themselves from `app`.
 
-import { AddRoot } from './addroot.js';
 import { getJSON, postJSON } from './api.js';
 import { Center } from './center.js';
 import { esc } from './format.js';
 import { Inspector } from './inspector.js';
-import { buildLeft, leftClick, leftKey, renderLeft } from './left.js';
+import { Left } from './left.js';
+import { hourOf } from './model.js';
 import { ThumbStore } from './thumbs.js';
 
 const POLL_MS = 3000;
@@ -73,12 +73,15 @@ const app = {
     this.s.sel = path;
     render();
   },
+  // `id` is a series, or in an hour group a series within one hour (`<series>@14`, polish-07 L5).
   toggleSeries(id) {
     const open = new Set(this.s.open);
     if (open.has(id)) open.delete(id);
     else {
       open.add(id);
-      const latest = this.runs.filter(r => r.series === id).sort((a, b) => (b.number ?? 0) - (a.number ?? 0))[0];
+      const m = /^(.*)@(\d+|none)$/.exec(id), base = m ? m[1] : id, hour = m ? m[2] : null;
+      const inFold = r => r.series === base && (hour === null || String(hourOf(r) ?? 'none') === hour);
+      const latest = this.runs.filter(inFold).sort((a, b) => (b.number ?? 0) - (a.number ?? 0))[0];
       if (latest) this.s.sel = latest.path;
     }
     this.s.open = open;
@@ -102,12 +105,16 @@ const app = {
     center.scrollToTop();
     await refresh(true);
   },
-  openAdd() { adder.open(); },
+  openAdd() { left.openAdd(); },
+  scrollToHour(h) { center.scrollToHour(h); },
   // R3: the new root goes at the end and opens; its first scan shows.
   async rootAdded(res) {
     this.roots = res.roots;
+    const t = left.toast;                          // an Undo still showing is out of date now
+    clearTimeout(t._h); t.classList.remove('show'); t.hidden = true;
+    left.closeMenu(false);
     await this.switchRoot(res.added.id, true);
-    parts.roots.querySelector(`[data-act="root"][data-root="${CSS.escape(res.added.id)}"]`)?.focus({ preventScroll: true });
+    left.focusCard();
   },
   // R5: forget a root (prefs.json only; its stars and thumbnails stay), with Undo for 8 s.
   async removeRoot(id) {
@@ -121,8 +128,9 @@ const app = {
     if (wasOpen) {
       const next = res.roots[res.at] || res.roots[res.at - 1];
       await this.switchRoot(next ? next.id : null, true);
-      parts.roots.querySelector(`[data-act="root"][data-root="${CSS.escape(this.root || '')}"]`)?.focus({ preventScroll: true });
     } else render();
+    // In the open menu, the focus goes to the root now at the removed one's place (or the card, menu closed).
+    if (left.menuOpen) (left.items()[Math.min(res.at, left.items().length - 1)] || left.card).focus({ preventScroll: true });
   },
   async undoRemove(res, wasOpen) {
     let back;
@@ -144,12 +152,11 @@ app.thumbs = new ThumbStore(paths => {
   if (paths.includes(app.s.sel)) inspector.render();
 });
 
-const left = $('#left'), parts = buildLeft(left), center = new Center($('#center'), app), inspector = new Inspector($('#right'), app);
-const adder = new AddRoot(parts.add, res => app.rootAdded(res));
+const leftEl = $('#left'), left = new Left(leftEl, app), center = new Center($('#center'), app), inspector = new Inspector($('#right'), app);
 
 // The dark toast at the bottom of the left pane: "Removed lab/data · Undo", for 8 s or until the next remove.
 function undoToast(name, res, wasOpen) {
-  const t = parts.toast;
+  const t = left.toast;
   clearTimeout(t._h);
   t.innerHTML = `<span>Removed <span class="mono">${esc(name)}</span></span><button type="button" class="undo" data-fid="undo">Undo</button>`;
   t.hidden = false;
@@ -162,10 +169,13 @@ function undoToast(name, res, wasOpen) {
 function render() {
   // A day the person didn't pick follows the newest day (it can change while the first scan fills in).
   if ((!app.s.day || app.autoDay) && app.index.days.length) { app.s.day = app.index.days[0].day; app.autoDay = true; }
-  if (app.s.sel && !app.byPath.has(app.s.sel)) app.s.sel = null;
+  // A selected run that isn't there is dropped, but only once the root is fully listed: during the first scan
+  // (or before the first index) it may simply not be found yet.
+  const listed = app.index.state && app.index.state !== 'scanning';
+  if (app.s.sel && listed && !app.byPath.has(app.s.sel)) app.s.sel = null;
   writeHash(app.s, app.root);
-  renderLeft(parts, app);
-  restoreFocus(left);
+  left.render();
+  restoreFocus(leftEl);
   center.render();
   inspector.render();
   restoreFocus(inspector.el);
@@ -196,7 +206,7 @@ async function refresh(full = false) {
   const changed = JSON.stringify(roots) !== JSON.stringify(app.roots);
   app.roots = roots;
   if (app.root && !roots.some(r => r.id === app.root)) { await app.switchRoot(app.resolveRoot(null), true); return; }
-  if (!app.root && roots.length && !adder.isOpen) { await app.switchRoot(roots[0].id, true); return; }
+  if (!app.root && roots.length && !left.adder.isOpen) { await app.switchRoot(roots[0].id, true); return; }
   if (!app.root) { app.index = { ...EMPTY }; render(); return; }
   const v = full ? '' : app.index.version;
   let data;
@@ -214,9 +224,6 @@ async function refresh(full = false) {
 }
 
 // ── events ───────────────────────────────────────────────────────────
-
-left.addEventListener('click', e => leftClick(e, app));
-left.addEventListener('keydown', e => leftKey(e, app));
 
 $('#center').addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
