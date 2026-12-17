@@ -390,9 +390,10 @@ export function sectionHtml(app) {
     `<button type="button" class="pf-seg${s.view === k ? ' on' : ''}" role="radio" aria-checked="${s.view === k}" data-act="ev-view" data-view="${k}" data-fid="ev-view:${k}" tabindex="${s.view === k ? 0 : -1}">${t}</button>`).join('')}</div>`;
   const rows = shownRows(app);
   const body = s.view === 'state' ? stateHtml(app, rows) : listHtml(app, rows);
-  const foot = `<p class="note ev-foot">${rows.length} of ${ev.list.length} event${ev.list.length === 1 ? '' : 's'}</p>`;
-  return `<header class="rt-head"><h2 class="plot-title" id="rt-ev">Events</h2><p class="plot-sub"></p></header>
-    <div class="ev-chips" role="group" aria-label="Parameters">${chips}</div>${lanes}${track}${body}${foot}`;
+  // The first row (no plot here): how many events the list shows, moved up from the list's foot.
+  const count = `${rows.length} of ${ev.list.length} event${ev.list.length === 1 ? '' : 's'}`;
+  return `<header class="rt-head"><h2 class="sr-only" id="rt-ev">Events</h2><p class="plot-sub ev-count">${count}</p></header>
+    <div class="ev-chips" role="group" aria-label="Parameters">${chips}</div>${lanes}${track}${body}`;
 }
 
 function listHtml(app, rows) {

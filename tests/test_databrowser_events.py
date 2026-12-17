@@ -314,7 +314,7 @@ class TestPage:
                   lanes: lanes.map(l => [l.querySelector('.ev-lane-name').textContent, l.querySelector('.ev-lane-range')?.textContent || '']),
                   bands: lanes[1].querySelectorAll('rect').length,
                   chips: [...document.querySelectorAll('.ev-chip')].map(c => c.textContent),
-                  rows: document.querySelectorAll('.ev-row').length, foot: document.querySelector('.ev-foot').textContent,
+                  rows: document.querySelectorAll('.ev-row').length, foot: document.querySelector('.ev-count').textContent,
                   colours: Object.fromEntries(plotApp.ev.params.map(p => [p.name, p.color])),
                   heading: document.querySelector('#rt-ev').textContent,
                   host: document.querySelector('.ct-lanes').closest('.pc').querySelector('.pc-title').textContent,
@@ -396,7 +396,7 @@ class TestPage:
                               return {ticks: [window.__ticks, document.querySelector('.ev-strip svg').children.length],
                                       lanes: [...document.querySelectorAll('.ev-lane-name')].map(e => e.textContent),
                                       cols: [...document.querySelectorAll('.ev-shead .ev-pill')].map(e => e.textContent),
-                                      foot: document.querySelector('.ev-foot').textContent, pressed: document.querySelector('[data-name="Vgt"]').getAttribute('aria-pressed'),
+                                      foot: document.querySelector('.ev-count').textContent, pressed: document.querySelector('[data-name="Vgt"]').getAttribute('aria-pressed'),
                                       dot: getComputedStyle(document.querySelector('[data-name="Vgt"] i')).backgroundColor}; })()""")])
         assert got["ticks"] == [262, 164] and got["lanes"] == got["cols"] == ["RF", "Vsd", "B"]
         assert got["foot"] == "164 of 262 events" and got["pressed"] == "false" and got["dot"] == "rgb(180, 180, 175)"

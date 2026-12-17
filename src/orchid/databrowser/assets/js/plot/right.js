@@ -474,9 +474,9 @@ export class Right {
   }
 }
 
-// A section heading (R2): the first line of the section, its name on the left and the selected plot on the right,
-// muted; `extra` (the copy key, Clear all) at the right edge. The menu above names the section, so no centred landmark.
+// A section's first row (R2, follow-up): the selected plot, muted, on the left and the section's action (the copy key,
+// Clear all) on the right. The open tab names the section, so its name is a heading for screen readers only.
 export function secHead(id, name, sub = '', extra = '') {
-  return `<header class="rt-head"><h2 class="plot-title" id="${id}">${name}</h2><p class="plot-sub">${sub ? esc(sub) : ''}</p>${extra}</header>`;
+  return `<header class="rt-head"><h2 class="sr-only" id="${id}">${name}</h2><p class="plot-sub">${sub ? esc(sub) : ''}</p>${extra}</header>`;
 }
 

@@ -85,7 +85,8 @@ def test_a_1d_sweep_shows_processing_and_measurements_with_processing_open(serve
               panel: [sec.getAttribute('role'), sec.getAttribute('aria-labelledby'), on.id, on.getAttribute('aria-controls'), sec.id],
               icon: [getComputedStyle(on).color, getComputedStyle(off).color], name: [name.textContent, getComputedStyle(name).color, getComputedStyle(name).fontSize],
               hiddenName: getComputedStyle(off.querySelector('.rt-tab-name')).maxWidth,
-              head: [head === sec.querySelector('.rt-proc').firstElementChild, head.querySelector('h2').textContent, head.querySelector('.plot-sub').textContent],
+              head: [head === sec.querySelector('.rt-proc').firstElementChild, head.querySelector('h2').textContent, head.querySelector('h2').getBoundingClientRect().width,
+                     [...head.children].filter(e => !e.classList.contains('sr-only')).map(e => e.textContent).join(' ').trim(), getComputedStyle(head.querySelector('.plot-sub')).fontSize, getComputedStyle(head.querySelector('.plot-sub')).textAlign],
               fold: document.querySelectorAll('[data-act="meas-toggle"], .meas-toggle').length,
               track: getComputedStyle(document.querySelector('.rt-tabs')).backgroundColor}; })()""")])
     assert got["tabs"] == [["Processing", "Processing", "true", 0], ["Measurements", "Measurements", "false", -1]]
@@ -93,7 +94,8 @@ def test_a_1d_sweep_shows_processing_and_measurements_with_processing_open(serve
     assert got["panel"] == ["tabpanel", "rt-tab-proc", "rt-tab-proc", "rt-panel-proc", "rt-panel-proc"]
     assert got["icon"] == ["rgb(244, 81, 30)", "rgb(58, 58, 55)"]                      # the open one orange, the others ink
     assert got["name"] == ["Processing", "rgb(24, 24, 23)", "14px"] and got["hiddenName"] == "0px"
-    assert got["head"] == [True, "Processing", "Plot 1 · current vs Vgt"]
+    # Follow-up: no visible section name (the tab shows it), one row with the selected plot; the name stays for screen readers.
+    assert got["head"] == [True, "Processing", 1, "Plot 1 · current vs Vgt", "12px", "start"]
     assert got["fold"] == 0 and got["track"] == "rgb(239, 239, 236)"
 
 
@@ -117,9 +119,11 @@ def test_switching_shows_one_section_and_keeps_the_selection(server, chrome):
                           hash: JSON.parse(decodeURIComponent(location.hash.slice(3))).panel} : null"""),
                         ("run", "document.querySelector('.rt-tab[data-sec=\"events\"]').click()"),
                         ("until", """plotApp.s.panel === 'events' ? {ev: plotApp.s.ev.sel, sel: plotApp.s.sel,
-                          fill: Math.round(document.querySelector('.pane.right .pane-body').getBoundingClientRect().bottom - document.querySelector('.ev-foot').getBoundingClientRect().bottom)} : null""")])
+                          fill: Math.round(document.querySelector('.pane.right .pane-body').getBoundingClientRect().bottom - document.querySelector('.ev-list').getBoundingClientRect().bottom),
+                          head: [...document.querySelector('#rt-panel-events .rt-head').children].filter(e => !e.classList.contains('sr-only')).map(e => e.textContent).join(' ').trim(), foot: document.querySelectorAll('.ev-foot').length} : null""")])
     assert got["ev"] == 32 and got["sel"] == 1
-    assert 0 <= got["fill"] <= 24                                                     # the list fills the panel down to its foot
+    assert 0 <= got["fill"] <= 24                                                     # the list fills the panel to its bottom
+    assert got["head"] == "262 of 262 events" and got["foot"] == 0                    # the count moved up into the first row
 
 
 def test_keyboard_moves_between_items_and_enter_opens_one(server, chrome):
@@ -164,11 +168,16 @@ def test_the_first_pin_opens_pinned_cuts_and_later_ones_do_not(server, chrome):
                         ("run", "plotApp.openPanel('meas')"),
                         ("run", enter),
                         ("until", """plotApp.s.plots[0].pins.length === 1 ? {panel: plotApp.s.panel, rows: document.querySelectorAll('#rt-panel-pins .pin-row').length,
-                          head: document.querySelector('#rt-panel-pins .rt-head h2').textContent} : null"""),
+                          head: [...document.querySelector('#rt-panel-pins .rt-head').children].filter(e => !e.classList.contains('sr-only')).map(e => e.textContent).join(' ').trim()} : null"""),
                         ("run", "window.__first = {panel: plotApp.s.panel}; plotApp.openPanel('meas'); plotApp.setMapCursor({Vgt: 5, Vsd: 5})"),
                         ("run", enter),
                         ("until", "plotApp.s.plots[0].pins.length === 2 ? {first: __first, panel: plotApp.s.panel} : null")])
     assert got == {"first": {"panel": "pins"}, "panel": "meas"}                       # the second pin leaves Measurements open
+
+    got = flow(chrome, [("go", url(server, CUBE)), ("until", READY), ("run", "plotApp.openPanel('pins')"),
+                        ("until", """(() => { const h = document.querySelector('#rt-panel-pins .rt-head'); const k = h.querySelector('.key');
+                          return k ? {text: [h.querySelector('.plot-sub').textContent, k.textContent], right: Math.round(h.getBoundingClientRect().right - k.getBoundingClientRect().right)} : null; })()""")])
+    assert got["text"][0].startswith("Plot 1 · current") and got["text"][1] == "Clear all" and got["right"] == 0   # the action on the right
 
 
 def test_a_click_on_an_event_tick_opens_events(server, chrome):

@@ -1168,3 +1168,8 @@ Layouts saved before are translated when loaded.
     map's pins, or a note when there are none or another plot is selected. assets/js/plot/right.js, main.js,
     events.js, plot.html, databrowser.css, tests/test_databrowser_right_panel.py, tests/test_databrowser_events.py,
     docs/orchid.md.
+90. Data Viewer Plot, right panel follow-up: the section heading no longer repeats the section name (the open tab
+    shows it; the name stays as a heading for screen readers). Each section starts with one row: the selected plot
+    on the left, muted 12 px, and the section's action on the right (Copy, Clear all). On Events the row shows the
+    count, "262 of 262 events", moved up from the list's foot. assets/js/plot/right.js, events.js, databrowser.css,
+    tests/test_databrowser_right_panel.py, tests/test_databrowser_events.py, docs/orchid.md.
