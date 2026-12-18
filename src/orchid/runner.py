@@ -1386,7 +1386,7 @@ class ExperimentRunner:
         else:
             status = "interrupted" if isinstance(failure, asyncio.CancelledError) else "error"
         meta = _run_metadata(proc, status, start)
-        writer.close(meta=meta)
+        writer.close(meta=meta, status=status)   # zarro sets status itself (default "completed"), after meta
 
         # Write events.yaml if any parameter changes were recorded
         if event_log:

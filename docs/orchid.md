@@ -893,14 +893,14 @@ Every saved run records its times and fridge. As the run starts, `procedure.yaml
 fridge: bluefors
 started: '2026-12-06T14:02:11+01:00'    # local time with its UTC offset, to the second
 finished: '2026-12-06T14:07:43+01:00'
-duration_s: 332.418                      # measured by the runner
+duration_s: 332.418                      # sweeps: measured by the runner; monitors: by zarro's writer
 status: completed
 points_written: 41                       # sweeps: grid points measured; monitors record count instead
 ```
 
 `points_written` against `total_points` in `procedure.yaml` says how far a stopped or failed sweep got; the [Data Viewer](#data-viewer-orchid-data) shows it as "stopped · 20%". Runs from before it was recorded don't have it.
 
-`open_run(path)` reads them back as `run.started` and `run.finished` (timezone-aware `datetime`s), `run.duration` (seconds) and `run.fridge`. A run that never recorded its end has `started` from `procedure.yaml` and `finished = None`; runs from before these were recorded have `None` for all four. (The vault's own `date` attribute is when its metadata was last written, which is the end of the run, not its start.)
+`open_run(path)` reads them back as `run.started` and `run.finished` (timezone-aware `datetime`s), `run.duration` (seconds), `run.status` and `run.fridge`. All but `fridge` come from zarro's reader (zarro 0.2.6 or newer); `duration` is `duration_s`, else `finished` − `started`. A run that never recorded its end has `started` (from `metadata.yaml`, which zarro writes as the run starts, else from `procedure.yaml`) and `finished = None`; runs from before these were recorded have `None` for all four. (The vault's own `date` attribute is when its metadata was last written, which is the end of the run, not its start.)
 
 #### Reading procedure info
 

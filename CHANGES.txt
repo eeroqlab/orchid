@@ -1173,3 +1173,11 @@ Layouts saved before are translated when loaded.
     on the left, muted 12 px, and the section's action on the right (Copy, Clear all). On Events the row shows the
     count, "262 of 262 events", moved up from the list's foot. assets/js/plot/right.js, events.js, databrowser.css,
     tests/test_databrowser_right_panel.py, tests/test_databrowser_events.py, docs/orchid.md.
+91. zarro 0.2.6: every run failed to open ("property 'status' of 'Run' object has no setter", in the Data Viewer as
+    "Couldn't open this run: 422"). zarro's Vault now has read-only status, is_complete, started, finished and
+    duration; orchid's Run assigned them. Run now takes them from zarro and keeps only its fallback for started
+    (procedure.yaml, for runs whose metadata has none). The monitor runner passes its status as
+    StreamingWriter.close(status=): zarro 0.2.6 sets status after meta, with "completed" by default, so a stopped,
+    failed or interrupted monitor would have been saved as completed. A monitor's finished and duration_s are now
+    zarro's (measured from the writer's start). Needs zarro 0.2.6 (pyproject note). src/orchid/vault.py,
+    runner.py, pyproject.toml, docs/orchid.md.

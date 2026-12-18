@@ -1,10 +1,11 @@
 """Read an orchid run directory.
 
-Reading the vault itself (axes, coordinates, readouts, written points) is done by
-zarro's :class:`zarro.Vault`. This module adds what only orchid knows:
+Reading the vault itself (axes, coordinates, readouts, written points) and how the
+run went (``status``, ``started``, ``finished``, ``duration``) is done by zarro's
+:class:`zarro.Vault` (zarro 0.2.6 or newer). This module adds what only orchid knows:
 
-- ``procedure.yaml``, written by the runner when a run starts;
-- how the run ended (``status``);
+- ``procedure.yaml``, written by the runner when a run starts (and a start time
+  for runs whose metadata has none);
 - snake scans: the runner's visiting order, and runs from older versions that
   stored snake scans in visiting order.
 
@@ -46,20 +47,18 @@ class Run(Vault):
     """An orchid run directory opened for reading.
 
     Everything from :class:`zarro.Vault` (``axes``, ``coords``, ``readouts``,
-    ``shape``, ``read``, ``values``, ``written_mask``, ``time`` ...) plus:
+    ``shape``, ``read``, ``values``, ``written_mask``, ``time``, ``status``,
+    ``is_complete``, ``finished``, ``duration`` ...) plus:
 
     Attributes
     ----------
     procedure : the contents of procedure.yaml (``{}`` if missing).
     name : the procedure's name.
-    status : "completed", "stopped", "error", "interrupted", or None.
+    status : "completed", "stopped", "error", "interrupted", or None (zarro's).
         None means the run is still going, or its process died before it
         could record how it ended.
-    is_complete : True if status is "completed".
-    started, finished : when the run started and ended (timezone-aware datetimes), or None. ``started`` is
-        also there for a run that never recorded its end (from procedure.yaml); runs from before orchid
-        recorded times have neither.
-    duration : seconds from start to end as the runner measured them, or None.
+    started : when the run started (a timezone-aware datetime), or None: zarro's, else procedure.yaml's
+        (runs written before zarro recorded the start). Runs from before orchid recorded times have none.
     fridge : the fridge the run was measured on (``Bench(fridge=...)``), or None.
     control_units : ``{control name: unit}`` where known.
     snake : True if the run used snake scanning.
@@ -82,7 +81,6 @@ class Run(Vault):
         super().__init__(path, control=control or None, readouts=readouts or None)
 
         self.name = self.procedure.get("name") or self.path.name
-        self.status = self.metadata.get("status")
         self.snake = bool((self.procedure.get("settings") or {}).get("snake"))
         self.layout = int(self.procedure.get("vault_layout") or 1)
         self.control_units = {name: axis.unit for name, axis in self.axes.items()}
@@ -91,15 +89,12 @@ class Run(Vault):
                 if c["name"] in self.axes and self.control_units.get(c["name"]) is None:
                     self.control_units[c["name"]] = c.get("unit")
         self._legacy_snake = self.snake and self.layout < VAULT_LAYOUT and len(self.shape) > 1
-        self.started = _moment(self.metadata.get("started") or self.procedure.get("started"))
-        self.finished = _moment(self.metadata.get("finished"))
-        duration = self.metadata.get("duration_s")
-        self.duration = float(duration) if isinstance(duration, (int, float)) else None
         self.fridge = self.metadata.get("fridge") or self.procedure.get("fridge")
 
     @property
-    def is_complete(self) -> bool:
-        return self.status == "completed"
+    def started(self) -> datetime | None:
+        """zarro's start time, else procedure.yaml's (zarro's properties are read-only: never assign them here)."""
+        return super().started or _moment(self.procedure.get("started"))
 
     # ── snake scans ───────────────────────────────────────────────────
 
