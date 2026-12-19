@@ -1181,3 +1181,11 @@ Layouts saved before are translated when loaded.
     failed or interrupted monitor would have been saved as completed. A monitor's finished and duration_s are now
     zarro's (measured from the writer's start). Needs zarro 0.2.6 (pyproject note). src/orchid/vault.py,
     runner.py, pyproject.toml, docs/orchid.md.
+92. zarro 0.2.6, recorded at the start of a run: the runner passes the start metadata (the bench's and procedure's
+    metadata such as sample and operator, the fridge, and orchid's start time) to ZarrWriter/StreamingWriter as
+    meta=, so metadata.yaml has them while the run is going and the Data Viewer shows them before it ends; zarro
+    measures a monitor's duration from that same start. Sweeps pass scan="snake" or "raster" to MeasurementSchema,
+    so the vault's manifest records the visiting order for readers without orchid (zarro.Vault.scan, scan_order()).
+    Run's handling of old snake runs (stored in visiting order) now reads their mask in plain C order explicitly,
+    since zarro follows a recorded scan otherwise. runner.py (_start_metadata, _build_schema), vault.py,
+    tests/test_run_times.py (TestWhileRunning, TestScanRecorded), docs/orchid.md, docs/data-format.md.

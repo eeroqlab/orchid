@@ -887,7 +887,7 @@ print(meta["status"])     # "completed"
 
 #### When a run started and ended
 
-Every saved run records its times and fridge. As the run starts, `procedure.yaml` gets `started` and `fridge`, so even a run whose process died says when it began. However it ends (completed, stopped, error or interrupted), `metadata.yaml` gets:
+Every saved run records its times and fridge. As the run starts, `procedure.yaml` gets `started` and `fridge`, so even a run whose process died says when it began, and `metadata.yaml` gets `started`, `fridge` and the bench's and procedure's `metadata` (sample, operator, ...), so a run that is still going shows them in the [Data Viewer](#data-viewer-orchid-data). However it ends (completed, stopped, error or interrupted), `metadata.yaml` gets:
 
 ```yaml
 fridge: bluefors
@@ -1699,7 +1699,7 @@ Outer index 2: fac sweeps  0 → 199   (forward)
 
 The vault is always aligned with the coordinate arrays: `vault["lockin_X"][i, j]` was measured at `Vgt[i]`, `fac[j]`, whichever way the row was swept. The live plot is aligned the same way. Hooks still receive the loop counters, i.e. the order in which points are visited, so on a backward row the `index` a hook sees and the stored position differ.
 
-Runs saved by older versions stored snake scans in visiting order, so their odd rows are reversed. New runs record `vault_layout: 2` in `procedure.yaml`; analysis code that flips odd rows by hand should only do so when that key is missing. `orchid.vault.open_run()` handles both.
+Runs saved by older versions stored snake scans in visiting order, so their odd rows are reversed. New runs record `vault_layout: 2` in `procedure.yaml`; analysis code that flips odd rows by hand should only do so when that key is missing. `orchid.vault.open_run()` handles both. The vault itself also records the visiting order (`"scan": "snake"` or `"raster"` in its zarro manifest), so `zarro.open_vault(path).scan` and `.scan_order()` give it without orchid.
 
 ### Hysteresis (Forward + Backward)
 

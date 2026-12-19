@@ -236,3 +236,62 @@ class TestPointsWritten:
         proc = MonitorProcedure(name="m", bench=make_bench(tmp_path), readouts=["s"], interval=0.01, duration=0.05)
         meta = files(ExperimentRunner().run_monitor(proc, save_plot=False))[1]
         assert "points_written" not in meta and meta["count"] >= 1
+
+
+class TestWhileRunning:
+    """zarro's writer writes metadata.yaml as the run starts (zarro 0.2.6), with what orchid knows then: a running
+    run already has its sample, operator, fridge and start time (the Data Viewer lists them before it ends)."""
+
+    @staticmethod
+    def watching_bench(root, seen, **kw):
+        """A bench whose readout saves metadata.yaml as it is at the first point."""
+        bench = Bench(data_root=root, fridge="iceox", metadata={"sample": "QD-17", "operator": "ann"}, **kw)
+        bench.add_controller("x", get_func=lambda: 0.0, set_func=lambda v: None, unit="V")
+
+        def scalar():
+            if not seen:
+                seen.extend(yaml.safe_load(p.read_text()) for p in Path(root).rglob("metadata.yaml"))
+            return 1.0
+
+        bench.add_readout("s", kind="scalar", get_func=scalar)
+        return bench
+
+    def check(self, meta, procedure):
+        assert meta["sample"] == "QD-17" and meta["operator"] == "ann" and meta["run"] == 3
+        assert meta["fridge"] == "iceox" and "status" not in meta and "finished" not in meta
+        assert moment(meta["started"]) == moment(procedure["started"])        # one start time, orchid's
+
+    def test_a_sweep(self, tmp_path):
+        seen = []
+        path = ExperimentRunner().run(sweep(self.watching_bench(tmp_path, seen), metadata={"run": 3}), save_plot=False)
+        procedure, meta = files(path)
+        assert len(seen) == 1
+        self.check(seen[0], procedure)
+        assert meta["status"] == "completed" and meta["sample"] == "QD-17"     # the end merges on top
+
+    def test_a_monitor(self, tmp_path):
+        seen = []
+        proc = MonitorProcedure(name="m", bench=self.watching_bench(tmp_path, seen), readouts=["s"], interval=0.01,
+                                duration=0.05, metadata={"run": 3})
+        path = ExperimentRunner().run_monitor(proc, save_plot=False)
+        procedure, meta = files(path)
+        assert len(seen) == 1
+        self.check(seen[0], procedure)
+        check_times(meta, "completed")
+
+
+class TestScanRecorded:
+    """The vault's manifest records how the grid was visited (zarro's ``scan``), so readers without orchid know it."""
+
+    @staticmethod
+    def grid(bench, snake):
+        bench.add_controller("y", get_func=lambda: 0.0, set_func=lambda v: None, unit="V")
+        return Procedure(name="g", bench=bench, sweeps=[Sweep("y", [0.0, 1.0]), Sweep("x", [0.0, 1.0, 2.0])],
+                         readouts=["s"], snake=snake)
+
+    @pytest.mark.parametrize("snake, scan", [(True, "snake"), (False, "raster")])
+    def test_scan(self, tmp_path, snake, scan):
+        path = ExperimentRunner().run(self.grid(make_bench(tmp_path), snake), save_plot=False)
+        import json
+        manifest = json.loads((path / "vault.zarr" / "zarr.json").read_text())["attributes"]["zarro"]
+        assert manifest["scan"] == scan and open_run(path).scan == scan

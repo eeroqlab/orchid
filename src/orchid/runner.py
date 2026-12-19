@@ -105,6 +105,7 @@ def _build_schema(proc: Procedure) -> MeasurementSchema:
         control=control_axes,
         readout=[_readout_specs(proc.bench.readouts[rname]) for rname in proc.readouts],
         writetype=_WRITEMODE_TO_ZARR[proc.write_mode],
+        scan="snake" if proc.snake else "raster",   # recorded in the manifest, so readers without orchid know it
     )
 
 
@@ -738,16 +739,24 @@ def _started_entries(bench, start: tuple[datetime, float]) -> dict:
     return {"started": _iso(start[0]), "fridge": bench.fridge}
 
 
-def _run_metadata(proc, status: str, start: tuple[datetime, float], points: int | None = None) -> dict:
-    """metadata.yaml when a run ends: the bench's and the procedure's metadata, the fridge, when it started and
-    finished, how long it took (seconds), how it ended, and for a sweep how many points it measured and saved
-    (``points_written``, out of procedure.yaml's ``total_points``). A fridge given only in the metadata is kept."""
+def _start_metadata(proc, start: tuple[datetime, float]) -> dict:
+    """metadata.yaml as a run starts (zarro's writer writes it when it is created, so a running run already has
+    it): the bench's and the procedure's metadata (sample, operator, ...), the fridge and when it started. A
+    fridge given only in the metadata is kept."""
     meta = {**proc.bench.metadata, **proc.metadata}
     if proc.bench.fridge is not None or "fridge" not in meta:
         meta["fridge"] = proc.bench.fridge
-    started, stamp = start
-    meta.update(started=_iso(started), finished=_iso(datetime.now().astimezone()),
-                duration_s=round(time.monotonic() - stamp, 3), status=status)
+    meta["started"] = _iso(start[0])
+    return meta
+
+
+def _run_metadata(proc, status: str, start: tuple[datetime, float], points: int | None = None) -> dict:
+    """metadata.yaml when a run ends: what it had at the start (:func:`_start_metadata`), when it finished, how
+    long it took (seconds), how it ended, and for a sweep how many points it measured and saved
+    (``points_written``, out of procedure.yaml's ``total_points``)."""
+    meta = _start_metadata(proc, start)
+    meta.update(finished=_iso(datetime.now().astimezone()), duration_s=round(time.monotonic() - start[1], 3),
+                status=status)
     if points is not None:
         meta["points_written"] = int(points)
     return meta
@@ -978,6 +987,7 @@ class ExperimentRunner:
                 tags=proc.tags,
                 overwrite=False,
                 initialize_arrays=True,
+                meta=_start_metadata(proc, start),
             )
             described = {**proc.to_dict(), "vault_layout": VAULT_LAYOUT, **_started_entries(proc.bench, start)}
             if record:
@@ -1268,6 +1278,7 @@ class ExperimentRunner:
             chunk_size=proc.chunk_size,
             overwrite=False,
             tags=proc.tags,
+            meta=_start_metadata(proc, start),
         )
 
         (data_dir / "procedure.yaml").write_text(

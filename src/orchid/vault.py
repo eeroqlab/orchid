@@ -145,7 +145,9 @@ class Run(Vault):
         if self.kind == "monitor" or self.is_complete:
             return np.ones(self.shape, dtype=bool)
         if self._legacy_snake:
-            stored = super().written_mask(name)  # old runs store in visiting order: plain C order
+            # Old runs store in visiting order, so the stored array is read in plain C order: say so, or zarro
+            # would follow the vault's own scan order (a manifest that records scan: snake).
+            stored = super().written_mask(name, order=np.arange(int(np.prod(self.shape))).reshape(self.shape))
             mask = np.zeros_like(stored)
             mask[self._snake_positions()] = stored
             return mask

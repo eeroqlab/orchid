@@ -87,6 +87,9 @@ fields as `metadata.yaml`, and `metadata.yaml` wins where both exist.
 }
 ```
 
+**`zarro.scan`** (sweeps, optional): `"snake"` or `"raster"`, the order the grid was visited in. Data is stored at
+its coordinate position either way, so the viewer doesn't need it; orchid records it from zarro 0.2.6 on.
+
 **`zarro.axes`:** one entry per controller. A sweep must have at least one; a monitor has `[]`.
 
 | Key | Meaning |
@@ -200,7 +203,8 @@ The viewer ignores them.
 
 ## `metadata.yaml`: how it went
 
-Written at the start and updated when the run ends. It overrides the same keys in the zarr attributes.
+Written at the start (with `started`, `fridge`, `sample`, `operator` and the other values known then) and
+updated when the run ends. It overrides the same keys in the zarr attributes.
 
 ```yaml
 status: completed       # completed | stopped | error | interrupted; missing = running
