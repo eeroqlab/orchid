@@ -20,14 +20,13 @@ from orchid.databrowser.store import Store
 websockets = pytest.importorskip("websockets")
 
 REPO = Path(__file__).parents[1]
-DATA = REPO / "docs" / "design" / "data"
+from databrowser_data import DATA  # noqa: E402  (the demo runs, written for this session)
 RUN = "2026-12-03/iceox/0001"                                   # 1D: current and phase against Vgt
 CUBE = "2026-12-04/iceox/0001"                                  # 2D: current over B × Vsd × Vgt
 CHROMES = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "google-chrome", "chromium", "chromium-browser"]
 CHROME = next((c for c in CHROMES if shutil.which(c) or Path(c).is_file()), None)
 
-pytestmark = [pytest.mark.skipif(not DATA.is_dir(), reason="docs/design/data (sample runs) is not in this checkout"),
-              pytest.mark.skipif(CHROME is None, reason="no Chrome to run the page in")]
+pytestmark = pytest.mark.skipif(CHROME is None, reason="no Chrome to run the page in")
 
 
 @pytest.fixture(scope="module")

@@ -16,18 +16,19 @@ import urllib.request
 from pathlib import Path
 
 import pytest
+import numpy as np
 import yaml
 
 from orchid.databrowser import create_app
 from orchid.databrowser.store import Store
 
 REPO = Path(__file__).parents[1]
-DATA = REPO / "docs" / "design" / "data"
+from databrowser_data import DATA, write_monitor  # noqa: E402  (the demo runs, written for this session)
 EV = "2026-12-04/bluefors/0002"                       # monitor: current, phase, spectrum; 262 events (Vgt, RF, Vsd, B)
 TEXT = "2026-12-04/bluefors/0004"                     # a copy of EV with a text parameter, Config
 PLAIN = "2026-12-03/bluefors/0001"                    # a monitor without events.yaml
 SWEEP = "2026-12-03/iceox/0001"                       # 1D sweep: current and phase against Vgt
-ONE_D = "2026-12-04/bluefors/0009"                    # a monitor of one scalar with events, written by the runner
+ONE_D = "2026-12-04/bluefors/0009"                    # a monitor of one scalar with events, as the runner writes it
 REOPEN = "2026-12-04/bluefors/0005"                   # a copy of EV for the reopen test (its workspace.json is written)
 COPY = ("2026-12-04/bluefors/0001", EV, "2026-12-04/iceox/0003", PLAIN, SWEEP)
 # The real run's saved view: current and phase against time, stacked, and the spectrum map below.
@@ -36,7 +37,17 @@ WS = {"version": 3, "layout": "stack2", "hover": True, "outline": True, "raw": T
     {"type": "line", "y": "phase", "x": "time", "cut": False, "at": {}, "index": False, "draw": "auto", "color": None, "steps": [], "find": "auto"},
     {"type": "heat", "z": "spectrum", "x": "time", "y": "freq", "at": {}, "cmap": "auto", "rev": False, "range": "auto", "crange": None, "pins": [], "steps": []}]}
 
-pytestmark = pytest.mark.skipif(not DATA.is_dir(), reason="docs/design/data (sample runs) is not in this checkout")
+
+
+def chips_at(t_near: float) -> list[str]:
+    """The value chips for the Vgt event nearest ``t_near`` s: current and phase at the sample nearest it."""
+    from orchid.databrowser.runs import open_run
+    run = open_run(DATA / EV)
+    events = yaml.safe_load((DATA / EV / "events.yaml").read_text())
+    t = run.time - run.time[0]
+    at = min((e["time"] - run.time[0] for e in events if e["param"] == "Vgt"), key=lambda x: abs(x - t_near))
+    k = int(np.argmin(np.abs(t - at)))
+    return [f"{float(run.values(name)[k]):.4g} {unit}".replace("-", "−") for name, unit in (("current", "nA"), ("phase", "deg"))]
 
 
 def text_run(root):
@@ -51,29 +62,13 @@ def text_run(root):
 
 
 def runner_monitor(root):
-    """A monitor of one scalar whose hook sets Vgt (V) and RF: events.yaml as the runner writes it."""
-    from orchid import Bench, ExperimentRunner, MonitorProcedure
-    bench = Bench(data_root=root / "_written")
-    state = {"Vgt": 0.0, "RF": False, "n": 0}
-    bench.add_controller("Vgt", get_func=lambda: state["Vgt"], set_func=lambda v: state.update(Vgt=v), unit="V")
-    bench.add_controller("RF", get_func=lambda: state["RF"], set_func=lambda v: state.update(RF=v))
-
-    def reading():
-        state["n"] += 1
-        return state["Vgt"] + 0.001 * state["n"]
-
-    bench.add_readout("current", kind="scalar", unit="nA", get_func=reading)
-
-    def step(i, data):
-        if i and i % 6 == 0:
-            bench["Vgt"] = 0.1 * (i // 6)
-        if i and i % 9 == 0:
-            bench["RF"] = not state["RF"]
-
-    proc = MonitorProcedure(name="mon", bench=bench, readouts=["current"], interval=0.005, duration=0.25, chunk_size=8, after_point=step)
-    ExperimentRunner(use_experiment_id=False).run_monitor(proc, plotter=None, save_plot=False)
-    shutil.move(root / "_written" / "mon", root / ONE_D)
-    shutil.rmtree(root / "_written")
+    """A monitor of one scalar whose hook sets Vgt (V) every 6 samples and toggles RF every 9: events.yaml as the
+    runner writes it (time, elapsed, param, value; no unit). tests/test_runner_to_viewer.py runs the real runner."""
+    n = np.arange(50)
+    vgt = 0.1 * (n // 6)
+    events = sorted([(0.005 * i, "Vgt", round(0.1 * (i // 6), 10)) for i in n if i and i % 6 == 0]
+                    + [(0.005 * i, "RF", bool((i // 9) % 2)) for i in n if i and i % 9 == 0])
+    write_monitor(root / ONE_D, 0.005 * n, {"current": {"unit": "nA", "values": vgt + 0.001 * (n + 1)}}, events=events)
 
 
 @pytest.fixture(scope="module")
@@ -163,7 +158,7 @@ class TestServed:
         d = client.get(f"/api/run?root=0&path={EV}").get_json()
         assert d["event_count"] == 262 and d["event_params"] == ["Vgt", "RF", "Vsd", "B"]
 
-    def test_the_runner_writes_events_the_page_reads(self, client):
+    def test_events_as_the_runner_writes_them(self, client):
         ev = run_json(client, ONE_D)["events"]
         assert [p["name"] for p in ev["params"]] == ["Vgt", "RF"]
         assert (ev["params"][0]["unit"], ev["params"][0]["unit_from"]) == ("V", "2026-12-04/bluefors/0001")    # not in the run (E6)
@@ -362,7 +357,7 @@ class TestPage:
                                       stack: [data.bottom < lanes.top, lanes.bottom < Math.min(...ticks), Math.max(...ticks) < chip.top, chip.bottom <= a.bottom + 1],
                                       underChips: order.indexOf('pc-ev') < order.indexOf('pc-layer')}; })()""")])
         assert got["marks"] == ["t 5.01 s · Vgt −0.5 → 0.25 V"] and got["host"].startswith("Plot 2")     # once, under the lowest time axis
-        assert got["chips"] == ["−0.3767 nA", "−55.87 deg"]
+        assert got["chips"] == chips_at(5.01)                    # the samples nearest the event, as the page writes them
         assert all(x.startswith("time 5.0") for x in got["xchips"]) and len(got["xchips"]) == 2         # the plots keep their x chip
         assert got["lines"] == [SKY] * 2 and got["laneMarks"] == 4
         assert got["stack"] == [True, True, True, True]           # data, then lanes, then the time axis, then the event chip

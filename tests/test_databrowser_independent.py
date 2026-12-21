@@ -17,14 +17,13 @@ import pytest
 import zarr
 from zarro import open_vault
 
-from orchid import vault
 from orchid.databrowser import create_app, store
 from orchid.databrowser import runs
 from orchid.databrowser.store import Store
 
 REPO = Path(__file__).resolve().parents[1]
 PKG = REPO / "src" / "orchid" / "databrowser"
-DATA = REPO / "docs" / "design" / "data"
+from databrowser_data import DATA  # noqa: E402  (the demo runs, written for this session)
 DEMO = sorted(p for p in DATA.glob("*/*/*") if (p / "vault.zarr" / "zarr.json").is_file())
 LINE = "2026-12-03/iceox/0001"            # 1D sweep, vault records scan: plain
 SNAKE = "2026-12-03/iceox/0003"           # 2D snake sweep from before the vault recorded scan: not plain
@@ -50,6 +49,19 @@ def test_the_viewer_imports_nothing_else_from_orchid():
     assert not bad, bad
 
 
+def test_its_tests_import_nothing_else_from_orchid():
+    """The viewer's tests and their demo runs (tests/databrowser_data.py) move with it, so they use no runner, bench
+    or orchid.vault; tests/test_runner_to_viewer.py checks the runner against the viewer and stays with orchid."""
+    tests = Path(__file__).resolve().parent
+    bad = []
+    for path in [tests / "databrowser_data.py", *tests.glob("test_databrowser_*.py")]:
+        for node in ast.walk(ast.parse(path.read_text(), str(path))):
+            names = [node.module or ""] if isinstance(node, ast.ImportFrom) and node.level == 0 else \
+                    [a.name for a in node.names] if isinstance(node, ast.Import) else []
+            bad += [f"{path.name}:{node.lineno} {m}" for m in names if _outside(m)]
+    assert not bad, bad
+
+
 def test_the_code_it_writes_imports_nothing_else_from_orchid():
     """Copy Python (Python and JS sources): ``from orchid.X`` / ``import orchid.X`` only for the viewer itself."""
     pattern = re.compile(r"(?:from|import)\s+(orchid(?:\.\w+)+)")              # a module, not prose
@@ -68,18 +80,6 @@ def test_the_home_folder_is_orchid_home(tmp_path, monkeypatch):
 
 
 # ── the reader ────────────────────────────────────────────────────────
-
-@pytest.mark.parametrize("path", DEMO, ids=lambda p: "/".join(p.parts[-3:]))
-def test_the_reader_reads_every_demo_run_as_orchid_does(path):
-    mine, theirs = runs.open_run(path), vault.open_run(path)
-    for key in ("kind", "shape", "name", "fridge", "status", "started", "finished", "duration", "control_units",
-                "snake", "layout", "is_complete"):
-        assert getattr(mine, key) == getattr(theirs, key), key
-    assert list(mine.readouts) == list(theirs.readouts) and list(mine.axes) == list(theirs.axes)
-    first = next(iter(mine.readouts))
-    assert np.array_equal(mine.written_mask(first), theirs.written_mask(first))
-    assert np.array_equal(mine.values(first), theirs.values(first), equal_nan=True)
-
 
 @pytest.mark.parametrize("path", [p for p in DEMO if runs.open_run(p).plain], ids=lambda p: "/".join(p.parts[-3:]))
 def test_a_plain_run_reads_the_same_in_zarro_alone(path):

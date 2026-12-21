@@ -15,9 +15,7 @@ from orchid.databrowser.store import Store
 from orchid.databrowser.runs import open_run
 
 REPO = Path(__file__).parents[1]
-DATA = REPO / "docs" / "design" / "data"
-BRIEF = REPO / "docs" / "design" / "briefs" / "plot-2d"
-pytestmark = pytest.mark.skipif(not DATA.is_dir(), reason="docs/design/data (sample runs) is not in this checkout")
+from databrowser_data import DATA, write_sweep  # noqa: E402  (the demo runs, written for this session)
 CUBE = "2026-12-04/iceox/0001"
 VNA = "2026-12-04/bluefors/0001"
 MON = "2026-12-04/bluefors/0002"        # a monitor: current, phase, spectrum (61 freq) per sample
@@ -39,12 +37,17 @@ def client(root, tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def cube():
-    return json.loads((BRIEF / "sample-cube-iceox-0001.json").read_text())
+    """The cube's coordinates and current (B × Vsd × Vgt), read directly."""
+    run = open_run(DATA / CUBE)
+    return {**{a: run.axes[a].values for a in ("B", "Vsd", "Vgt")}, "current": run.values("current")}
 
 
 @pytest.fixture(scope="module")
 def vna():
-    return json.loads((BRIEF / "sample-vna-bluefors-0001.json").read_text())
+    """The VNA run at five Vsd values (−5, −2.5, 0, 2.5, 5 mV): freq in GHz, s21 magnitude and phase (Vgt × freq)."""
+    run, k = open_run(DATA / VNA), [0, 5, 10, 15, 20]
+    return {"freq": run.trailing_coords["s21"]["freq"] / 1e9, "Vgt": run.axes["Vgt"].values, "Vsd": run.axes["Vsd"].values[k],
+            "mag": run.values("s21", component="mag")[k], "phase": run.values("s21", component="phase")[k]}
 
 
 def describe(client, path):
@@ -527,24 +530,14 @@ GATE = np.linspace(-1.0, 1.0, 4)
 
 
 def write_run(root, rel, readouts, sweep=(1.0, 2.0, 3.0, 4.0, 5.0)):
-    """A 1-axis sweep over ``x`` written by zarro into the root at ``rel``; ``readouts``: {name: add_readout kwargs
-    with ``get(x)``}. Values depend on x and on the position in the readout, so planes can be checked."""
-    import zarro  # noqa: F401  - TrailingDim comes from the callers
-    from orchid import Bench, ExperimentRunner, Procedure, Sweep
+    """A 1-axis sweep over ``x`` written into the root at ``rel`` as the runner writes it; ``readouts``: {name:
+    readout kwargs with ``get(x)``}. Values depend on x and on the position in the readout, so planes can be checked."""
     target = root / rel
     if target.exists():
         return rel
-    state = {"x": 0.0}
-    bench = Bench(data_root=root / "_written")
-    bench.add_controller("x", get_func=lambda: state["x"], set_func=lambda v: state.__setitem__("x", v), unit="V")
-    for name, kw in readouts.items():
-        get = kw.pop("get")
-        bench.add_readout(name, get_func=lambda g=get: g(state["x"]), **kw)
-    ExperimentRunner(use_experiment_id=False).run(Procedure(name="p", bench=bench, sweeps=[Sweep("x", list(sweep))],
-                                                            readouts=list(readouts)), plotter=None, save_plot=False)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(root / "_written" / "p", target)
-    shutil.rmtree(root / "_written")
+    specs = {name: {**{k: v for k, v in kw.items() if k != "get"}, "values": [kw["get"](x) for x in sweep]}
+             for name, kw in readouts.items()}
+    write_sweep(target, sweep, specs)
     return rel
 
 

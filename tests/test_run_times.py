@@ -12,7 +12,6 @@ import yaml
 from orchid import Bench, ExperimentRunner, MonitorProcedure, Procedure, Sweep
 from orchid.vault import open_run
 
-EXAMPLE = Path(__file__).parents[1] / "examples" / "data" / "0001"     # a run from before times were recorded
 
 
 def make_bench(root, fridge="iceox", fail_after=None, **kw):
@@ -182,8 +181,18 @@ class TestReadingBack:
         assert run.status is None and run.started is not None and run.finished is None and run.duration is None
         assert run.fridge == "iceox"                               # from procedure.yaml
 
-    def test_an_old_run_has_none(self):
-        run = open_run(EXAMPLE)
+    def test_an_old_run_has_none(self, tmp_path):
+        # As orchid saved runs before it recorded times and the fridge: none in procedure.yaml, metadata.yaml or the vault.
+        import zarr
+        path = ExperimentRunner().run(sweep(make_bench(tmp_path)), save_plot=False)
+        for name in ("procedure.yaml", "metadata.yaml"):
+            data = yaml.safe_load((path / name).read_text())
+            (path / name).write_text(yaml.safe_dump({k: v for k, v in data.items()
+                                                     if k not in ("started", "finished", "duration_s", "fridge")}))
+        group = zarr.open_group(str(path / "vault.zarr"), mode="r+")
+        for key in ("started", "finished", "duration_s", "fridge"):
+            group.attrs.pop(key, None)
+        run = open_run(path)
         assert run.started is None and run.finished is None and run.duration is None and run.fridge is None
 
 

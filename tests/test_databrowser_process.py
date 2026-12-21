@@ -10,8 +10,7 @@ import pytest
 from orchid.databrowser import process as P
 
 REPO = Path(__file__).parents[1]
-FIXTURE = REPO / "docs" / "design" / "briefs" / "plot-1d" / "sample-line-iceox-0001.json"
-DATA = REPO / "docs" / "design" / "data"
+from databrowser_data import DATA  # noqa: E402  (the demo runs, written for this session)
 
 
 # ── steps ──────────────────────────────────────────────────────────────
@@ -114,18 +113,18 @@ def numpy_measure(y, x):
     return {"at": x[p], "height": y[p] - baseline, "fwhm": right - left, "baseline": baseline}
 
 
-@pytest.mark.skipif(not FIXTURE.is_file(), reason="the plot-1d fixture is not in this checkout")
 @pytest.mark.parametrize("steps", [[], [{"op": "smooth", "window": 5}]])
-def test_measurements_match_numpy_on_the_fixture(steps):
-    f = json.loads(FIXTURE.read_text())
-    x = np.array(f["x"], dtype=float)
-    y = P.apply(steps, np.array(f["current"], dtype=float), x)
+def test_measurements_match_numpy_on_the_line_run(steps):
+    from orchid.databrowser.runs import open_run
+    run = open_run(DATA / "2026-12-03" / "iceox" / "0001")                # current against Vgt, a peak at 0.3 V
+    x = run.axes["Vgt"].values
+    y = P.apply(steps, run.values("current").astype(float), x)
     got, want = P.measure(y, x), numpy_measure(y, x)
     assert got["dip"] is False
     for key in ("at", "height", "fwhm", "baseline"):
         assert abs(got[key] - want[key]) < 1e-6, key
     if not steps:
-        assert abs(got["at"] - 0.31) < 1e-9
+        assert got["at"] == x[np.argmax(y)] and abs(got["at"] - 0.3) < 0.03
 
 
 def test_a_dip_is_reported_with_a_positive_depth():
@@ -146,7 +145,6 @@ def test_fwhm_only_against_the_sweep_axis_and_gaps_are_skipped():
     assert P.measure(np.full(5, np.nan), np.arange(5.0))["at"] is None
 
 
-@pytest.mark.skipif(not DATA.is_dir(), reason="docs/design/data (sample runs) is not in this checkout")
 def test_vna_min_dip_on_the_sample_run():
     """vna_min in the sample run swings about as far above its baseline as below (+1.76 / -1.72 dB), so by the
     largest-deviation rule it is a peak; the same data turned over is reported as a dip at the same place."""
@@ -181,7 +179,6 @@ def test_measure_slope_zero_crossing_nearest_and_largest_slope():
     assert P.measure_slope(np.full(5, np.nan), np.arange(5.0), near=0)["zero"] is None
 
 
-@pytest.mark.skipif(not DATA.is_dir(), reason="docs/design/data (sample runs) is not in this checkout")
 def test_vna_min_measured_as_a_dip_when_asked():
     from orchid.databrowser.runs import open_run
     run = open_run(DATA / "2026-12-04" / "iceox" / "0004")

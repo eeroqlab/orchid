@@ -21,15 +21,14 @@ from orchid.databrowser.store import Store
 from test_databrowser_page import CHROME, _flow, chrome  # noqa: F401  (the headless Chrome fixture)
 
 REPO = Path(__file__).parents[1]
-DATA = REPO / "docs" / "design" / "data"
+from databrowser_data import DATA  # noqa: E402  (the demo runs, written for this session)
 SWEEP = "2026-12-03/iceox/0001"                       # 1D sweep: current and phase against Vgt
 CUBE = "2026-12-04/iceox/0001"                        # 2D cube B × Vsd × Vgt: a map and its two cuts
 EV = "2026-12-04/bluefors/0002"                       # monitor with 262 events; current, phase and the spectrum map
 SAVED = "2026-12-03/iceox/0002"                       # a copy of SWEEP whose workspace.json the tests write
 CUBE_EDIT = "2026-12-04/iceox/0002"                   # a copy of CUBE whose map a test removes (and saves)
 
-pytestmark = [pytest.mark.skipif(not DATA.is_dir(), reason="docs/design/data (sample runs) is not in this checkout"),
-              pytest.mark.skipif(CHROME is None, reason="no Chrome to run the page in")]
+pytestmark = pytest.mark.skipif(CHROME is None, reason="no Chrome to run the page in")
 
 LINE = {"type": "line", "cut": False, "at": {}, "index": False, "draw": "auto", "color": None, "steps": [], "find": "auto"}
 TIME = [{**LINE, "y": "current", "x": "time"}, {**LINE, "y": "phase", "x": "time"}]

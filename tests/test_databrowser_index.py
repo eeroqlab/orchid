@@ -1,5 +1,5 @@
-"""The Data Viewer's index: card fields from the three small files of each run (checked against the design's
-fixture, docs/design/briefs/browse/sample-runs.json), the day tree with each day's runs per hour (the left pane's
+"""The Data Viewer's index: card fields from the three small files of each run (checked against each demo run's
+card in tests/databrowser_demo.json, from the design's fixture), the day tree with each day's runs per hour (the left pane's
 activity strip, Browse polish-07 L3), back-to-back series, and that listing never looks inside vault.zarr beyond
 zarr.json."""
 
@@ -10,16 +10,14 @@ import shutil
 from pathlib import Path
 
 import pytest
+import yaml
+import zarr
 
 from orchid.databrowser.index import NONE, RootIndex, find_runs, fold_series, grid_text, run_number, start_hour
 
 REPO = Path(__file__).parents[1]
-DATA = REPO / "docs" / "design" / "data"
-FIXTURE = REPO / "docs" / "design" / "briefs" / "browse" / "sample-runs.json"
-EXAMPLE = REPO / "examples" / "data"
+from databrowser_data import DATA, specs, write_sweep  # noqa: E402  (the demo runs, written for this session)
 
-needs_sample = pytest.mark.skipif(not (DATA.is_dir() and FIXTURE.is_file()),
-                                  reason="docs/design (sample runs and fixture) is not in this checkout")
 
 
 @pytest.fixture(scope="module")
@@ -29,10 +27,9 @@ def snapshot():
 
 @pytest.fixture(scope="module")
 def fixture():
-    return {r["path"]: r for r in json.loads(FIXTURE.read_text())}
+    return {r["path"]: r["card"] for r in specs()}
 
 
-@needs_sample
 class TestSampleData:
     def test_three_days_and_two_fridges_on_12_04(self, snapshot):
         days = [d["day"] for d in snapshot["days"]]
@@ -121,10 +118,19 @@ class TestLayouts:
         assert found == [("0001", NONE, NONE), ("2026-12-08/0002", "2026-12-08", NONE),
                          ("2026-12-08/iceox/0003", "2026-12-08", "iceox")]
 
-    def test_the_old_example_run_lists(self):
-        snap = RootIndex(EXAMPLE).snapshot()
-        run = next(r for r in snap["runs"] if r["path"] == "0001")
-        assert run["day"] == NONE and run["started"] is None and run["status"] in ("completed", "running")
+    def test_an_old_run_at_the_top_of_the_root_lists(self, tmp_path):
+        # As orchid wrote runs before it recorded times: data_root/0001 with no start time anywhere.
+        run = write_sweep(tmp_path / "0001", [0.0, 1.0], {"current": {"kind": "scalar", "unit": "nA", "values": [1.0, 2.0]}})
+        for name in ("procedure.yaml", "metadata.yaml"):
+            data = yaml.safe_load((run / name).read_text())
+            data = {k: v for k, v in data.items() if k not in ("started", "finished", "duration_s")}
+            (run / name).write_text(yaml.safe_dump(data))
+        group = zarr.open_group(str(run / "vault.zarr"), mode="r+")
+        for key in ("started", "finished", "duration_s"):
+            del group.attrs[key]
+        snap = RootIndex(tmp_path).snapshot()
+        entry = next(r for r in snap["runs"] if r["path"] == "0001")
+        assert entry["day"] == NONE and entry["started"] is None and entry["status"] == "completed"
 
     def test_run_dir_refuses_paths_outside_the_root(self, tmp_path):
         idx = RootIndex(tmp_path)
@@ -201,7 +207,6 @@ class TestRunsPerHour:
         assert start_hour("2026-12-16 07:00:00") == 7
         assert start_hour(None) is None and start_hour("") is None and start_hour("yesterday") is None and start_hour(1765900000) is None
 
-    @needs_sample
     def test_the_sample_days_sum_to_their_counts(self, snapshot):
         for d in snapshot["days"]:
             assert len(d["hours"]) == 24 and sum(d["hours"]) == d["count"]

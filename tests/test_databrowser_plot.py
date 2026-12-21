@@ -15,8 +15,7 @@ from orchid.databrowser.store import Store
 from orchid.databrowser.runs import open_run
 
 REPO = Path(__file__).parents[1]
-DATA = REPO / "docs" / "design" / "data"
-pytestmark = pytest.mark.skipif(not DATA.is_dir(), reason="docs/design/data (sample runs) is not in this checkout")
+from databrowser_data import DATA, write_monitor  # noqa: E402  (the demo runs, written for this session)
 LINE = "2026-12-03/iceox/0001"
 
 
@@ -81,20 +80,9 @@ def test_a_trace_is_a_2d_readout_over_any_number_of_axes(client):
 
 
 def scalar_monitor(root):
-    """A monitor with scalar readouts only, written by zarro into the root as 2026-12-04/bluefors/0009."""
-    from orchid import Bench, ExperimentRunner, MonitorProcedure
-    state = {"n": 0}
-    bench = Bench(data_root=root / "_written")
-
-    def reading():
-        state["n"] += 1
-        return 1.0 + 0.01 * state["n"]
-
-    bench.add_readout("temp", kind="scalar", unit="K", get_func=reading)
-    proc = MonitorProcedure(name="mon", bench=bench, readouts=["temp"], interval=0.005, duration=0.1, chunk_size=4)
-    ExperimentRunner(use_experiment_id=False).run_monitor(proc, plotter=None, save_plot=False)
-    shutil.move(root / "_written" / "mon", root / "2026-12-04" / "bluefors" / "0009")
-    shutil.rmtree(root / "_written")
+    """A monitor with scalar readouts only (temp, K), as the runner writes it, at 2026-12-04/bluefors/0009."""
+    n = np.arange(20)
+    write_monitor(root / "2026-12-04" / "bluefors" / "0009", 0.005 * n, {"temp": {"unit": "K", "values": 1.0 + 0.01 * (n + 1)}})
     return "2026-12-04/bluefors/0009"
 
 
@@ -134,7 +122,8 @@ def test_binary_data_and_unchanged(client, root):
     assert np.allclose(arrays[p1["y"]], run.values("current").astype("f4"))
     assert np.allclose(arrays[p1["x"]], run.axes["Vgt"].values)
     assert (p1["y_label"], p1["y_unit"], p1["x_label"], p1["x_unit"]) == ("current", "nA", "Vgt", "V")
-    assert p1["measure"]["at"] == pytest.approx(0.31) and "measure" not in p2
+    peak = run.axes["Vgt"].values[np.nanargmax(run.values("current"))]          # the peak, near 0.3 V
+    assert p1["measure"]["at"] == pytest.approx(peak) and abs(peak - 0.3) < 0.03 and "measure" not in p2
     assert head["status"] == "completed" and head["written"] == head["total"] == 201
     again, _ = data(client, [], v=head["version"])
     assert again == {"unchanged": True, "version": head["version"]}

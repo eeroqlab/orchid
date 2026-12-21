@@ -16,8 +16,7 @@ import pytest
 from orchid.databrowser import thumbs
 from orchid.databrowser.thumbs import ThumbQueue, cache_path, compute, fresh, read_cache, write_cache
 
-DATA = Path(__file__).parents[1] / "docs" / "design" / "data"
-pytestmark = pytest.mark.skipif(not DATA.is_dir(), reason="docs/design/data (sample runs) is not in this checkout")
+from databrowser_data import DATA  # noqa: E402  (the demo runs, written for this session)
 
 RUNS = ["2026-12-04/bluefors/0001", "2026-12-04/bluefors/0002", "2026-12-04/bluefors/0003", "2026-12-04/iceox/0001",
         "2026-12-04/iceox/0003", "2026-12-04/iceox/0004", "2026-12-03/bluefors/0003", "2026-12-03/iceox/0004",

@@ -1202,3 +1202,20 @@ Layouts saved before are translated when loaded.
     page's map. databrowser/runs.py (new), store.py, app.py, thumbs.py, plotdata.py, plot2d.py, events.py,
     process.py, assets/js/inspector.js, pyproject.toml, tests (open_run from the viewer's reader; Copy Python
     openers), docs/orchid.md, docs/data-format.md.
+94. Data Viewer tests stand on their own (separating it, step 2): they no longer read docs/design/data (git-ignored,
+    so ten test files only ran on one machine) or examples/data, and use no runner, bench or orchid.vault.
+    tests/databrowser_data.py writes the 20 demo runs into a temporary folder once per test session (plain zarr and
+    pyyaml, about 15 MB in a second) from tests/databrowser_demo.json: each run's procedure, metadata, manifest,
+    arrays (shape, dims, attributes, axis values), written points for the stopped runs, the events run's 262
+    events, and the card the index should give. Values follow the scenarios' formulas with seeded noise, so tests
+    that checked numbers from the old snapshot now compute them from the run (the peak on the line run, the event
+    value chips). write_sweep and write_monitor write small runs as the runner does (2-D traces per point, text
+    labels, axes stored without values, a monitor with events) in place of the runner in the plot, plot2d and
+    events tests. New tests/test_runner_to_viewer.py stays with orchid: runs orchid's runner and checks the viewer
+    reads its sweeps and monitors as it reads the helpers' (dims, quantities, cards, events), and that the viewer's
+    reader matches orchid.vault on every demo run and on the runner's runs (moved from
+    test_databrowser_independent.py, which now also checks that the viewer's tests import nothing else from
+    orchid). tests/test_run_times.py: the old-run check builds its run instead of reading examples/data/0001. The
+    whole suite passes in a checkout of only the files git keeps (1523 tests). tests/databrowser_data.py,
+    tests/databrowser_demo.json (new; not under tests/data/, which .gitignore's *data/ hides), test_databrowser_*.py,
+    tests/test_runner_to_viewer.py (new), tests/test_run_times.py, docs/orchid.md.

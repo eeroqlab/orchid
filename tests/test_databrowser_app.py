@@ -11,8 +11,7 @@ from orchid.databrowser import create_app
 from orchid.databrowser.store import Store
 
 REPO = Path(__file__).parents[1]
-DATA = REPO / "docs" / "design" / "data"
-pytestmark = pytest.mark.skipif(not DATA.is_dir(), reason="docs/design/data (sample runs) is not in this checkout")
+from databrowser_data import DATA  # noqa: E402  (the demo runs, written for this session)
 
 
 @pytest.fixture
