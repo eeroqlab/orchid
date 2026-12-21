@@ -12,7 +12,7 @@ import pytest
 
 from orchid.databrowser import create_app, plotdata, process as P, thumbs
 from orchid.databrowser.store import Store
-from orchid.vault import open_run
+from orchid.databrowser.runs import open_run
 
 REPO = Path(__file__).parents[1]
 DATA = REPO / "docs" / "design" / "data"
@@ -219,7 +219,7 @@ def test_copy_python_runs_as_copied_and_matches_the_page(client, root):
     plots = [{"y": "current", "x": "Vgt", "steps": steps}, {"y": "current", "x": "phase", "steps": [{"op": "derivative"}]},
              {"y": "phase", "x": "current", "steps": steps}, {"y": "phase", "x": "Vgt", "index": True, "steps": steps}]
     text = client.post("/api/plot/python", json={"root": 0, "path": LINE, "plots": plots}).get_json()["text"]
-    assert text.startswith("import numpy as np\nfrom orchid.vault import open_run\n")
+    assert text.startswith("import numpy as np\nfrom zarro import open_vault\n")       # zarro reads this run as the page does
     scope: dict = {}
     exec(compile(text, "<copied>", "exec"), scope)
     head, arrays = data(client, plots)

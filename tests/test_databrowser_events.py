@@ -110,7 +110,7 @@ class TestServed:
         assert ev["count"] == len(ev["list"]) == 262
         assert [(p["name"], p["kind"], p["count"]) for p in ev["params"]] == [("Vgt", "number", 98), ("RF", "bool", 66), ("Vsd", "number", 65), ("B", "number", 33)]
         raw = yaml.safe_load((root / EV / "events.yaml").read_text())
-        from orchid.vault import open_run
+        from orchid.databrowser.runs import open_run
         t0 = float(open_run(root / EV).time[0])
         assert [e["t"] for e in ev["list"][:3]] == [round(r["time"] - t0, 6) for r in raw[:3]]     # time - first sample
         five = [e for e in ev["list"] if e["param"] == "Vgt" and 4.9 < e["t"] < 5.1]
@@ -127,7 +127,7 @@ class TestServed:
 
     def test_a_unit_on_an_event_wins(self, root, tmp_path):
         from orchid.databrowser import events
-        from orchid.vault import open_run
+        from orchid.databrowser.runs import open_run
         run_dir = tmp_path / "r"
         shutil.copytree(root / ONE_D, run_dir)
         ev = yaml.safe_load((run_dir / "events.yaml").read_text())
@@ -149,15 +149,15 @@ class TestServed:
     def test_copy_python_reads_the_events_and_runs(self, client, root):
         body = {"root": 0, "path": EV, "plots": [{"type": "line", "y": "current", "x": "time", "cut": False, "at": {}, "steps": []}]}
         text = client.post("/api/plot/python", json=body).get_json()["text"]
-        assert "from orchid.utils import read_events" in text
-        assert "events = read_events(" in text and "# list of dicts: time, elapsed, param, value" in text
+        assert "import yaml" in text and "orchid.utils" not in text
+        assert "events = yaml.safe_load(open(" in text and "# list of dicts: time, elapsed, param, value" in text
         scope = {}
         exec(compile(text, "copy-python", "exec"), scope)
         assert len(scope["events"]) == 262 and scope["events"][0]["param"] == "Vgt"
         one_d = client.post("/api/plot/python", json={"root": 0, "path": ONE_D, "plots": [{"y": "current", "x": "time", "steps": []}]}).get_json()["text"]
-        assert "read_events(" in one_d
+        assert "events = yaml.safe_load(" in one_d
         sweep = client.post("/api/plot/python", json={"root": 0, "path": SWEEP, "plots": [{"y": "current", "x": "Vgt", "steps": []}]}).get_json()["text"]
-        assert "read_events" not in sweep
+        assert "events =" not in sweep and "import yaml" not in sweep
 
     def test_the_browse_inspector_gets_the_count_and_parameters(self, client):
         d = client.get(f"/api/run?root=0&path={EV}").get_json()

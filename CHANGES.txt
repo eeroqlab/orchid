@@ -1189,3 +1189,16 @@ Layouts saved before are translated when loaded.
     Run's handling of old snake runs (stored in visiting order) now reads their mask in plain C order explicitly,
     since zarro follows a recorded scan otherwise. runner.py (_start_metadata, _build_schema), vault.py,
     tests/test_run_times.py (TestWhileRunning, TestScanRecorded), docs/orchid.md, docs/data-format.md.
+93. Data Viewer stands on its own (separating it, step 1): orchid.databrowser imports nothing else from orchid. It
+    reads runs with its own reader, orchid.databrowser.runs (orchid.vault's Run, the same reading, plus "plain":
+    the vault records its structure and, for a snake scan, its scan order, and isn't an old visiting-order snake
+    run), and finds ~/.orchid (ORCHID_HOME) itself. Copy Python opens a plain run with zarro's open_vault, other
+    runs with orchid.databrowser.runs.open_run (Plot snippets and the Browse inspector's, from /api/run "plain"),
+    imports process as P only when a plot has steps (no steps: zarro alone), and reads events with plain pyyaml
+    instead of orchid.utils.read_events. pyproject: extra "data" (flask, plotly). New
+    tests/test_databrowser_independent.py: no imports from orchid outside the viewer (modules and the code it
+    writes), the reader matches orchid.vault on every demo run, plain runs read the same in zarro alone, a
+    no-steps snippet runs with orchid unimportable, an old snake run copies with the viewer's reader and gives the
+    page's map. databrowser/runs.py (new), store.py, app.py, thumbs.py, plotdata.py, plot2d.py, events.py,
+    process.py, assets/js/inspector.js, pyproject.toml, tests (open_run from the viewer's reader; Copy Python
+    openers), docs/orchid.md, docs/data-format.md.

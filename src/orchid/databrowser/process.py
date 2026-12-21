@@ -3,10 +3,10 @@
 Plain numpy, one function per step. The Plot page, its **Copy Python** snippet and the Browse thumbnail all
 call these, so a snippet gives exactly the arrays the page draws::
 
-    from orchid.vault import open_run
+    from zarro import open_vault
     from orchid.databrowser import process as P
 
-    run = open_run(r"/data/2026-12-03/iceox/0001")
+    run = open_vault(r"/data/2026-12-03/iceox/0001")
     Vgt = run.axes["Vgt"].values
     current = run.values("current")            # NaN where not written yet
     y = P.smooth(current, window=5)

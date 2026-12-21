@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import keyword
+import os
 import re
 import struct
 
@@ -343,7 +344,7 @@ def _clean(value):
 
 # ── Copy Python ──────────────────────────────────────────────────────
 
-RESERVED = {"run", "P", "np", "open_run"}
+RESERVED = {"run", "P", "np", "open_run", "open_vault", "yaml"}
 
 
 def _ident(name: str, taken: set) -> str:
@@ -378,8 +379,10 @@ def python_text(run_dir: str, run, plots: list) -> str:
     """Python that reproduces the plots' arrays with the same steps (``x1``, ``y1``, … for Plot 1, …)."""
     names: dict[str, str] = {}
     taken: set = set()
-    head = ["from orchid.vault import open_run", "from orchid.databrowser import process as P"]
-    body = [f"run = open_run({_pystr(str(run_dir))})"]
+    from .runs import open_lines
+    opener, open_line = open_lines(run, _pystr(str(run_dir)))
+    head = [opener, "from orchid.databrowser import process as P"]
+    body = [open_line]
     needs_np = False
     plans = []
     for plot in plots or []:
@@ -428,9 +431,11 @@ def python_text(run_dir: str, run, plots: list) -> str:
     if needs_np or any("np." in line for line in body):
         head.insert(0, "import numpy as np")
     from . import events as E
-    imp, ev = E.python_lines(run_dir, _pystr(str(run_dir)))
+    imp, ev = E.python_lines(run_dir, _pystr(os.path.join(str(run_dir), E.FILE)))
     if imp:
         head.append(imp)
+    if not any(re.search(r"\bP\.", line) for line in body):
+        head.remove("from orchid.databrowser import process as P")   # no steps: zarro (or the reader) alone
     return "\n".join(head + [""] + body + ev) + "\n"
 
 

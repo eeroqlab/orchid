@@ -278,6 +278,13 @@ thumbnails are kept in memory and the Plot page says its workspace could not be 
 | Any readout with 2 or more dimensions in all (2D/3D sweep, or a trace on a 1D sweep or a monitor) | 2D: maps, line cuts, sliders for the other dimensions |
 | Nothing plottable (every readout too large, or two label axes) | A note saying why |
 
+## Reading a run outside the viewer
+
+The viewer reads runs with `orchid.databrowser.runs.open_run`: zarro's `Vault`, plus what `procedure.yaml` adds
+(name, fridge, a structure for vaults without a manifest) and the grid order of old orchid snake runs (before
+`vault_layout: 2`, odd rows were stored reversed). A run whose vault has the manifest, and for a snake scan records
+`scan: snake`, reads the same with zarro alone (`zarro.open_vault(path)`); Copy Python then uses that.
+
 ## Writing a run without orchid
 
 This writes a 1D sweep and a monitor with events, using only `numpy`, `zarr` (≥ 3) and `pyyaml`. Runs written

@@ -57,11 +57,12 @@ function previewText(rec, thumb) {
 const seg = text => `<span class="seg">${esc(text)}</span>`;
 const breakable = text => String(text).split('/').map((p, i, all) => seg(i < all.length - 1 ? p + '/' : p)).join('<wbr>');
 
-// I5: Python that opens this run with orchid's open_run (grid order for old snake runs, status and times), naming
-// its readouts and axes.
+// I5: Python that opens this run, naming its readouts and axes: with zarro's open_vault when zarro reads it the
+// same way (detail.plain), else with the Data Viewer's own reader (old runs: grid order of old snake runs, the
+// structure from procedure.yaml).
 const ident = name => { const v = String(name).replace(/\W+/g, '_').replace(/^(\d)/, '_$1'); return v || 'data'; };
 const pyStr = text => /["\n]|\\$/.test(text) ? JSON.stringify(text) : `r"${text}"`;
-export function pythonSnippet(absPath, run, readouts, preview) {
+export function pythonSnippet(absPath, run, readouts, preview, plain = false) {
   const ro = r => {
     const comp = r.dims.find(d => d.name === 'component' && d.labels);
     const bits = [r.unit, comp && comp.labels.join('|'), ...r.dims.filter(d => d !== comp).map(d => d.name)].filter(Boolean);
@@ -73,8 +74,8 @@ export function pythonSnippet(absPath, run, readouts, preview) {
   const comp = pick?.dims.find(d => d.name === 'component' && d.labels);
   const call = pick ? `run.to_xarray(${JSON.stringify(pick.name)}${comp ? `, component=${JSON.stringify(comp.labels[0])}` : ''})` : '';
   return [
-    'from orchid.vault import open_run',
-    `run = open_run(${pyStr(absPath)})`,
+    plain ? 'from zarro import open_vault' : 'from orchid.databrowser.runs import open_run',
+    `run = ${plain ? 'open_vault' : 'open_run'}(${pyStr(absPath)})`,
     `# readouts: ${readouts.map(ro).join(', ') || '—'}`,
     `# axes: ${axes || '—'}`,
     ...(pick ? [`${ident(pick.name)} = ${call}  # xarray.DataArray; ${call.replace('to_xarray', 'read')} gives numpy`] : []),
@@ -172,7 +173,7 @@ export class Inspector {
       const d = this.detailFor === path ? this.detail : null;
       if (!d) return;
       const preview = String(app.thumbs.get(path)?.source?.readout || '').split(/ · |, | \(/)[0];
-      const text = act === 'copy' ? d.abs_path : pythonSnippet(d.abs_path, app.byPath.get(path) || d, d.readouts, preview);
+      const text = act === 'copy' ? d.abs_path : pythonSnippet(d.abs_path, app.byPath.get(path) || d, d.readouts, preview, d.plain === true);
       if (!await copyText(text)) { app.toast("Couldn't copy: the browser blocked the clipboard"); return; }
       app.toast('Copied');
       this.copied = act; this.render();

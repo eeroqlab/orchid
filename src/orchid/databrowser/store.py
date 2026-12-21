@@ -18,13 +18,17 @@ import tempfile
 import threading
 from pathlib import Path
 
-from ..endpoint.server import orchid_home
 
 KINDS = ("local", "nas")
 
 
+def home() -> Path:
+    """The folder for orchid's per-user files: ``$ORCHID_HOME`` or ``~/.orchid`` (as the endpoint's)."""
+    return Path(os.environ.get("ORCHID_HOME") or Path.home() / ".orchid")
+
+
 def folder() -> Path:
-    return orchid_home() / "databrowser"
+    return home() / "databrowser"
 
 
 def _load(path: Path) -> dict:

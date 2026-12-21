@@ -31,7 +31,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..vault import open_run
+from .runs import open_run
 from . import process
 from .plotdata import spec_thumb
 

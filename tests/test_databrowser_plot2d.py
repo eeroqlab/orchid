@@ -12,7 +12,7 @@ import pytest
 
 from orchid.databrowser import create_app, plot2d, process as P, thumbs
 from orchid.databrowser.store import Store
-from orchid.vault import open_run
+from orchid.databrowser.runs import open_run
 
 REPO = Path(__file__).parents[1]
 DATA = REPO / "docs" / "design" / "data"
@@ -373,9 +373,9 @@ def test_a_multi_line_plot_is_the_plane_of_its_lines_measured_line_by_line(clien
 
 # ── Copy Python ───────────────────────────────────────────────────────
 
-def run_copied(client, path, plots, cursor):
+def run_copied(client, path, plots, cursor, opener="from zarro import open_vault"):
     text = client.post("/api/plot/python", json={"root": 0, "path": path, "plots": plots, "cursor": cursor}).get_json()["text"]
-    assert text.startswith("import numpy as np\nfrom orchid.vault import open_run\n"), text
+    assert text.startswith(f"import numpy as np\n{opener}\n"), text
     scope: dict = {}
     exec(compile(text, "<copied>", "exec"), scope)
     return text, scope

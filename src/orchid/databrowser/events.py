@@ -1,7 +1,7 @@
 """Events of a monitor run for the Plot page (brief plot-1d/events).
 
 A monitor run may have ``events.yaml``: the parameter changes recorded while it ran, each with ``time`` (Unix
-seconds), ``elapsed``, ``param`` and ``value`` (see ``orchid.utils.read_events``). The page gets them with the run:
+seconds), ``elapsed``, ``param`` and ``value`` (as ``docs/data-format.md`` describes). The page gets them with the run:
 ``t`` is the event's time on the plots' time axis (``time`` minus the run's first sample time; ``elapsed`` when an
 event has no ``time``), and each parameter once, in order of first appearance, with its kind (``number``,
 ``bool`` when every value is true/false, ``text`` when any value is a string), unit, count and range.
@@ -150,9 +150,10 @@ def describe(run_dir: str, run, entries: list[dict] | None = None, rel: str | No
 
 
 def python_lines(run_dir: str, path_text: str) -> tuple[str, list[str]]:
-    """Copy Python's import and lines for the run's events (E7), or ("", []) for a run without events."""
+    """Copy Python's import and lines for the run's events (E7), or ("", []) for a run without events.
+    ``path_text`` is the events file's path as a Python string; the snippet reads it with plain pyyaml."""
     if not os.path.isfile(os.path.join(run_dir, FILE)):
         return "", []
-    return ("from orchid.utils import read_events",
+    return ("import yaml",
             ["", "# Events (events.yaml): t on the plots' time axis is e['time'] - run.time[0]",
-             f"events = read_events({path_text})".ljust(44) + "  # list of dicts: time, elapsed, param, value"])
+             f"events = yaml.safe_load(open({path_text})) or []".ljust(44) + "  # list of dicts: time, elapsed, param, value"])

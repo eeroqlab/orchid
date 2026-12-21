@@ -150,7 +150,7 @@ def test_fwhm_only_against_the_sweep_axis_and_gaps_are_skipped():
 def test_vna_min_dip_on_the_sample_run():
     """vna_min in the sample run swings about as far above its baseline as below (+1.76 / -1.72 dB), so by the
     largest-deviation rule it is a peak; the same data turned over is reported as a dip at the same place."""
-    from orchid.vault import open_run
+    from orchid.databrowser.runs import open_run
     run = open_run(DATA / "2026-12-04" / "iceox" / "0004")
     y, x = run.values("vna_min"), run.axes["Vgt"].values
     up, down = P.measure(y, x), P.measure(-y, x)
@@ -183,7 +183,7 @@ def test_measure_slope_zero_crossing_nearest_and_largest_slope():
 
 @pytest.mark.skipif(not DATA.is_dir(), reason="docs/design/data (sample runs) is not in this checkout")
 def test_vna_min_measured_as_a_dip_when_asked():
-    from orchid.vault import open_run
+    from orchid.databrowser.runs import open_run
     run = open_run(DATA / "2026-12-04" / "iceox" / "0004")
     y, x = run.values("vna_min"), run.axes["Vgt"].values
     m = P.measure(y, x, find="dip")

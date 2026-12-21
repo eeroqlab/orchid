@@ -40,6 +40,8 @@ steps. An independent plot's steps run against its x, as in 1D.
 from __future__ import annotations
 
 import json
+import os
+import re
 import threading
 from collections import OrderedDict
 
@@ -662,8 +664,10 @@ def python_text(run_dir: str, run, plots: list, cursor: dict | None = None) -> s
     cursor = cursor or {}
     taken: set = set(RESERVED)
     names: dict[str, str] = {}
-    head = ["import numpy as np", "from orchid.vault import open_run", "from orchid.databrowser import process as P"]
-    defs = [f"run = open_run({_pystr(str(run_dir))})"]
+    from .runs import open_lines
+    opener, open_line = open_lines(run, _pystr(str(run_dir)))
+    head = ["import numpy as np", opener, "from orchid.databrowser import process as P"]
+    defs = [open_line]
     body: list[str] = []
 
     def var(key: str, line_of) -> str:
@@ -766,9 +770,11 @@ def python_text(run_dir: str, run, plots: list, cursor: dict | None = None) -> s
             for s in p["steps"]:                                    # the plot's steps, against its x
                 body.append(f"y{k} = {_step_call(s, f'y{k}', None, f'x{k}', None)}")
     from . import events as E
-    imp, ev = E.python_lines(run_dir, _pystr(str(run_dir)))
+    imp, ev = E.python_lines(run_dir, _pystr(os.path.join(str(run_dir), E.FILE)))
     if imp:
         head.append(imp)
+    if not any(re.search(r"\bP\.", line) for line in defs + body):
+        head.remove("from orchid.databrowser import process as P")   # no steps: zarro (or the reader) alone
     return "\n".join(head + [""] + defs + body + ev) + "\n"
 
 

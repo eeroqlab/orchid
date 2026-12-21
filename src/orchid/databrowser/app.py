@@ -38,7 +38,7 @@ from pathlib import Path
 import numpy as np
 from flask import Flask, Response, abort, jsonify, request, send_file, send_from_directory
 
-from ..vault import open_run
+from .runs import open_run
 from .index import RootIndex
 from .roots import NoAnswer, check, display_names, make_entry, within
 from . import events, plot2d, plotdata, workspace
@@ -309,6 +309,7 @@ def create_app(roots: list[str | Path] = (), *, store: Store | None = None, work
         detail["finished"] = None
         try:                                     # ranges of trailing dims missing from procedure.yaml (monitors)
             run = open_run(path)
+            detail["plain"] = run.plain                  # Copy Python opens it with zarro alone
             detail["finished"] = run.finished.isoformat() if run.finished else None
             readouts = []
             for r in detail["readouts"]:
