@@ -583,14 +583,16 @@ class PlotterBase(abc.ABC):
             else:
                 x_float = float(x_val) if x_val is not None else float(state["_n"])
                 n = state["_n"]
-                # Reset on new inner sweep — detected by the innermost index
-                # wrapping back to 0.  The old x-value heuristic
-                # (x_float <= state["x"][0]) fired incorrectly for
-                # reverse=True sweeps, where the return leg descends back to
-                # the start value without a genuine new-sweep boundary.
-                if x_from_sweep and index and index[-1] == 0 and n > 0:
+                # Reset on a new inner sweep — detected by the outer index
+                # changing.  Neither "innermost index is 0" (a reversed snake
+                # row starts at its last position) nor the x value falling back
+                # to its start (reverse=True sweeps return to it mid-sweep)
+                # marks a genuine boundary.
+                outer = tuple(index[:-1])
+                if x_from_sweep and index and n > 0 and state.get("_outer") != outer:
                     state["_n"] = 0
                     n = 0
+                state["_outer"] = outer
                 if col is None:
                     y_float = float(raw)
                 else:

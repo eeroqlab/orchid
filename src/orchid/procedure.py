@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import inspect
 import textwrap
 from dataclasses import dataclass, field
@@ -65,7 +66,7 @@ class WriteMode(StrEnum):
     POINTWISE : write after every single measurement point.
         Uses ``ZarrWriter.write_point(index, data)``.
         Index length = number of sweep axes.
-        Safest (no data loss on crash) but most I/O.
+        Safest (nothing is buffered, so even a killed process keeps every point) but most I/O.
 
     SWEEPWISE : buffer the innermost sweep, write after it completes.
         Uses ``ZarrWriter.write_trace(outer_index, data)``.
@@ -79,7 +80,8 @@ class WriteMode(StrEnum):
 
     ALL : buffer the entire experiment, write once at the end.
         Uses ``ZarrWriter.write_all(data)``.
-        No index needed. Fastest I/O but all data lost on crash.
+        No index needed. Fastest I/O. Stop, an error or Ctrl+C still save the points
+        measured so far; a killed process loses everything buffered.
 
     NONE : run the sweep without writing any data to disk.
         Useful for dry runs and live visualisation without recording.
@@ -281,7 +283,9 @@ class Procedure:
     after_sweep: Callable | None = None
 
     def __post_init__(self):
-        # Resolve string references to Controller objects
+        # Resolve string references to Controller objects, in copies: the sweeps given to us keep their names, so
+        # the same ones can be used again with another bench (and get that bench's controllers)
+        self.sweeps = [copy.copy(sweep) for sweep in self.sweeps]
         for sweep in self.sweeps:
             if isinstance(sweep, MultiSweep):
                 sweep.controllers = [
@@ -345,11 +349,13 @@ class Procedure:
                 "unit": self.bench.readouts[rname].unit,
                 "shape": list(self.bench.readouts[rname].shape)
                          if self.bench.readouts[rname].shape else None,
+                **({"trailing_dims": self.bench.readouts[rname].trailing_dims_summary()}
+                   if self.bench.readouts[rname].trailing_dims is not None else {}),
             }
             for rname in self.readouts
         ]
 
-        total_points = int(np.prod([s.length for s in self.sweeps])) if self.sweeps else 0
+        total_points = int(np.prod([s.length for s in self.sweeps]))      # 1 without sweeps: a single point
 
         hooks = {
             name: _describe_hook(getattr(self, name))

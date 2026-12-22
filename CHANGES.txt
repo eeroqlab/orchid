@@ -27,3 +27,1222 @@ Run ponytail audit
 12. Add readout_time to Procedure to properly estimate total measurement time
 13. Fixed Bench.snapshot for VirtualController - now it shows the values stored in self._last_value
 14. Fix Procedure.summary() rendering correct order of controller's first and last values
+
+Changes made on 2026.11.11
+Snake scans and the vault reader
+
+1. runner.py
+    Snake scans are now stored, and sent to the plotter, at each point's coordinate position.
+    Before, odd rows were stored in visiting order, so they were reversed relative to the coordinate
+    arrays (vault and live heatmap). Hooks and the limit log still get the loop counters.
+    procedure.yaml records vault_layout: 2 for runs written this way; runs without it use the old layout.
+    Analysis code that flips odd rows by hand must now skip that for vault_layout 2.
+2. plotting/_base.py
+    The live line plot restarts a trace when the outer index changes, not when the inner index is 0
+    (a backward snake row starts at its last position).
+3. vault.py (new)
+    Reader for orchid run directories (open_run -> Run). Reading the vault itself is done by zarro
+    (zarro.Vault / open_vault: axes, coordinates, readouts, written-mask for unfinished runs, monitor
+    runs); Run adds procedure.yaml, status, and snake handling (it aligns snake runs from older
+    versions on read). Needs zarro with the reader (0.2.1).
+4. pyproject.toml
+    Declare pyyaml and tabulate, which were imported but not listed.
+5. tests
+    Add test_vault.py and test_snake_scan.py.
+6. runner.py/pyproject.toml
+    zarro 0.2.0 merged core2.py into core.py: import StreamingWriter from the zarro package root
+    (needs a zarro that exports it). pyproject notes the requirement; pin a zarro tag once released.
+    The zarro IMAGEWISE chunk-shape fix makes PLANEWISE with trace/image readouts work on non-square grids.
+7. tests
+    test_bench: bench[virtual readout] computes the value (test was stale).
+    test_plotting_scenarios: import the private helpers from orchid.plotting._spec.
+8. controller.py/bench.py/runner.py/procedure.py
+    Readouts take trailing_dims (name, unit, values of each trailing axis of a trace or image) and
+    store them in the vault. readout.update(trailing_dims={"freq": values}) changes the values later
+    without registering again (values only; checked against the axis length; atomic). A layer axis
+    from a contains list is added automatically. Shown in the readout repr and in procedure.yaml
+    (name, unit, n, min, max); saved by Bench.save/load. Monitor runs pass ReadoutSpecs to
+    zarro's StreamingWriter, so they store units, contains and trailing_dims too (needs a zarro that accepts them).
+9. vault.py
+    Follow zarro's new reader API: axes is a dict keyed by variable name (Axis has values, unit,
+    length, dim); coords and coord_axis are gone; read() takes component=. Snake handling uses the
+    number of grid dimensions, not the number of axes (a MultiSweep axis has several variables).
+
+Changes made on 2026.11.15
+Version control
+
+1. pyproject.toml/.gitignore/__init__.py
+    The version now comes from git tags through setuptools-scm, the same way as in zarro: the static
+    version is replaced by dynamic = ["version"], setuptools-scm is a build requirement, the generated
+    src/orchid/_version.py is git-ignored, and orchid.__version__ is exported. Release by tagging
+    (git tag v0.1.3); a build between tags gets a version like 0.1.3.dev4+g<hash>.
+    After pulling this change run: pip install -e . --no-deps  (regenerates _version.py and the
+    installed metadata). A fresh clone needs the install before "import orchid" works.
+
+
+Changes made on 2026.11.27
+Data kept when a run ends early
+
+1. runner.py
+    Stop, an error in an instrument or hook, and Ctrl+C now save every measured point in every write
+    mode. Before, only POINTWISE did: SWEEPWISE dropped the row in progress, PLANEWISE the plane and
+    ALL the whole run (a run stopped after 7 of 12 points kept 7, 4, 0 and 0 points) while still
+    reporting "Data saved". The buffers now start as NaN, so points not measured yet are NaN, never
+    stray values. A buffer with no measured point is not written. If writing the partial data
+    fails, a warning is issued and the original exception still propagates.
+2. runner.py (monitor runs)
+    A failing hook or a cancelled run no longer loses the buffered samples or the metadata: the
+    samples are saved with status "error" or "interrupted" and the exception is re-raised.
+3. docs/procedure.py
+    The write mode descriptions say what is and is not lost; only a killed process loses buffered data.
+4. tests
+    Add test_runner_early_end.py (26 cases: Stop, error and Ctrl+C in all write modes, snake, 3D,
+    monitor). The stop case of test_endpoint_equivalence.py now expects the vault to equal the live view.
+
+Live viewer, in short (2026.11.28)
+
+What you get: call bench.serve() once, start `orchid-viewer`, and every run of that bench (sweeps and monitors) is
+followed in a separate window, now or later, from the same machine. Build your own plots in the left rail (line,
+heatmap, current trace, trace map, time series), pin slices of a 3D scan, press Stop (the run is saved as "stopped"),
+see progress and time left, the latest values and the measurement schema; for monitors, select the controller
+changes you made and compare the reading before and after. Layouts are remembered per procedure name.
+To upgrade: pip install -e . --no-deps once (creates the orchid-viewer command and installs websockets);
+python -m orchid.viewer works without it. Start with docs/orchid.md, "Step 8", and examples/live_viewer_scenarios.py.
+Behaviour changes outside the viewer: a monitor ended by stop_monitor() is now saved with status "stopped"
+(was "completed"); buffered write modes now save the partial row / plane / run when a run is stopped, fails or is
+interrupted; snake scans are stored aligned with their coordinates (vault_layout 2).
+Not verified yet: Windows (exclusive port binding, firewall prompt, token file permissions). Not supported yet:
+a viewer on another machine, browsing earlier runs, plotting image readouts.
+
+Live endpoint and viewer, step by step (bench.serve() and orchid-viewer work, with a plot builder, Stop and a rail)
+
+1. endpoint/protocol.py
+    The wire format: JSON text frames, and binary frames [header length][JSON header][array bytes];
+    message catalogue with required fields, strict JSON (non-finite floats tagged), array checks.
+2. endpoint/state.py
+    LiveRun: one run's schema and data on both ends (NaN-preallocated arrays and a written mask for
+    a sweep, growing arrays for a monitor), per-viewer cursors, snapshots, replay and sequence checks.
+3. endpoint/publisher.py
+    Publisher: the runner's plotter interface plus begin()/end(status); subscriptions per viewer;
+    request_stop(); never raises into the experiment (a failure is one warning, then it stays quiet).
+4. runner.py
+    A bench's publisher follows every run next to the user's plotter (_Fanout; without a publisher
+    the user's plotter is used exactly as before). The runner now tells plotters that have begin()/end()
+    when a run starts and how it ended (completed, stopped, error, interrupted), also when it fails
+    before the first point. arun/arun_monitor wrap the new _arun/_arun_monitor for that.
+5. bench.py/controller.py
+    Bench.serve(port=None, **options) / Bench.stop_serving(): the live endpoint (see 7);
+    schema_trailing_dims(warn=...) for quiet reads.
+6. tests
+    test_endpoint_protocol/state/equivalence/publisher: a real run through the runner reaches a
+    simulated viewer identical to the saved vault (all write modes, snake, 3D, monitor, Stop, error,
+    Ctrl+C, late and several viewers).
+7. endpoint/server.py, endpoint/client.py
+    bench.serve() starts a WebSocket server on 127.0.0.1 (port 8765, $ORCHID_PORT or port=...). The token
+    is created in ~/.orchid/token (or $ORCHID_HOME) and every connection must send it in its hello; web
+    pages (Origin header) are refused. A second serve() on the port fails with a clear message
+    (exclusive bind on Windows; unverified there). A slow or stuck viewer only delays itself; closing
+    works also at interpreter exit. LiveClient follows a bench: reconnects by itself, keeps the last run
+    while disconnected, resyncs on gaps, send_stop(). New dependency: websockets.
+8. tests/test_endpoint_network.py
+    Token and handshake, replay for late viewers, reconnect, several viewers, Stop from a viewer,
+    second serve(), slow and stuck viewers, shutdown, exit without stop_serving().
+9. viewer/ (model.py, figures.py, app.py, cli.py) and assets/viewer.css
+    orchid-viewer (or python -m orchid.viewer): a Dash page on http://127.0.0.1:8054 (--port) that connects
+    to the endpoint by itself, now or later, and follows runs. Header: run name, data folder, elapsed
+    (frozen at the end of a run or when the connection is lost), status; the 5 existing themes. Default
+    panels per run: a line (1 sweep axis) or a heatmap (2+ axes, the plane of the latest point) per scalar
+    readout, the current trace of a trace readout, a time series per scalar of a monitor (at most 6).
+    The last run stays on screen until the next one starts; a viewer started mid-run gets the whole run.
+    Needs `pip install -e . --no-deps` once to create the orchid-viewer command.
+10. runner.py
+    The first run of a process without bench.serve() prints a one-line hint about the live viewer.
+11. tests
+    test_viewer_model (summary, header texts, default panels, figures), test_viewer_app (the page through
+    Flask's test client), test_viewer_hint.
+12. viewer plot builder (viewer/builder.py, layout.py, state.py; model.py and figures.py extended)
+    "+ Add plot", Edit and Remove on every plot, a 1/2 column switch and Reset layout. Plot types: line,
+    heatmap, current trace, trace map (a trace readout against one sweep axis), time series (monitor) with a
+    window (all / 30 s / 1 min / 5 min / 30 min). One readout per plot; image readouts are not plottable yet.
+    Scans with 3+ axes: every axis a plot does not show has a "latest" checkbox (follows the newest point)
+    and a slider to pin it; the plot title says where the slice is.
+13. saved layouts
+    Every change is saved per procedure name in ~/.orchid/viewer/ (or $ORCHID_HOME/viewer/), also read by
+    a restarted viewer. A new run of that name opens it: plots that do not fit (readout or axis gone, wrong
+    kind of run) are left out with a note, pins outside an axis are dropped; if nothing fits, or the name
+    is new, the default plots are used. A layout with no plots stays empty. A damaged file is ignored,
+    a folder that cannot be written gives a notice instead of an error.
+14. tests
+    test_viewer_panels (validation, slices), test_viewer_figures, test_viewer_builder, test_viewer_layout
+    (store, state, versions), test_viewer_app extended (builder, remove, columns, sliders through Flask).
+15. examples/live_viewer_scenarios.py
+    Scenarios for trying the viewer: line, spectra, heatmap (snake), cube (3D, same name each run), parametric
+    (MultiSweep), images, monitor, events, long, error, big, and a playlist. Options --repeat, --wait,
+    --speed, --quick, --stop-after, --data-root, --port. `python examples/live_viewer_scenarios.py list`.
+    tests/test_examples.py runs every scenario against a served bench so they keep working.
+16. endpoint/server.py
+    Fix: closing the endpoint (stop_serving(), or a script that ends right after its run) now first sends every
+    viewer what it has not been told yet, for up to 2 s. Before, the viewer could miss the end of the run and
+    show it as still running. A viewer that does not read cannot hold the shutdown up.
+17. viewer: Stop, progress and the rail (viewer/rail.py; app.py, state.py, layout.py, figures.py extended)
+    A Stop button in the header: one click sends the stop to the experiment, shows "Stopping…" until the run
+    ends, then "✓ Stopped"; disabled when nothing runs or the connection is lost. Progress next to it and as a thin
+    bar: points done / total, percent and time left (from the run's own pace, or the procedure's estimate before
+    there is one) for a sweep; samples and elapsed of the duration for a monitor. The right-hand rail: where the
+    sweep is now (value and i/n per axis), the latest value of each scalar readout (choose which to show; saved per
+    procedure name), recent controller changes of a monitor, and the measurement schema: name, type, grid, start,
+    estimate, write mode, snake, tags, every axis (points, range, unit), every readout (kind, shape, unit,
+    channels, trailing axes) and the controllers in use. Monitor plots get a dotted marker, with a label, at
+    every controller change.
+18. runner.py
+    Fix: a monitor ended by stop_monitor() (or a viewer's Stop) is now saved with status "stopped", as the docs
+    already said; reaching its duration or stop_condition is still "completed". Before, both were "completed".
+19. tests
+    test_viewer_rail (progress, rows, schema, formatting, Stop button), event markers in test_viewer_figures,
+    hidden readouts and stop requests in test_viewer_layout, the new callbacks in test_viewer_app,
+    monitor statuses in test_runner_early_end.
+20. event view for monitor runs (viewer/events.py, events_ui.py, assets/viewer.js; figures.py, app.py extended)
+    From the design handoff. Every monitor plot has a strip above the reading with one marker per controller
+    change (diamond for a setpoint, triangle up/down for ON/OFF, one colour per controller, hover for details);
+    the old dotted line and label for every event is gone. The rail of a monitor run has two tabs, Info and
+    Events (Events is the default). Events: a log, newest first, filter All / Setpoints / Toggles, click to
+    select, Shift-click to select a range (in the filtered order), Esc, the Clear button or a click on empty
+    plot area to clear. Selected events get a guide line through every monitor plot and a label chip above the
+    top monitor plot (placed in rows by pixel width, at most three rows, "+N more selected" beyond that).
+    With two or more selected, a compare panel shows the reading at each event in time order and the change from
+    the one before: "Settled" (median shortly after the event, up to the next event; the default) or "At event".
+    Hovering a marker highlights its row and hovering a row shows the marker's tooltip. The log holds still while
+    the pointer is on it, so a new event does not move the row you are aiming at. Monitor plots follow
+    [now - window, now] on a fixed time axis (no zoom, no modebar) and mark the latest sample.
+21. event unit (endpoint/state.py, publisher.py)
+    Events carry the unit of their controller when it has one (optional field, backward compatible), so the log
+    reads "0.85 V". Selection is kept in the browser, not shared between tabs.
+22. fixes found while building it
+    The active state of the columns switch (and the new tabs and filters) did not show on Dash 4, whose radio
+    labels no longer wrap the input; Shift was read one click late because it was snapshotted by a callback
+    triggered by the click, now it is written to the page's store when the mouse is pressed.
+    examples: the events scenario now also sets Vsd, B and toggles an RF switch.
+23. tests
+    test_viewer_events (records, colours, selection, compare, chips), event strip tests in test_viewer_figures,
+    events/selection/tabs/pause in test_viewer_app, unit in test_endpoint_state and test_endpoint_publisher.
+24. viewer: left rail (app.py, rail.py, model.py, assets/viewer.css, viewer.js)
+    The bar above the plots is gone. A left rail holds what is on screen: the plot list (name and kind of every
+    plot, with Edit and remove), the "Add plot" button and, below the list, the add / edit form as a column, and a
+    Layout section (1 or 2 columns, Reset layout). Edit and remove on each plot's own header still work and open
+    the same form. The rail is open on windows from 1300 px wide and collapsed to a thin strip (a button that opens
+    it and a "+" that adds a plot) below that; the choice made with its « / » button is remembered in the browser,
+    and it opens by itself while a plot is being added or edited. Layout is now three columns: left rail, plots,
+    right rail (Info / Events).
+25. fix
+    A page for a sweep showed the empty Events panel in the right rail until something changed; the events panel now
+    starts with the right class instead of waiting for a callback to hide it.
+26. tests
+    left rail open / collapsed rule and plot summaries (test_viewer_rail, test_viewer_panels); the rail, its toggle,
+    plot list, list buttons and the first-page layout in test_viewer_app.
+27. docs, README, examples
+    docs/orchid.md: Step 8 (the viewer: tour, plot builder, events, options, limits, troubleshooting), live viewer
+    recipes, Bench.serve / stop_serving, the orchid-viewer command, LiveClient, and the architecture of the endpoint.
+    README: a Live viewer section. examples/README.md lists every example; examples/example_1d_sweep.py was
+    written against an API that no longer exists and is rewritten (it runs again).
+28. tests
+    test_docs: the snippets marked "# doc-test" in the docs are executed, the options, defaults, themes and
+    environment variables the docs state are checked against the real command, every link of the new sections
+    resolves, and the examples table matches the files and scenarios.
+
+Changes made on 2026.11.29
+TrailingDim replaces contains and dict trailing_dims (follows zarro's change; breaking)
+
+What changes for you: a readout's trailing axes are a list of TrailingDim objects, one per trailing axis, in order,
+and contains= is gone. Layers are a dimension named "component" with labels as values, and per-layer units are its
+data_units. The readout's unit is one string.
+    contains=["X", "Y"]                       ->  trailing_dims=[TrailingDim("component", values=["X", "Y"])]
+    contains=[...], trailing_dims=[{freq}]    ->  trailing_dims=[TrailingDim("component", values=[...]),
+                                                                  TrailingDim("freq", unit="Hz", values=freqs)]
+    {"name": "freq", "unit": "Hz", ...}       ->  TrailingDim("freq", unit="Hz", values=freqs)
+    unit=["Hz", "dB", "deg"]                  ->  TrailingDim("component", values=[...], data_units=["Hz", "dB", "deg"])
+    contains="a description"                  ->  nothing
+The old forms raise TypeError with the line to write. from orchid import TrailingDim (the same class as zarro's).
+Needs the zarro with TrailingDim (newer than 0.2.4).
+
+1. controller.py
+    _TrailingDims holds TrailingDim objects (copied at registration), validated at add_readout with zarro's own
+    ReadoutSpecs rules (sizes, data_units, distinct names, not more dims than axes; fewer describe the first axes).
+    The layer-axis special case is gone: every axis is listed. Layers may be on any trailing axis. update() takes
+    labels for a layer dimension too. repr and procedure.yaml show layers (labels, data_units) as well as axes.
+    contains removed from PhysicalReadout and VirtualReadout.
+2. bench.py
+    add_readout / add_virtual_readout: trailing_dims=list[TrailingDim], unit=str; contains=, dicts and list units
+    raise TypeError with the replacement. save() writes {name, unit, data_units, values} per dimension and no contains.
+    load() translates files saved before (contains list -> "component" dimension, list unit and "units" ->
+    data_units, a contains string is dropped) and prints which readouts it translated.
+3. runner.py
+    _readout_specs passes the TrailingDim list to zarro (without this every run failed with the new zarro).
+4. endpoint/
+    Protocol version 2: a readout's trailing dims carry data_units (was units) and readouts have no contains.
+    A viewer that meets an endpoint of another orchid version now says so and stops retrying.
+5. viewer/rail.py, plotting/_spec.py
+    The schema shows layers with their units ("2 pts · mag (dB), phase (deg)"). PlotSpec y_col / z_col names are
+    looked up in the "component" dimension, which must be the first trailing axis for this plotter.
+6. docs, examples
+    docs/orchid.md: readouts, trailing dimensions (TrailingDim arguments), "Migrating from contains", the readout
+    reference and y_col / z_col. examples/live_viewer_scenarios.py and demo_plot_scenarios.py use TrailingDim.
+7. tests
+    test_trailing_dims rewritten (TypeErrors with replacements, layers anywhere, data_units in the vault and
+    to_xarray, fewer dims than axes, label updates, save/load and old-file translation); endpoint tests check
+    data_units on the wire and the version mismatch; plotting mocks describe layers with TrailingDim.
+8. viewer: image readouts and layers are plotted
+    model.py: a readout's layer dimension (the TrailingDim with labels, at any position) is found by layer_axis();
+    PanelSpec gains layer (one label: an image becomes a trace, a trace a number) and index_axes ("x", "y": drawn
+    against the index instead of the coordinates). New plot types "image" (Current image: the whole 2-D value) and,
+    for monitors, "time_map" (a trace against time); monitors also take "trace" (the latest sample) and "image".
+    Validation says why ("choose a layer", "has no layers", "takes no layer", "has no y axis ..."). Titles carry the
+    layer and its data_unit ("vna · mag (dB)"). Default plots: a layered trace one line/heatmap/time series per
+    layer, a plain trace its current trace (monitors too), a layered image the trace of its first layer, any other
+    image its current image. kinds_for offers only the types that have a readout to show.
+    figures.py: layers sliced at any trailing position, index on every axis with coordinates, the current image
+    (labels as rows), the monitor's latest trace, the time map (window; thinned to 1000 rows, latest kept).
+    events.py: the compare panel reads the top monitor plot's layer.
+    builder.py, app.py: a Layer dropdown (labels with units) when the plot shows one layer; "Plot against index"
+    checkboxes (x axis, y axis); draft_args returns (kind, readout, axes, window, layer, index_axes).
+    state.py add/update and layout.py store layer and index_axes (damaged entries are skipped).
+    examples: `images` shows the VNA layer and a lock-in's X/Y (new readout lockin); new scenario `camera` (a 2-D
+    frame with x/y in um, readout camera); `monitor` adds vna, `events` adds spectrum; `layers` now compares the
+    layer plotted directly with the virtual trace. docs/orchid.md: plot types, Layers, Plot against index,
+    troubleshooting and the plot type reference. tests: test_viewer_layers.py (new), test_viewer_image_layers.py
+    (end to end against a real bench), opening plots of the scenarios in test_examples.py, old expectations updated.
+
+
+Changes made on 2026.11.30
+Live viewer: one plot form, line or heatmap (replaces the seven plot types of 2026.11.29, item 8)
+
+What changes for you: Add plot asks, from the top, for the plot type (Line or Heatmap), the readout, its component
+(only for a readout with a "component" trailing dimension), the x axis and, for a heatmap, the y axis (each with an
+"index" toggle), and the time window when time is on an axis. x and y can be any controller swept, any of the
+readout's own dimensions (freq, a camera's x and y), or time in a monitor; every other dimension gets a slider.
+    Current trace       ->  Line, x = freq
+    Trace map           ->  Heatmap, x = freq, y = Vgt
+    Current image       ->  Heatmap, x = the frame's x, y = its y
+    Time series         ->  Line, x = time
+    Time map            ->  Heatmap, x = freq, y = time
+    (new)               ->  Line, x = Vgt, freq on a slider; Heatmap, x = Vgt, y = Vsd, freq on a slider
+Layouts saved before are translated when loaded.
+
+1. viewer/model.py
+    PanelSpec(id, kind, title, readout, x, y, component, index_axes, slices, window); kind is line | heatmap; x, y and
+    slice keys are dimension ids (axis:<controller>, dim:<name> or dim:#<position>, time). Dim describes a dimension
+    (id, name, unit, values, size, source, position); dims_for() lists the choices for a readout, own_dims() a
+    readout's own dimensions without its component, component_dim() finds the dimension named "component" (by name,
+    anywhere; other label dimensions are ordinary axes). slider_dims() / slice_notes(): every dimension not shown is a
+    slider; sweep axes and time follow the latest point unless pinned, a readout's own dimension starts at index 0.
+    plot_data() cuts one slice out of any readout (component picked, sliders indexed, rows on y), replacing the
+    per-type extraction. default_xy() / default_panels() as before in substance. legacy_panel() / resolve_own()
+    translate the earlier plot types.
+2. viewer/figures.py
+    Two builders, line and heatmap, on plot_data(); a line against time keeps the events strip; time on a heatmap
+    axis follows the window and is thinned to 1000 samples (first and latest kept, either axis).
+3. viewer/builder.py, app.py, assets/viewer.css
+    Form fields kind (a Line | Heatmap switch), readout, component, x, y with "index" checkboxes, window. A new readout
+    starts from its own default axes; choosing for x what y shows swaps them. draft_args() returns keyword arguments.
+    Sliders for a readout's own dimension have no "latest"; a monitor's time slider gets its range when pinned.
+    The events compare panel reads what the top line-against-time plot shows (component or slice).
+4. viewer/state.py, layout.py
+    add/update(kind, readout, x, y, component=, index_axes=, window=); set_slice takes dimension ids. Layout format
+    version 2 (x, y, component); version 1 entries (axes, layer, old kinds) are translated, own dimensions filled in
+    when the run is known.
+5. viewer/events.py
+    compare_rows(..., values=None): the reading per sample can be passed in (was layer=).
+6. examples
+    New scenario vna_scan in live_viewer_scenarios.py: a 2D scan (Vsd x Vgt) of a VNA readout s21, a (2, 801) image
+    (mag, phase) over 4-8 GHz. Scenario texts and examples/README.md use the new form.
+7. docs/orchid.md
+    Building your own plots (the form, what can go on x and y, a table of slices for a VNA scan, components, index,
+    sliders), troubleshooting, the plot type reference (PanelSpec, dimension ids, layout format).
+8. tests
+    test_viewer_panels.py and test_viewer_builder.py rewritten; test_viewer_components.py replaces
+    test_viewer_layers.py; figure, layout, app, model, end-to-end and example tests use the new fields;
+    test_examples.py checks the vna_scan data and a phase heatmap at a pinned Vsd.
+9. viewer: stacked axes (model.py, figures.py, builder.py, app.py)
+    X or Y can be two sweep axes joined into one, "Vsd ▸ Vgt" (id stack:Vsd,Vgt): len(Vsd) * len(Vgt) points, the
+    outer axis in blocks. Every ordered pair of sweep axes that do not move together is offered; both leave the
+    sliders; the index toggle does not apply. Dim.parts / Dim.groups (a dimension can cover two groups; "move
+    together" checks use the overlap), stacked_dims(); plot_data() orders the kept axes rows first and reshapes, so
+    a stacked axis is one reshape. The figure labels each point "#42 · Vsd = -4.5 mV · Vgt = 0.1 V" (a category
+    axis, shown on hover), ticks the start of each block with the outer value (at most 20) and draws separators
+    (up to 60 blocks). Heatmaps keep within 250 000 cells by averaging neighbouring points of the axis that is not
+    stacked or time; the title says "freq binned ×3". tests/test_viewer_stacked.py; docs (Stacked axes, the VNA
+    table, dimension ids, troubleshooting), the vna_scan scenario text.
+10. viewer: colours of a heatmap (model.py, figures.py, builder.py, app.py, layout.py, state.py)
+    A "Colours" field for heatmaps: Theme (the theme's own scale, the default) or one of COLORMAPS (Viridis,
+    Cividis, Inferno, Magma, Plasma, Greys, RdBu, Balance, Twilight), with "reverse" and "centre on 0" (zmid = 0:
+    a symmetric range, zero at the middle colour). PanelSpec.colormap / reverse / centre, validated (known maps,
+    heatmaps only), shown in the plot list ("RdBu centred"), saved in layouts (an unknown map falls back to the
+    theme's scale). tests/test_viewer_colours.py; docs (Colours, the plot type reference).
+11. bench.py: remove_instrument works when the bench has virtual controllers (it read .instrument on every
+    controller and raised AttributeError); it removes the controllers that use the instrument, as documented.
+    tests/test_bench_remove.py.
+12. docs/orchid.md checked against the code and corrected:
+    install (qcodes and pymeasure are regular dependencies, no extras; full dependency list); table of contents
+    (PhysicalReadout / VirtualReadout, no EventLineConfig; the Step 3 "Saving the bench" and Step 7 "Plotting
+    against time" headings renamed so the cookbook links reach the cookbook); snapshot, proc.summary() and bench.yaml
+    samples regenerated from the code; add_instrument / add_controller / add_readout return None; virtual
+    controllers read back their last setpoint; RAISE limits raise before clamping; limit log indices; virtual readout
+    order and the setup= exemption; EventLineConfig and event_line removed (no longer in the code); ExperimentRunner
+    without return_path; open_browser defaults to False (examples say where the address is printed);
+    DashPlotter.load port 8052; PlotSpec y_col, update_every=None and the auto-detection rule; missing parameters
+    (Procedure.readout_time, VirtualReadout.setup, ControlPanel.read_only, GateArray.ramp start=,
+    add_controller_binding limits=); control panel step chips and VIRTUAL / NO RDBACK badges; viewer events strip,
+    guides and chips on lines against time, the Settled rule (second half, at most 5 s), label sliders, components.
+13. follow zarro a1e18d1 (NaN fill for float readouts, xarray dimension names): orchid writes as before.
+    tests/test_runner_early_end.py and test_snake_scan.py expect NaN at unwritten points (the older-run test
+    recreates its array with the 0.0 fill older vaults have); vault.Run.read docstring; pyproject's zarro note;
+    docs/orchid.md (Data Backend: points not written yet, opening a run with plain xarray, the dimension names, and
+    the warning about zarro.upgrade_vault on old snake runs).
+14. runner.py: ExperimentRunner.record(bench, *readouts, values=None, name="record", tags=(), meta=None)
+    Saves one reading without a sweep (replaces writing with ZarrWriter.dump by hand): reads the named readouts now
+    and/or saves values given as {readout: value} (shape-checked against the readout), as a one-point run with no
+    sweep axes through the normal run path: numbered folder, vault with the readouts' units and trailing dims,
+    procedure.yaml with kind: record, metadata.yaml with the bench metadata, a controllers snapshot (value and unit
+    of every controller; null when unreadable) and meta (its keys win). Virtual readouts are computed from given
+    values. One line of output, no progress bar.
+    procedure.py: total_points is 1 for a procedure without sweeps (was 0).
+    endpoint/state.py: a sweep without axes is a single point (shape ()), so a serving bench streams records;
+    viewer: such a run plots readouts with their own dimension, a number gets no default plot, the schema says
+    "1 point (no sweep)". tests/test_record.py; docs (Step 5 "Recording a single reading", ExperimentRunner table).
+15. viewer: cheaper refreshes while a run goes (figures.py, model.py, app.py, endpoint/state.py)
+    Figures are built as plain dicts with the same go.Figure calls (_Figure: update_layout / update_xaxes /
+    update_yaxes / add_scatter / add_heatmap / add_shape / add_annotation / to_dict; numeric arrays as Plotly typed
+    arrays, the default template and the theme layout cached), which skips Plotly's per-property validation: 0.1-0.9
+    ms per figure instead of ~15 ms (the stacked VNA heatmap 5 ms instead of 36 ms), output identical (checked on 24
+    cases in two themes; a test compares _Figure with go.Figure). A panel is redrawn only when model.data_key() changes
+    (its slider positions, LiveRun.last_write() of the grid region it shows or a monitor's sample count, events for a
+    line against time, the run's end status); the page (run, structure, theme, slider pins, selection, width) still
+    redraws everything. app.refresh_plan() decides; figures larger than BIG_FIGURE_BYTES (2 MB, from
+    figures.payload_estimate) wait BIG_FIGURE_INTERVAL (2 s) between redraws while the run goes. The browser keeps the
+    keys in lp-seen, so every tab is correct on its own. tests/test_viewer_refresh.py; docs (Refreshing).
+16. viewer: interface polish across the five themes (assets/viewer.css, liveplot.css, viewer/app.py, rail.py,
+    plotting/_themes.py)
+    Hit areas: Edit / remove buttons and the rail toggle get 40 px tall targets (::after), 8 px gaps so neighbours
+    never overlap, taller plot-list rows, a padded "latest" label. The Running pulse stops under
+    prefers-reduced-motion. Plots use the theme's font (a "font" entry per theme: Inter for modern and console).
+    Plot numbers (ticks, slider titles) use tabular figures. In the left rail the plot form is a flat section (no card
+    inside the card: no nested corners or doubled border). Multi-line notes use text-wrap: pretty; the notice has a
+    tinted background instead of a side stripe. Buttons and segments scale to 0.96 on press; the filled button's hover
+    darkens its colour (transitioned) instead of a 5 % brightness filter. The progress bar moves by transform: scaleX
+    (no layout on each poll). Glyph buttons (✕, « », ⏹, ＋, ✓) are SVG mask icons coloured by currentColor, with
+    aria-labels; stop_button() returns plain labels ("Stop", "Stopping…", "Stopped") and the page adds the icon.
+17. viewer: app-screen rules borrowed from the hallmark skill (state.py, app.py, figures.py, assets/*.css)
+    Undo: removing a plot keeps it for ViewerState.UNDO_SECONDS (8 s); a toast ("Removed <title>", role=status)
+    offers Undo, which puts it back at its position (a new id if its id was taken meanwhile); a new run or a reset
+    forgets it. Plot states: a plot with no data says "Waiting for the first point" / "Waiting for the first sample"
+    / "Not measured yet at this slice"; a plot that cannot show the run adds "Edit the plot, or remove it."; a figure
+    that raises is drawn as "Could not draw this plot: ..." (logged) and the other plots keep updating
+    (figures.failed_figure). Keyboard: the segmented radios are visually hidden instead of display:none, so Tab and the
+    arrow keys reach them; one themed :focus-visible ring on every focusable control, on the option of a focused
+    radio. Touch screens (pointer: coarse) get 44 px targets on the small buttons. tests/test_viewer_care.py; docs.
+18. viewer: earlier runs in memory (endpoint/client.py, endpoint/state.py, viewer/state.py, viewer/app.py,
+    viewer/cli.py, assets/viewer.css)
+    LiveClient(keep_runs=N): the run before the current one stays as client.previous (replaced when the next run
+    starts; caught on the connection thread, so a runner.record between two polls is not missed), and up to N runs
+    chosen with keep() stay in client.kept until release() / clear(); a full list refuses keep() instead of dropping
+    anything. A run_started resent after a reconnect replaces the same run instead of counting twice.
+    LiveRun.nbytes. ViewerState keeps panels per procedure name (views): an earlier run of the same name shares the
+    live run's panels and saved layout, another name loads its own; editing methods take run=. release_runs() /
+    undo_release() with the same 8 s undo as removing a plot; afterwards the runs are forgotten so their memory is
+    freed (tested with weakref). The page: the left rail is two cards, Runs (hidden without earlier runs) and Plots (plot
+    list, form, layout; "for '<name>'" in its title). Runs has three sections (empty ones left out): Live (the run going now, pulsing dot;
+    gone when nothing runs), Recent (finished, not kept: the latest and the one before it) and Kept. Keep on a recent
+    run moves it to Kept; Keep on the live run shows "✓ Kept" and it stays in Live until it ends, then goes straight
+    to Kept; a kept row has × (with Undo). Clear all sits centred under the kept runs; the footer reads "1 of 5 kept"
+    and "<size> total". Clicking the Live row follows the live run; any other row stays on that run, even the latest
+    once a newer run starts. Per row the name, start time and status, and at its end the action over the memory the
+    run takes, in a 2 x 2 grid (name | action, time · status | size) so the second lines share a baseline; the name
+    button stretches over the row. The shown run is tinted and bold; its corners are concentric with the small
+    button's (its radius + the 6 px between them; square themes stay square). Small buttons everywhere in the viewer
+    (Edit, ×, Keep, Undo, Back to live) take half the theme's radius. No dividers between rows. The rail toggle is a
+    borderless icon in the first card's title row. The list is rebuilt only when what it shows changes, not while the live run grows; each tab's choice in the lp-view store, read by every callback as
+    its last State (app._viewed; a run no longer in memory falls back to live and says so); a line under the header
+    "Viewing an earlier run ... · Back to live" / "A new run started ... · Show it"; Stop hidden for earlier runs.
+    orchid-viewer --keep-runs N (default 5, 0 = off). tests/test_viewer_runs.py; docs (Earlier runs, options,
+    LiveClient).
+19. viewer: the right rail folds like the left one; the Appearance menu closes by itself (viewer/rail.py, app.py,
+    assets/viewer.css, viewer.js)
+    rail.right_rail_open(preference, width): the user's choice ("open" / "collapsed", kept in the browser as
+    lp-right-pref), else open from RIGHT_RAIL_MIN_WIDTH (1000 px). The toggle (» folds it right, « brings it back)
+    sits in the rail's first title row as a borderless icon; collapsed, the rail is a 44 px strip with only the toggle
+    and the plots take the room. The state is a class on the body (lp-right-collapsed), since the rail's own class
+    belongs to refresh_structure. The Appearance menu (a <details>) now closes when a press or the keyboard focus lands
+    outside it, and on Esc (focus back on its summary; Esc then no longer also clears the event selection).
+    tests/test_viewer_app.py, test_viewer_rail.py; docs (tour).
+20. viewer: steadier header motion (viewer/model.py, rail.py, app.py, assets/viewer.js, viewer.css)
+    The elapsed clock is counted in the browser: refresh_header sends {start, end, now} as the span's data-clock
+    (model.elapsed_clock; end is the run's end, or the last update while disconnected; now corrects a browser clock
+    that differs), and viewer.js shows the time since start, moving on just after each whole second instead of at
+    whichever poll comes next (visible ticks were 0.5 to 1.5 s apart). The progress bar's transition is linear over
+    one poll (0.5 s) instead of a 0.4 s ease-out, so it glides instead of rushing and stopping; when it would go back
+    (a new run) it jumps; no transition with prefers-reduced-motion. Time left: the run's own pace is used from 3
+    points and 3 seconds on (rail.PACE_MIN_POINTS / PACE_MIN_SECONDS; was 2 points), the procedure's estimate before
+    that, and above a minute it is shown to 5 s. tests/test_viewer_model.py, test_viewer_rail.py; docs (Header).
+21. viewer: rail readings that do not move sideways (viewer/rail.py, app.py, assets/viewer.css)
+    The Now and Readouts values were right-aligned text whose length changed (trailing zeros dropped by .4g, a sign
+    appearing, mV <-> V, 1.235e+04, 5/41 -> 12/41), so the digits jumped sideways. rail.Reading(number, unit, count)
+    and format_reading(): a sign slot, four significant digits with trailing zeros, padded to the range's width; the
+    unit (with an SI prefix; "nA" is re-prefixed like "A") in its own 3ch column, the count padded to the total's
+    width; the digits are padded with figure spaces (U+2007, as wide as a digit) and the sign gets its own 1ch slot,
+    because the theme "mono" fonts are not all monospaced (orchid's is Helvetica Neue with tabular digits, where a
+    space is half a digit wide); the page renders sign, number, unit and count as spans in an inline-flex. Readout units follow
+    the value with hysteresis (next_range: up at once, down only below SWITCH_DOWN = 0.1 of the range; 0.95 was tried first and a scan whose current wandered between 0.4 and 1.1 nA still flipped pA <-> nA), remembered
+    per run and readout in a WeakKeyDictionary (freed with the run). Sweep axes are formatted once for the whole axis
+    (_axis_reading: the largest value picks the unit, the fewest decimals that show every setpoint exactly, a sign
+    slot only if the axis has negative values). format_value is unchanged for the other places (plots, events,
+    schema). tests/test_viewer_rail.py (TestReadings, TestPosition); docs (Readings that stay still).
+22. viewer: readings in a group line up (viewer/app.py, assets/viewer.css)
+    Each reading kept its own width, but rows were right-aligned one by one, so a row with a longer count (12/101 vs
+    7/41) or unit sat further left. A group of readings (Now, Readouts) is now one CSS grid, name | sign | number |
+    unit | count, its rows sharing the columns through subgrid (the reading's spans are grid items via display:
+    contents, always four of them, empty when there is no sign or count); a dash before the first point spans the
+    value columns. tests/test_viewer_app.py.
+23. viewer: the right rail is three cards, like the left rail (viewer/app.py, events_ui.py, rail.py,
+    assets/viewer.css, viewer.js)
+    Now (always open: Controllers, a sweep's axes; Readouts, with Choose opening the readout checklist inside the
+    card), Schema (folded at first) and Events (monitors only, open at first, taking the rail's remaining height with
+    its list scrolling). The Info | Events tab switch is gone (lp-rail-tab, _rail_views, _default_tab), and so are
+    the Recent events in the rail (the Events card has the full log; rail.recent_events removed) and the old
+    "Measurement" / "Choose readouts shown" disclosures. A card folds from its whole title row (a button with a
+    chevron, aria-expanded); viewer.js sets data-folded on the card and remembers it per card in localStorage
+    (orchid.card.<key>). events_ui.events_panel became events_card (the count moved to the card's title row).
+    Open, the rail is a transparent column of cards (vitsoe: borderless cards with hairlines between them); folded it
+    is the 44 px strip as before. tests/test_viewer_app.py; docs (tour, Events card).
+24. viewer: the edit form stays open after Apply; the Plots card folds (viewer/app.py, builder.py,
+    assets/viewer.css, viewer.js)
+    Apply on an edited plot updates it and returns the plot's own draft marked applied (the button reads "✓ Applied",
+    the other one "Close" since every change is applied at once), so the next change needs no new Edit; a field
+    change drops the mark (builder.change_field), and a rebuilt form re-sending the same values changes nothing.
+    Add still closes the form. The Plots card has the same fold title row as Schema and Events (data-card="plots",
+    remembered per browser); opening the form (Add plot, Edit) unfolds it, without changing the remembered choice.
+    tests/test_viewer_app.py; docs (Building your own plots).
+25. viewer: no banners above the plots (viewer/app.py, assets/viewer.css, viewer.js)
+    The connection notice and the "Viewing an earlier run" line were inserted between the header and the plots, so
+    the plots and both rails jumped down and up as they came and went. Each message now lives where its subject is:
+    an earlier run gets a tag after the run's name in the header ("earlier run · 10:41") and Back to live (or "New
+    run: <name>") in Stop's place (app._view_state); the connection's why-and-what-to-do is a panel under the
+    header's status (a <details>, closed by an outside click or Esc like Appearance; an ⓘ shows when there is
+    something to read; otherwise it says where it connects); saved plots left out and a layout that could not be
+    saved are notes at the top of the Plots card; a chosen run that was let go sends the tab back to live with a
+    short message at the bottom (lp-flash, FLASH_SECONDS = 6, per tab). lp-notice-slot, lp-view-notice and the
+    .lp-notice styles are gone. tests/test_viewer_runs.py, test_viewer_app.py; docs.
+26. viewer: the redesign of docs/orchid-viewer-redesign.md (viewer/app.py, arrangements.py, model.py, figures.py,
+    rail.py, layout.py, state.py, endpoint/state.py, plotting/_themes.py, assets/liveplot.css, viewer.css, viewer.js)
+    Page: the right column is gone; the centre is a Now strip, a toolbar and the plot grid; Run info (the old
+    Schema, folded, with a one-line summary) and Events (monitors) moved into the sidebar. Layout picker
+    (arrangements.py): nine layouts on one 6-column grid (LAYOUTS, ORDER, DEFAULT = "main2r"), Alt+1…9, slots
+    sized to the window (--ov-avail from viewer.js), a main slot taking the first heatmap, extras two to a row below
+    "N more below", "+ Add plot" in empty slots; switching moves the cards only (place_cards). The layout is saved
+    with the plots (Layout.arrangement, JSON key "layout"; the old "columns" is dropped, an unknown value falls
+    back to the default), ViewerState.set_layout / layout_for; set_columns, COLUMN_CHOICES and lp-columns removed.
+    Titles: model.plot_title / plot_titles (S map, Line cut, S vs time, Vgt sweeps; made unique with the readout,
+    then a number); the slice notes are the card's subtitle (figure_and_note, _Figure.notes) instead of a Plotly
+    title; every figure has the same margins. Cards: a ⋯ menu with Edit…, Duplicate (ViewerState.duplicate) and
+    Remove (asks first while the run is going: lp-confirm-remove, remove_confirmed); the plot list's rows scroll to
+    their card (data-target) and lost Edit/✕. Line cut: a slider bar per free dimension with the value it selects
+    (cut_value), "Follow latest row" / "Follow latest sample", a range up to the last measured row (cut_max); the
+    page tells its own slider moves from the user's (lp-pushed); a dot on the newest point. A line along a stacked
+    axis is one trace per outer value on the theme's sweep_colorscale (by its place on the whole axis), the live row
+    in the accent colour, and a gradient legend in the header (sweep_legend). Now strip: controllers with a
+    forward/reverse chip in snake scans (rail.scan_direction), readouts, a sparkline of the last 40 readings in
+    measurement order (LiveRun.recent), "updated N s ago · R pts/s" or "no new data for N s" in --warn
+    (rail.activity_text, STALL_FACTOR = 5, STALL_MIN = 3 s). Header: "Stop run…" asks first (lp-confirm-stop,
+    stop_confirmed) and is drawn in --danger, never the accent; the status is a pill; progress reads "123 / 400 pts"
+    (no %). Runs: total memory in the title, the retention rule as a sentence at the bottom. Zoom: Dash re-plots
+    with the zoomed layout, which makes Plotly forget the zoom on the next update, so viewer.js keeps each plot's
+    ranges (lp-zoom, keyed by uirevision) and the server puts them back (app.with_zoom). Contrast: --ink-faint and
+    the plot themes' ink_faint raised to at least 4.5:1 on their backgrounds in all five themes (DashPlotter, which
+    shares liveplot.css, too); --accent-ink for accent text where the accent itself is too light (t1000). The real
+    minus sign (U+2212) in readings, slider values and slice notes (figures.num, rail). Cards are built in their
+    places (_panel_divs, _grid_style), so no graph is drawn at a wrong size on the first page; Dash 4's number box
+    next to a slider is off (allow_direct_input=False; it showed the row index). Removed: the right rail and
+    its toggle (RIGHT_RAIL_MIN_WIDTH, right_rail_open), the readings grid. tests/test_viewer_redesign.py (new) and
+    the viewer tests; docs (tour, Building your own plots, Earlier runs).
+27. viewer: plot cards styled after docs/redesign (mockup.html, orchid-redesign.css) (viewer/app.py, figures.py,
+    plotting/_themes.py, assets/viewer.css, viewer.js)
+    Markup only, no callback or data change: a card is section.ov-card.ov-plot > .ov-plot-head (.ov-plot-titles with
+    h3.ov-plot-title and .ov-plot-sub, the chip slot, the ⋯ menu as .ov-iconbtn), .ov-controlbar (one .ov-control row
+    per slider: name, slider, .ov-num value, .ov-check Follow latest row), .ov-figure around the dcc.Graph; a heatmap's
+    .ov-chip and a sweep plot's .ov-sweep-legend go into the same chip slot (display: contents, so the legend wraps
+    onto its own row under the head); .ov-slot-empty and .ov-overflow-divider are dashed. The old .lp-panel / .lp-cut /
+    .lp-legend card rules are gone from viewer.css (liveplot.css keeps .lp-panel for DashPlotter). New theme roles
+    mixed from each theme's colours: --ink-2, --chip-soft, --dash, --axis, --card-radius (10 px on orchid and modern;
+    t1000, vitsoe and console keep their square --radius); console's --chip and --chip-soft are stronger so they stand
+    off the dark card. The per-theme overrides now use #lp-root.theme-*, as plain .theme-* lost to #lp-root. Figures:
+    plotly_template gives transparent backgrounds, the hairline grid, an --axis line (axis_color), no tick marks or
+    zero line, 11 px tick labels in the theme's mono (new "mono" theme key, = --mono) and 11 px muted axis titles;
+    MARGIN is l=48 r=10 t=18 b=40 on every card (the monitor plot's sides too); colour bars are 12 px without outline
+    or ticks. With plots beyond the layout's slots, the slots leave 120 px (--ov-more, --ov-peek) so the "more
+    below" line and the next cards show. tests: theme/template checks in test_viewer_model.py, class names.
+28. viewer: sidebar cards styled after docs/redesign (viewer/app.py, assets/viewer.css, viewer.js)
+    Runs, Plots, Run info and Events are .ov-card sections with an .ov-card-head (h2.ov-card-title 13 px semibold, a
+    note or button on the right, no rule under it). Runs: each run is an .ov-run-item block (dot, name, "Keep run";
+    then one mono line "time · status · size"), the shown run tinted with --accent-tint; section labels, the rule
+    and notes are .ov-label / .ov-note. Plots no longer folds (unfoldForForm gone); Add plot is a 30 px outlined
+    button; the list rows (.ov-plotlist-item) have a hairline above, a 28 px glyph (a colour-map square, a trace, three
+    waves in the sweep ramp), the name 13 px and what it is 11 px muted. Run info is a <details> with the title, the
+    mono summary and a chevron that turns up when open; its schema rows are .ov-kv. The « button that folds the
+    sidebar has its own row above the cards (.ov-sidebar-bar). --sweep-3 is defined for every theme, and console's
+    --sweep-0…3 now match its plot ramp. Vitsoe keeps borderless sections with hairlines between them. Tests updated.
+29. viewer: a simpler Runs card; an unkept run is let go when the next one starts (endpoint/client.py, viewer/app.py,
+    assets/viewer.css)
+    Recent is gone, and so is LiveClient.previous (the run before the current one, which stayed until the second newer
+    run started). A finished run stays as the current run, labelled Latest instead of Live, until the next run starts;
+    then it is let go unless it was kept. Keep on a finished run moves it to Kept, as before. The note at the bottom is
+    only "N of M runs kept.", centred under Clear all; the button reads Keep (30 px tall). Trade-off: a run that ends
+    and is followed by the next one between two polls of the page (a quick runner.record) can no longer be looked
+    at. tests/test_viewer_runs.py; docs (Earlier runs, What the viewer remembers, LiveClient).
+30. viewer: plots stay inside their cards (viewer/app.py, assets/viewer.css, viewer.js)
+    With several sliders in a small slot (a 3-D run in Main + 2 right, Main + 3 right, 3 × 2, 3 columns) a card
+    needed ~450 px for 331 px: the head (a subtitle on two lines), the slider bar (each row wrapped "Follow latest
+    row" onto its own line: 66 px a slider) and the figure's 140 px minimum; the card did not clip, so the plot hung
+    into the slot below. Now a slider is one line that never wraps (name, slider, value, a "Latest" checkbox whose
+    tooltip says what it does; 28 px), the subtitle is one line with "…" (the whole text as a tooltip, viewer.js), and
+    the card clips: the slider bar scrolls first when there is no room, then the figure shrinks to 96 px. The slider
+    rows share their columns (a subgrid), so the sliders line up; the head never wraps (the titles give way, a long
+    chip is cut with "…"), so the ⋯ button stays on the title's row in a narrow card.
+    tests/test_viewer_app.py; docs (Sliders and "Latest").
+31. viewer: a plot's ⋯ menu moved to its row in the Plots list; no colour-map chip on heatmap cards (viewer/app.py,
+    assets/viewer.css, viewer.js)
+    A card is now its title, subtitle, a sweep plot's legend, the slider bar and the plot. The ⋯ menu (Edit…,
+    Duplicate, Remove; same ids, so the callbacks are unchanged) sits at the end of the plot's row in the Plots list,
+    next to the form it opens; the row is a .ov-plotlist-row holding the row's button and the menu. It opens upward
+    when there is no room below in the sidebar (viewer.js placeMenu, .lp-menu-up). The card's title is a button
+    that finds its row: the sidebar opens if it was folded, the row scrolls into view and is tinted for a moment
+    (viewer.js showInList). The heatmap's colour-map chip is gone (_panel_chip only returns a sweep legend): the
+    colour bar shows the scale, and the list's row names the map. tests/test_viewer_app.py; docs.
+32. viewer: Remove no longer asks while a run is going (viewer/app.py)
+    The browser's confirm dialog froze the page, so the live plots stopped updating until it was answered; the Undo
+    toast already covers a mistake. Remove is immediate; lp-confirm-remove, lp-remove-pending and remove_confirmed
+    are gone, and edit_layout has its two outputs again. Stop run… still asks. tests/test_viewer_app.py; docs.
+33. viewer: the sidebar is always open (viewer/app.py, rail.py, assets/viewer.css, viewer.js)
+    The « / » button, the 44 px strip it folded the sidebar to (with its small + to add a plot) and the rule that
+    folded it below 1300 px are gone: lp-left-toggle, lp-add-mini, lp-left-pref, lp-win-width, show_left_rail,
+    toggle_left_rail, rail.left_rail_open and LEFT_RAIL_MIN_WIDTH, viewer.js windowWidth, the collapse/expand icons.
+    On a window under 900 px the sidebar still sits above the plots. A card's title no longer has to open the
+    sidebar before it finds the plot's row. tests/test_viewer_app.py, test_viewer_rail.py; docs.
+34. viewer: the layout picker on the Now strip's row; a quieter Now strip (viewer/app.py, assets/viewer.css)
+    The "N plots · for '<name>'" line and its toolbar are gone (_plot_count, lp-plot-count): the Now strip and the
+    layout picker share the top row (.lp-top), the strip taking the room the picker leaves. The sparkline has no
+    "last 40 points" label; its tooltip says whose readings it shows. The Now strip's items stretch to the row's
+    height with their text at the bottom, so the line before the readouts is as tall when every readout is hidden
+    as when they are shown. tests/test_viewer_app.py; docs.
+35. viewer: readouts are hidden in place (viewer/app.py, assets/viewer.css, viewer.js)
+    Choose and its popover of checkboxes (at the strip's left edge, away from the link) are gone (_readout_chooser,
+    lp-rail-choose, lp-rail-show, lp-rail-sink, readouts_chosen). A readout's name in the Now strip has a × that shows
+    on hover (faintly always on touch screens) and hides it; hidden readouts fold into a "+N hidden" chip at the end
+    of the readouts, a menu with each one (click to show it again) and Show all. One callback,
+    readout_hidden_or_shown, saves the choice per procedure name as before and redraws the strip at once. The
+    "All scalar readouts are hidden." note is gone too: the chip says it. tests/test_viewer_app.py; docs.
+36. viewer: the Now strip keeps its height when readouts are hidden (assets/viewer.css)
+    A readout's label is as tall as its × (16 px), a controller's was 13.5 px, so hiding every readout made the strip
+    2.5 px shorter (on a monitor, with no controllers, it shrank to the chip). Every label is now 16 px and the values
+    row is at least one label + one value tall: 65.6 px in every state, checked for a sweep and a monitor.
+37. viewer: the sparkline sits after the readout it shows, and a click chooses it (viewer/app.py, state.py,
+    layout.py, assets/viewer.css)
+    With several readouts it was not clear whose readings the sparkline drew. It now sits right after its readout,
+    whose name gets a dot in the accent colour (the line's colour); a readout's value is a button, and clicking
+    another one moves the sparkline there. The choice is kept per procedure name (ViewerState.spark_for / set_spark,
+    the layout file's "spark"); a hidden or missing readout falls back to the first one shown.
+    tests/test_viewer_app.py; docs.
+38. viewer: readout values match the controllers' in the Now strip, and both are bold (assets/viewer.css)
+    Making a readout's value a button (item 37) brought in "font: inherit", which came later in the file than the
+    value's own font and won: readouts were 11 px in the sans font, so their values (and with them their names, the
+    items being bottom-aligned) sat lower than the controllers'. The button rule no longer touches the font. Every
+    value is semibold (600); units and i/n counts stay regular.
+39. viewer: the Now card and the layout picker look like one row of cards (viewer/app.py, assets/viewer.css)
+    One flex row (.ov-topbar, stretch, 16 px gap): the Now card takes the room, the layout picker its content's width,
+    both the same height. The picker's trigger is now a card (.ov-layout-tile: the Now card's border, radius and
+    background; a muted 11 px "Layout" over the layout's icon, its name in 13 px semibold and the outline chevron the
+    Run info card uses, which turns up while the menu is open); hover tints it. The menu still opens from the tile's
+    bottom right. Below 900 px (one column of plots) the tile is hidden. The Now card's corners follow the plot
+    cards' (--card-radius). tests/test_viewer_app.py.
+40. viewer: no description under a plot's title; a chip when a heatmap is binned (viewer/app.py, figures.py,
+    assets/viewer.css, viewer.js)
+    The line under each title ("current vs Vgt, one trace per Vsd, colored by Vsd", "… at B = 1 T (latest)") repeated
+    what the axis titles, the colour bar, the sweep legend and the sliders show; it is gone (lp-sub, .ov-plot-sub), and
+    the card's plot gets its height. The whole description, with where the sliders are, is the title's tooltip
+    (lp-title's title, kept current by refresh_figures; _title_tooltip). The one thing nothing else said, that a
+    heatmap was binned to stay under MAX_CELLS, is a chip next to the title ("freq binned ×3", .ov-chip) shown only
+    then: figures.figure_parts returns the slices' note and the binning apart (figure_and_note still joins them).
+    tests/test_viewer_app.py, test_viewer_care.py, test_viewer_stacked.py; docs.
+41. Orchid's default theme is the warm palette (docs/orchid_theme/orchid-theme-warm.md) (plotting/_themes.py,
+    assets/liveplot.css, viewer.css, viewer/app.py, figures.py)
+    Six brand colours: near-black #0B0B0B (text, single traces), warm grey #52514E (muted), white (cards), deep green
+    #1F4D3A (accent: active, selected), gold #F3D27F (attention only), cream #EEECE6 (page). They went into the
+    existing mechanism, no parallel set: liveplot.css .theme-orchid (base tokens), viewer.css #lp-root.theme-orchid
+    (the derived roles) and THEMES["orchid"] (Plotly), the same hex values in all three. Roles the other themes lacked
+    are derived for every theme in #lp-root from its own colours: --border-strong, --menu-border, --track,
+    --accent-tint-2, --on-warn, --warn (now a fill; the old --warn text colour is --warn-ink), --warn-tint, --warn-dot,
+    --danger-tint, --shadow-pop; THEMES gains "live" (and Orchid "axis", "swatches", "signed_colorscale").
+    States: the pill is running (green tint, live dot), done (neutral, grey dot), stopped (neutral, square dot), not
+    connected (solid gold, a ring, near-black text) or failed (danger tint); the progress bar is gold while not
+    connected; "no new data" is a gold-family badge (--warn-ink on --warn-tint), and is not shown while not connected
+    (the gold pill says it); a disabled Stop is neutral grey. Plots: single traces near-black; the live row of a sweep
+    plot, a line's newest point and a monitor's "now" marker in the live colour (every theme's "live"), never the
+    accent; a heatmap with no chosen map gets Orchid's green–cream–gold centred on 0 when its data has both signs
+    (decided from the data: a readout does not say whether it can be negative), Viridis otherwise. Brand mark: green
+    tile, gold dot. Contrast (§6) for Orchid: muted 7.94 on panel / 6.72 on bg, accent 9.63, on-warn on warn 13.44,
+    warn-ink 5.75 on warn-tint / 6.37 on panel, danger-ink on danger-tint 6.85, live 5.2.
+    tests: test_viewer_colours.py (signed map), test_viewer_figures.py, test_viewer_stacked.py.
+42. A Dark Orchid theme ("orchid-dark"): the warm palette on black (plotting/_themes.py, assets/liveplot.css,
+    viewer.css, plotting/_dash.py docstring)
+    Page near-black #0B0B0B, cards #171715, text cream #EEECE6, muted #A8A49B. Gold #F3D27F is the accent here (active,
+    selected: 12.3:1 on the card), since the brand's deep green is 2:1 on black; the live colour (running dot, live
+    trace, newest point, the running pill's tint via the new --run-tint / --run-ink) is a lighter green #6FB08F (7.1:1);
+    attention is amber #E8913A (not connected, the progress bar while lost; the stale badge #F2B171 on #382B1B), so it
+    never looks like a selected state; danger #E07A65. Data: single traces cream, sweeps dim-to-bright blue (clear of
+    the green and the gold), signed heatmaps green–dark–gold centred on 0, others Viridis. Contrast: text 15.2, muted
+    7.22 / 7.92 (card / page), accent 12.25, on-accent 13.44, on-warn 8.01, warn badge 7.39, danger badge 7.34, running
+    pill 8.02, live 7.08. tests: test_viewer_redesign.py (every theme's CSS block matches its Python colours); docs.
+43. viewer: the theme menu is just its swatches (viewer/app.py, assets/viewer.css)
+    The word "Appearance" is gone from the header's theme menu (its name, "Theme", is the tooltip and the accessible
+    name); hover or open tints it (--chip-soft) and firms its border, like the layout tile. DashPlotter and BrowseApp
+    keep theirs.
+44. viewer: the theme menu's swatches follow the chosen theme (viewer/app.py)
+    They were drawn once, for the theme the viewer started with; set_theme_class now also sends the chosen theme's
+    swatches (lp-theme-swatches). tests/test_viewer_app.py.
+45. viewer: a tighter Runs card (viewer/app.py, assets/viewer.css)
+    A run's row is 46 px instead of ~73: the button (Keep, or a kept run's ×) spans both lines instead of making the
+    name's line as tall as itself, and the gaps are smaller (padding 7 px, 2 px between the lines). A kept run's × is
+    small (20 px, a 32 px target) and shows only while the pointer is on its row or the keyboard on it (faintly always
+    on touch screens), like a Now readout's (.ov-run-remove, no longer an lp-btn). Keep's hover tints it and firms its
+    border, like the layout tile. tests/test_viewer_runs.py.
+46. viewer: a kept live run shows a small check instead of "✓ Kept" (viewer/app.py, assets/viewer.css)
+    The check (.ov-run-kept, 20 px, a 32 px target) is in the accent ink and always shown, being a state; its tooltip
+    and accessible name say that a click stops keeping the run. The lp-run-kept styles are gone. tests/test_viewer_runs.py.
+47. viewer: a run in the Runs card is named by its experiment id, the name of its data folder ("0023"), with the
+    procedure's name beside it, smaller and muted (viewer/app.py run_id_text/_run_names, assets/viewer.css
+    .ov-run-item-proc). Tooltips, accessible names and the undo toast say "0023 (parametric)". A run that saves
+    nothing keeps its procedure name. tests/test_viewer_runs.py.
+48. viewer: Orchid's and Dark Orchid's heatmap map (green–cream–gold, green–dark–gold) is the default for all data, not
+    only data of both signs (plotting/_themes.py, viewer/figures.py). It is centred on 0 when the data has both signs,
+    otherwise spread over the data's range; a map chosen in Colours still wins. Viridis is no longer an automatic
+    choice; the themes' "signed_colorscale" is replaced by "centre_signed". tests/test_viewer_colours.py, docs/orchid.md.
+49. viewer: the Runs card redesigned (docs/runs_card): each row is the run's id, large (28 px, mono, tabular, so the
+    names line up), its name with its size on the right, then time · status; the Keep button, the ✓, the × and Clear
+    all are gone. The mark at the start of a row is the keep toggle (.ov-run-ind, a 28 px button beside the row's
+    pick button, not inside it, so a keep click never picks the run): a pulsing dot (live, running), a ring (live,
+    done), a filled bookmark (kept; green while it runs), and on hover or focus what a click does (an outline
+    bookmark to keep, a crossed one to unkeep). Its aria-label is "Keep run 0128" / "Unkeep run 0128", with
+    aria-pressed. A kept live run moves to the top of Kept and Live shows a dashed row of the same height; the
+    section is always "Live" (no "Latest"); Kept is newest first and says "Kept · N"; the note says how unkept runs
+    are cleared, or that all kept places are used (the mark is then disabled). An earlier run the tab shows is
+    outlined. After a keep click the new indicator gets the keyboard focus back (viewer.js keepRunFocus).
+    viewer/app.py _run_row/_runs_list, assets/viewer.css, tests/test_viewer_runs.py, docs/orchid.md.
+50. viewer: Plotly's toolbar no longer covers the top of a heatmap or line plot: their top margin is 32 px (was 18), so
+    the plot starts below the toolbar (24 px high, 4 px from the top) (viewer/figures.py MARGIN). Lines against time
+    have no toolbar and keep their own top. tests/test_viewer_model.py.
+51. viewer: a third plot type, Multi-line: one line against x per value of y, overlaid in x's own units (a Vgt × Vsd
+    scan's Vsd sweeps, a VNA trace per Vgt, a monitor's spectrum per sample); other dimensions get sliders as for a
+    heatmap. Lines are coloured by their place in all of y on the theme's sweep ramp or a map chosen in Colours (with
+    reverse), so a line keeps its colour; the row being measured is on top in the live colour with a dot on its
+    newest point; unmeasured rows are not drawn; above 60 rows every k-th is drawn (plus the latest and live), with
+    a chip ("every 4th Vgt"); hover names the line's value. The card header has the gradient legend of the stacked
+    line plot (sweep_legend now serves both); the Plots list's three-wave glyph now marks Multi-line plots. A stacked
+    axis cannot be x or y of a multi-line plot. viewer/model.py (kind "multiline", TWO_DIM_KINDS), figures.py
+    (_multiline), builder.py, app.py, layout.py, state.py, tests/test_viewer_multiline.py, docs/orchid.md.
+52. viewer: a multi-line plot can be a waterfall (Lines: waterfall, spacing): each line is lifted by its place along
+    y times the spacing (in the readout's unit; empty for automatic: half a typical line's peak-to-peak); the y axis loses
+    its tick labels, its title states the spacing, and hover shows the measured value. PanelSpec.waterfall/spacing,
+    saved with the layout.
+53. viewer: the plot form fits the sidebar again: the plot type switch (Line, Multi-line, Heatmap) is three equal
+    parts across the form instead of three labels kept on one line each, which had made the form wider than its card
+    (every field then overflowed); the waterfall's spacing field is narrower and moves under the toggle when short of
+    room (assets/viewer.css).
+54. viewer: a kept run can be overlaid on the plots, to compare a repeated experiment with an earlier one. A kept row
+    (not the current run's) has an overlay toggle at its top right, beside the name, so time · status keeps the row's
+    width (.ov-run-overlay, aria-pressed, "Overlay run 0127 on the line plots" / "Stop overlaying run 0127"): a dashed
+    line while off, a solid line in the run's colour while on. The run is drawn thin (1.2 px, lines only) behind the
+    live line of every line plot it fits: the same readout, component and unit against the same x (a sweep axis or the
+    readout's own dimension), with the same sliders, set where the live plot's are at the nearest coordinate (labels
+    exactly); a run that never reached that value, or has nothing there, is left out. Each overlay keeps a colour slot
+    while it is on (5 muted colours per light and dark theme, never the live green: figures.REFERENCE_COLOURS, --ref-0…4
+    in the CSS). The card shows a legend while overlays are drawn (the shown run, then each overlay, by data-folder id).
+    Heatmaps, multi-line plots, stacked and time lines draw none. Overlays are held in memory by ViewerState
+    (toggle_overlay, overlays, overlay_slot), drop out when their run is unkept and come back with Undo. Line traces are
+    now named by the run's id. viewer/state.py, figures.py (reference_data, drawn_references, run_tag), app.py,
+    assets/viewer.css, viewer.js, tests/test_viewer_overlay.py, docs/orchid.md.
+55. runner: every saved run records when it started and ended, and the fridge it was taken on. Bench(fridge="iceox")
+    names the fridge (saved and loaded with bench.yaml; a non-empty name); the runner does not build folders from
+    it. As a run starts, procedure.yaml gets started and fridge (so a run whose process dies still has its start);
+    however it ends (completed, stopped, error, interrupted; sweeps, monitors and runner.record), metadata.yaml and
+    the vault's attributes get fridge, started, finished, duration_s and status. Times are local with their UTC
+    offset, to the second (2026-12-06T14:02:11+01:00); duration_s is measured with a monotonic clock. A bench
+    without a fridge records fridge: null and warns once per bench (tests silence it in pyproject.toml); a fridge
+    given only in bench.metadata is kept. vault.Run reads them back: started, finished (timezone-aware datetimes),
+    duration (s), fridge; started falls back to procedure.yaml, and older runs give None. runner.py (_run_start,
+    _run_metadata, which also replaces the metadata dict built in four places), bench.py, vault.py,
+    tests/test_run_times.py, docs/orchid.md.
+56. runner: a sweep records how many grid points it measured. However it ends (completed, stopped, error,
+    interrupted), metadata.yaml gets points_written, so points_written / total_points says how far a stopped or
+    failed run got without reading its data (sweepwise and every write mode; monitors keep count). The write
+    strategy counts each point (WriteStrategy.points_done, _point_done, which also moves the progress bar);
+    _run_metadata takes it. runner.py, tests/test_run_times.py (TestPointsWritten), docs/orchid.md.
+57. Data Viewer, Browse screen: a new app, orchid-data ROOT... (python -m orchid.databrowser; port 8055), for
+    finding saved runs laid out as <root>/<date>/<fridge>/<run_id>/. Flask serves JSON routes and a page drawn by
+    plain JS modules (no build step, no Dash); the live viewer and DashPlotter.browse() are unchanged. Left: data
+    roots, Starred, the day -> fridge tree, type and status chips with counts. Center: sections per day and
+    fridge, cards with thumbnails up to 10 runs and a list above (the toggle overrides and is remembered),
+    back-to-back repeats folded into a series that opens, stopped and error runs hatched with their written
+    percentage, and a virtualised layout that keeps a day of 500 runs smooth. Right: the selected run's preview,
+    grid, readouts and details, with Open in Plot (a placeholder page), Star, Copy path and Reveal folder. The view
+    lives in the URL hash; a reload or link scrolls to the selected run. Listing reads only procedure.yaml,
+    metadata.yaml and vault.zarr/zarr.json, cached per run by mtime; new runs appear by polling. Thumbnails follow
+    the design brief's rules (saved spec, first scalar, component minimum, frame, trace), are computed from
+    strided reads for the runs on screen only, by a queue each request replaces, and are cached in
+    <run>/.orchid/preview.json (in memory for read-only folders). Stars and the view choice are per person, in
+    $ORCHID_HOME/databrowser/. Geist and Geist Mono are bundled with their licence. src/orchid/databrowser/
+    (index.py, thumbs.py, store.py, app.py, cli.py, assets/), pyproject.toml (orchid-data, package data),
+    tests/test_databrowser_index.py, test_databrowser_thumbs.py, test_databrowser_app.py, docs/orchid.md.
+58. Data Viewer, data roots (polish-02) and one sunken row in the day tree (polish-01 reply). Roots are added on
+    the page by pasting a folder path ("Add root…", checked on the server ~300 ms after typing and on paste: runs
+    and days found, or no folder / no permission / already a root / inside or containing a root / no answer
+    within 2 s) and removed with the row's x or Delete (prefs.json only; stars and thumbnails stay), with an
+    8 s Undo that puts the root back in place with its id. prefs.json keeps roots as {id, path, label, kind}, the
+    kind (local or nas) decided when added and kept, so an unmounted share still shows NAS with a grey dot; older
+    plain-path files are migrated. Each root has its own index (first scan in the background, shown as
+    "Scanning... N runs") and thumbnail queue, created and closed as roots come and go; the URL names a root by
+    id (old position links still work). Names are parent/folder, with more levels on clashes. The center shows
+    not mounted, folder gone (Forget this root), scanning, no runs yet and "Add a data root". orchid-data adds
+    its ROOTs to the remembered ones and starts with none. Check, add and remove answer only to this machine
+    addressed as 127.0.0.1/localhost, JSON POST only; nothing lists folders. With a fridge picked only the fridge
+    row is sunken; its day stays open, flat. src/orchid/databrowser/ (roots.py new; app.py, cli.py, index.py,
+    store.py, thumbs.py; assets/js/addroot.js new, main.js, left.js, center.js, icons.js; databrowser.css),
+    tests/test_databrowser_roots.py (new), test_databrowser_app.py, docs/orchid.md.
+59. Data Viewer roots: the path-shape code uses pathlib's pure paths instead of regexes and string slicing
+    (PureWindowsPath follows Windows rules on any system, so the Mac tests run the code a Windows PC runs):
+    trailing slashes and C:\ / \\server\share\ kept whole in clean_path, is_absolute, the drive in detect_kind,
+    the mount point in is_network, the parts of a name (a share's server and share count, a drive letter
+    doesn't), and already / inside / contains via is_relative_to (no case on Windows, other drives never
+    overlap). os.path stays for ~, resolving real paths (abspath on Windows, so Z:\ isn't turned into
+    \\server\share) and the scan. No change in behaviour. src/orchid/databrowser/roots.py,
+    tests/test_databrowser_roots.py (Windows overlap and share names).
+60. Data Viewer, last Browse polish (polish-03). An unmounted NAS root's row says "offline" (its tooltip adds
+    "Not mounted"; the center keeps the long text), so the name fits the 236 px pane. The left pane hides Days,
+    Type and Status while the open root lists no runs. Section headings: the fridge (or <date> . <fridge>) in
+    ink 600 and the count and sample in muted 400, both 14 px (section height 46). Center header: the title in
+    Geist Mono 22/28 500, the summary in Geist 14 px. List rows fill their panel with square corners, the first
+    and last taking its rounded ones, so a selected row's inset orange ring meets the panel's edges; the
+    hairlines around it are hidden. A list row's star is a bare icon (faint round tint on hover); cards keep a
+    chip. The "Auto . list above 10 runs" note is gone; the toggle's tooltips explain auto. Sort is our own menu
+    instead of the browser's <select>: a 32 px key (pressed in while open) and a listbox of Newest first,
+    Oldest first and Start time with a check and a hint, the current one sunken, driven by the arrows, Enter,
+    Space, Escape and a click outside; the choice stays in the URL. The header tools are built once and
+    updated in place, so the open menu survives a refresh. src/orchid/databrowser/assets/ (js/center.js,
+    left.js, main.js, icons.js; databrowser.css), docs/orchid.md.
+61. Data Viewer, Browse center (polish-04). The list is the only view: the card view, the grid/list toggle, the
+    "cards up to 10 runs" rule and the view choice are removed (prefs.json keeps only the roots and drops an old
+    view key at the next save; GET/POST /api/prefs is gone; an old view= in the URL is ignored). List rows are
+    60 px with a 120 x 40 preview strip (same drawing; thumbnail resolution unchanged). The header is one row:
+    the title with the summary on its line (sharing the baseline, wrapping under it when narrow), centred with
+    the sort key. Screenshot 01 is now 01-2026-12-04-list.png; 02-04 retaken as lists. src/orchid/databrowser/
+    (store.py, app.py; assets/js/center.js, main.js, model.js, icons.js; databrowser.css),
+    tests/test_databrowser_app.py, docs/orchid.md.
+62. Data Viewer, Browse inspector (polish-05). The run path reads root name › path in the root
+    (design/data › 2026-12-04/iceox/0001) and wraps only after a "/" or the "›"; the absolute path is its tooltip
+    and what Copy path copies. The actions are one row that never wraps: Open in Plot (plot icon, tooltip "Open
+    in Plot (Enter)", no Enter pill) and four 36 x 36 icon keys with tooltips: Star, Copy path, Copy Python (new)
+    and Reveal ("Reveal in Finder" / "Show in Explorer", only on the App's machine). A copy shows a check on the
+    key for 1.5 s and a "Copied" toast; pages opened over plain http from another machine copy through a
+    fallback. Copy Python copies a snippet that opens the run with orchid.vault.open_run (grid order for old
+    snake runs, status and times), names its readouts and axes in comments, and loads the preview's readout
+    with to_xarray. The preview is
+    the image alone: the axis, caption and colour-bar lines are gone; a dark badge bottom-left names the readout
+    (current · nA, or the rule's text for derived previews) and the tooltip gives the data range. "Readouts ·
+    recorded together" is now "Readouts". At desktop widths the inspector scrolls inside its pane with the run
+    header pinned at the top, and keeps its scroll and focus when it re-renders. Screenshot 01 retaken.
+    src/orchid/databrowser/assets/ (js/inspector.js, js/icons.js, databrowser.css),
+    tests/test_snake_scan.py (to_xarray on old snake runs), docs/orchid.md.
+63. Data Viewer, Plot 1D workspace (brief plot-1d, Q003). "Open in Plot" now opens the real Plot screen for runs
+    with one sweep axis and monitors (2+ axes: "2D workspace coming"). Left: plots you define (any single-value
+    quantity against any other, x can be a readout, components as readout.label), rows "Plot N" with a
+    subtitle and a ⋯ menu (Edit, Duplicate, Move up/down, Remove), and the add/edit form (Plot type with only
+    Line enabled in 1D, Readout, Component, X axis with index toggle and swap, 8 colour swatches, Draw as);
+    trace/image readouts greyed "trace · in 2D". Center: run ID, Live badge and hatching while written (1 s
+    polling, a data version answers "unchanged"), Hover (H), nine layouts in a 3 x 3 menu, Reset zoom, Export
+    (one PNG/SVG of all plots, CSV), Copy Python; Plotly.js from the installed plotly package (offline,
+    /vendor/plotly.min.js) with our own HTML layer for the shared cursor point, chips and hatching; axis labels
+    follow the processing; linked x zoom per x quantity. Right: processing per readout (entangled, applied
+    along the sweep axis, also on x) or per plot (its y against its x), steps Smooth, Subtract background,
+    Derivative, Normalize, Offset / scale with the components.md slider, Show raw, Measurements (peak or dip,
+    FWHM, baseline, Δ vs raw, copy as TSV), and "Use selected plot" writing preview.json spec (Browse draws
+    the thumbnail from it, steps included). State in the URL hash, Ctrl+Z undo, Esc back. Processing is Python
+    only, in the new public module orchid.databrowser.process; arrays travel as one binary Float32 body.
+    New routes /api/plot/run, /api/plot/data, /api/plot/python, /api/plot/preview. Screenshots in
+    docs/design/briefs/plot-1d/screenshots/. src/orchid/databrowser/ (process.py, plotdata.py new; app.py,
+    thumbs.py; assets/plot.html, js/plot/ new, js/menu.js, slider.js, clip.js new, js/icons.js, inspector.js
+    (shared copy helper), databrowser.css), tests/test_databrowser_process.py, tests/test_databrowser_plot.py,
+    tests/test_databrowser_app.py, docs/orchid.md.
+64. Data Viewer, Plot 1D polish (brief plot-1d/polish-01). Left pane 264 px; the plot list is one card with
+    rounded rows, a one-line subtitle (`current vs Vgt`, `· points` only when Draw as isn't Auto) and the
+    selection ring inside the row. The form edits the plot live: Edit… and + Add plot (adds `Plot N` at once)
+    apply every pick immediately; Done keeps, Cancel (or Esc) puts it back or removes the new plot. Y axis and
+    X axis selects list Sweep axis and Readouts; a swap key and "Swap x and y" in the ⋯ menu; picking for one
+    axis what the other shows swaps them; index on shows a flat `index` field. Swatches and segmented choices
+    press in. Center: the frame wraps only the data area; plots fill the pane's height; a View menu (eye) with
+    Values under cursor (H), Selection outline (O; off: title underline instead) and Raw data behind (R), all
+    in the URL; exports never draw the selection ring; a derivative against a readout draws points only.
+    Right: `Processing · Plot 2 · current vs phase` with an Entangled | This plot only switch and its note,
+    `N on` only when > 0, a flat Add step row, steps reorder by dragging the grip (lift, slide, orange drop
+    line) or Alt+↑/↓ on it, slider value at the start of the track, Measurements titled with the plot and the
+    Δ vs raw column only when steps are on. "Use selected plot" works for a plot whose y is the sweep axis.
+    Screenshots retaken. src/orchid/databrowser/ (plotdata.py; assets/js/plot/, js/menu.js, js/slider.js,
+    js/icons.js, databrowser.css), tests/test_databrowser_plot.py, docs/orchid.md.
+65. Data Viewer, Plot 1D polish 02 (brief plot-1d/polish-02). The section headings Plots, Processing, Measurements
+    and Preview in Browse are centred, 15 px semibold ink; Processing and Measurements name the selected plot in
+    a muted line underneath, Measurements' copy key stays at the right of its heading. + Add plot is a flat row
+    under the plot list; "Add step" is now "Add transform". Plot titles are ink without a colour swatch; with
+    Selection outline off, the selected plot gets an orange tab on the left edge of its frame (the title
+    underline is gone). Sliders follow the rewritten components.md Slider (Forge style): the setting's name
+    inside the track, the value on the right (`15 %`, `5 pts`), a solid fill that covers the name at the
+    minimum and stops before the value at the maximum, ten fixed dots. Every step's settings share that well
+    on the checkbox's left edge: the background Model chips, and new read-only lines for Derivative (Method)
+    and Normalize (Range), so every step opens. The background summary reads `linear in Vgt · outer 15 %`.
+    Screenshots 01 and 04 retaken. src/orchid/databrowser/assets/ (js/slider.js, js/plot/left.js, right.js,
+    center.js, model.js, js/menu.js, databrowser.css), docs/orchid.md.
+66. Data Viewer, Plot 1D polish 03 (brief plot-1d/polish-03). No "No steps" box: + Add transform follows the
+    Processing header. An empty layout slot is plain with a flat + Add plot row in its middle, which now adds a
+    plot, selects it and opens its form, as the left pane's does (it did nothing before). Measurements folds
+    from its heading (chevron); folded, the server doesn't measure. An Auto / Peak / Dip switch per plot: Auto
+    the largest deviation from the baseline, Peak the highest point, Dip the lowest; raw and processed measured
+    the same way, the TSV header says peak or dip. On a derivative: Zero crossing (nearest the raw peak or dip),
+    Max slope at, Max slope and Baseline, no FWHM and no switch; Δ vs raw is hidden whenever the unit changed.
+    The workspace is saved with the run in <run>/.orchid/workspace.json (version 1; debounced ~1 s, atomic):
+    plots, shared steps, layout, View toggles, Measurements open, find mode and selected plot, not the cursor
+    or zoom. Opening a run restores it (a URL state wins), skipping plots whose quantities are gone with a note;
+    a read-only folder keeps it for the session, said in the View menu. View menu: Reset plots to defaults
+    (Ctrl+Z undoes). The Plot tab returns to the run last opened in Plot; Browse comes back with its selection,
+    filters and scroll. New POST /api/plot/workspace; /api/plot/run returns the saved workspace;
+    /api/plot/data takes "measure" and per-plot "find". Screenshots 01, 04 and 07 retaken.
+    src/orchid/databrowser/ (workspace.py new, app.py, plotdata.py, process.py, assets/js/menu.js, icons.js,
+    main.js, plot/main.js, center.js, right.js, databrowser.css), tests, docs/orchid.md.
+67. Data Viewer: <run>/.orchid/preview.json is written readable by others (644), as workspace.json is, so on a
+    shared data folder other users' Browse reads your chosen preview instead of recomputing it (it was owner-only,
+    from the temp file it is written through). A failed write no longer leaves the temp file behind.
+    src/orchid/databrowser/thumbs.py, tests/test_databrowser_plot.py.
+68. Data Viewer, Plot: clicking a plot selects it again, anywhere on it (title, axes or data); a drag still only
+    zooms. It only worked from the left pane: Plotly covers the page while a drag may start, so the release landed
+    on its cover and the plot never saw it. src/orchid/databrowser/assets/js/plot/center.js, docs/orchid.md.
+69. Data Viewer, Plot 2D workspace (brief plot-2d). A run where a readout has two or more swept dimensions (two
+    sweep axes, or one sweep axis and a trace) opens in a 2D workspace instead of "2D workspace coming".
+    Defaults: a heatmap of the first such readout over its two innermost axes, a line cut along each, a slider
+    per other axis at its middle value (cube: current · Vgt × Vsd at B = 0.5 T; VNA: s21.mag · freq × Vgt, with
+    s21.phase offered). The map is drawn cell by cell on a canvas under Plotly's axes with a colour bar; Auto
+    colours: signed and symmetric when both signs are substantial, the magnitude map reversed when mostly
+    negative (dB: light background, dark resonance), otherwise light → dark. Range menu: Auto, Full, Clip
+    1–99 %, Symmetric, Log (greyed unless all values > 0); bar handles set a custom range. Map cursor with
+    crosshair and chip, followed by every cut; leaving the map hides it; arrows move it, Enter pins, Delete
+    unpins. Pins by click (both cuts), Shift+click (X cut), Alt+click (Y cut), each with its colour; within
+    6 px a pin line turns hot: click unpins that direction, drag moves it; Pinned cuts list with typed values
+    (in the unit shown). Cuts keep a fixed y range over the plane; Detach / Follow; cut greyed in the add menu
+    without a heatmap, and removing the last heatmap makes its cuts independent. Independent plots: any readout
+    against any of its axes with their own timeline-lane sliders (minor ticks ~8 px). Steps run along an axis
+    (along key per step, chips "smoothed along Vsd → d/dVsd", labels dcurrent/dVsd (nA/mV)); Normalize per
+    plane. Map measurements (max, min, where, at the cursor). Export draws heatmaps and colour bars. Copy
+    Python with numpy indexing and axis= per step (freq / 1e9 when shown in GHz). Frequencies in Hz show in GHz.
+    workspace.json version 2 (version 1 still read, its plots as line plots, Design-era b / fix as slider
+    positions). Browse map thumbnails use the same Auto colours (preview cache version 2). process.py: axis=
+    on smooth / subtract_background / derivative / normalize, apply(..., axes=, plane=), measure_map,
+    auto_colours, auto_cells, map_stats. Screenshots in docs/design/briefs/plot-2d/screenshots/; plan, answers
+    and what differs from the brief in docs/design/questions/Q004-plot-2d.md.
+    src/orchid/databrowser/ (plot2d.py new, process.py, plotdata.py, workspace.py, thumbs.py, app.py,
+    assets/js/plot/ map.js, lane.js and the rest, thumbs.js, databrowser.css), tests/test_databrowser_plot2d.py
+    (new), tests/test_databrowser_plot.py, docs/orchid.md.
+
+70. Data Viewer Plot (2D): Colours in the heatmap form is a dropdown like Value / Y / X (name on the left, a strip
+    of the map on the right, Reverse shown in the strips), with the live plotter's maps added: Cividis, Inferno,
+    Magma, Plasma, RdBu and Balance, next to Auto, Viridis, Greys and Twilight, grouped Sequential / Diverging /
+    Cyclic. Value and X axis selects are 34 px tall again, like Y axis (flex: 1 in the column field had dropped
+    their height); the same fix applies to the 1D form. src/orchid/databrowser/assets/js/plot/ (model.js, left.js,
+    main.js), databrowser.css, docs/orchid.md.
+
+71. Data Viewer Plot (2D): swapping a heatmap's X and Y axes redraws the map. The map kept its cell image under a
+    key of the plane's index in the response, the run's data version and the colours; a swap (or a slider or a
+    step that left the colour range as it was) kept all three, so the old image was drawn under the new axes
+    while the Browse preview was right. The image is now redrawn whenever the plane's array is new.
+    src/orchid/databrowser/assets/js/plot/ (map.js, center.js), tests/test_databrowser_plot2d.py.
+
+72. Data Viewer Plot (2D): Pinned cuts in the right pane are one sunken bar per pin, after the Design reference:
+    the pin's colour and "Pin n" in grey, then its Y and X values (axis name grey on the left, value right-aligned
+    in tabular figures, unit grey), split by hairlines, and a delete (bin) button on the right. The old unpin
+    button was there but invisible (it only showed on a processing step's hover). Clicking a value still types
+    one in place. src/orchid/databrowser/assets/js/plot/right.js, assets/js/icons.js (trash), databrowser.css,
+    docs/orchid.md.
+
+73. Data Viewer Plot (2D): hovering a line cut shows its values. The cut ignored the pointer altogether (the brief
+    only asks that hovering a cut not move the map cursor), and its point picker looked only at the live line,
+    which is empty while the pointer is off the map. A cut now has its own hover point, picked by x: a line, a
+    dot on the live line and on each pinned line, and their values in the chip; leaving it shows the map cursor's
+    point again, and the value chip of a cut lists the pinned lines too. Pin bars share their width by content,
+    so "Vsd −2.5 mV" is no longer cut short. src/orchid/databrowser/assets/js/plot/center.js, databrowser.css,
+    docs/orchid.md.
+
+74. Data Viewer Plot: steps belong to each plot; "Entangled" is gone. A step applied to a readout used to apply in
+    every plot of it, and to that readout on a plot's x too, which was hard to follow; deeper analysis belongs in
+    a notebook (Copy Python). Now a plot's steps apply to its y against its x (along the sweep axis, against a
+    readout x as dy/dx, against the index), never to x or another plot. A heatmap's steps run along its X or Y; a
+    line cut is a row of its map, so it shows the map's steps read only with "Edit on Plot N", and Detach gives
+    it a copy that then runs against its x. "Add transform" has "Copy steps from Plot N"; Duplicate copies the
+    steps. The switch, the readout tabs and the unlink icons are removed. Linked hover (2D): hovering a line plot
+    draws a dashed guide at that x in every line plot with the same x (as linked zoom), and the map cursor draws
+    one on independent plots whose x is a map axis; no cursor moves. workspace.json is version 3 (each plot's
+    `steps`, no `stacks`); versions 1-2 and old links copy a readout's shared steps into each plot that used them.
+    The API takes no `stacks`. A saved 2D line preview records what its steps run `against`.
+    src/orchid/databrowser/ (plotdata.py, plot2d.py, workspace.py, app.py), assets/js/plot/ (main.js, model.js,
+    right.js, left.js, center.js), databrowser.css, tests/test_databrowser_plot.py, tests/test_databrowser_plot2d.py,
+    docs/orchid.md.
+
+75. Data Viewer Plot (2D): the add/edit form follows the live plotter's. Plot type (Line, Line cut, Multi-line,
+    Heatmap) comes first, then Readout and Component (only for a readout with components, `s21` -> `mag`), then
+    the type's fields: Line has X axis, Colour, Draw as; Line cut has Map (with two or more heatmaps), its map's
+    readout read only, Along the map's X or Y, Colour, Draw as; Heatmap has X, Y, Colours, Reverse. Line cut is
+    greyed without a heatmap; Multi-line is greyed until stacked axes come with it. One "+ Add plot" adds a line
+    and opens the form (the add menu is gone), and Detach / Follow left the ⋯ menu: they are the Plot type. A
+    cut now names its heatmap (`map`, the heatmap's index in `plots`, in the hash and workspace.json; none means
+    the first heatmap, as before), so two maps can each have cuts; it takes its map's readout and follows a
+    change of it, and removing a heatmap turns only its cuts into independent plots, each with a copy of the
+    map's steps. Cancel puts back every plot the form changed. src/orchid/databrowser/plot2d.py,
+    assets/js/plot/ (model.js, left.js, main.js, center.js, right.js), databrowser.css,
+    tests/test_databrowser_plot2d.py, docs/orchid.md.
+
+76. Data Viewer Plot: one add/edit form for 1D and 2D runs, the live plotter's. A 1D run's form now has Plot type
+    (Line; Line cut and Heatmap greyed, "Needs two swept dimensions"; Multi-line greyed until stacked axes),
+    Readout (each readout once, traces and images greyed with their reason) and Component (for a readout with
+    components) instead of a Y axis list, then X axis with ⇅ and the index toggle, Colour and Draw as. After ⇅
+    the Readout field shows the sweep axis that is now on y. The form opens on Readout. The two server paths stay
+    as they are. src/orchid/databrowser/assets/js/plot/ (left.js, model.js, main.js), docs/orchid.md.
+77. Data Viewer Plot (2D): Multi-line plots and stacked axes, as in the live plotter. Multi-line: the readout
+    against X, one line per value of another dimension (sliders for the rest), coloured along the readout's
+    colour or a chosen map, a title legend, every k-th line above 60, hover on the nearest line, measurements
+    for the last line hovered, and Lines: waterfall with auto or typed spacing (display only: the y title gives
+    the spacing; hover, measurements, CSV and Copy Python use measured values). Stacked axes (`Vsd ▸ Vgt`, both
+    orders, never a readout's own axis) in the X and Y lists of Line and Heatmap: the combined index with block
+    ticks and separators, chips naming both values, steps run before the join along either part, cuts of a
+    stacked map, a line along a stacked axis drawn per block and measured per block, one map cursor for a stacked
+    axis and its parts. Saved as `type: multi` with `per`, `waterfall`, `spacing`, and `stack:Vsd,Vgt` axis ids
+    (workspace stays version 3). src/orchid/databrowser/plot2d.py, assets/js/plot/ (model.js, main.js,
+    center.js, left.js, right.js, map.js), databrowser.css, tests/test_databrowser_plot2d.py, docs/orchid.md.
+78. examples: new live viewer scenario `lockin`, a 1D sweep of Vgt with `current` and a lock-in trace of components
+    (X, Y), no image, to try Component on a 1D run in the Data Viewer; listed in examples/README.md. The sample-data
+    index test names the 1D lock-in run added to the sample data (20 runs). examples/live_viewer_scenarios.py,
+    examples/README.md, tests/test_databrowser_index.py.
+79. Data Viewer Plot: polish round 1 (briefs/plot-2d/polish-01). Bugs: a link or workspace.json with a step this
+    version doesn't know, or settings out of range, opens the run with those steps skipped and a toast ("Skipped
+    1 step this version doesn't know"), and any other field of a saved plot that doesn't fit takes its default
+    (B1); a cut's note says "To process it on its own, change its Plot type to Line." (B2); the steps chip makes
+    way for the value chip: top right, else bottom right, else shortened to `2 steps` with the full text on hover
+    (B3); Measurements: names never wrap, a long value wraps only at `·` and `,`, and Max at / Min at on a stacked
+    axis drop the `#850 ·` index (B4); the colour bar's middle label is left out within 14 px of an end label
+    (B5). Look: page #E3E3DF, wells and pressed keys #E8E8E4, a firmer panel edge, no #ECECE9 / #E4E4E0 left
+    (G2); the Okabe–Ito palette: readouts blue #0072B2, amber #E69F00, pink #CC79A7, the Colour row six colours
+    and ink, pins amber, pink, sky, green, vermilion, blue; colours in older saves map by place in the list (X3);
+    the lightest multi-line line and stacked block are at least 45 % from white to the readout colour (P3); no
+    ring around the selected plot, only the orange edge tab on the left edge of its data frame (P1). Edit form: Plot type is a
+    sunken track of four glyphs, the type's name on the label line, and the plot list's tiles use the glyphs (X2);
+    each field is one 32 px sunken row with its name inside, the value, the unit and a chevron, lists as wide as
+    the field with ✓ on the chosen item (X1); no colour dashes before names (G1); 1D "Plot against index" and
+    "Reverse colours" are checkbox rows (P6). Plots: the multi-line row says `· 41 lines` (P4); Draw as Auto with
+    25 points or fewer draws lines and points (P7); stacked axes: a faint full-height line at labelled ticks, a
+    6 px tick at the other block boundaries (P8). The Browse fixture gets 2026-12-05/bluefors/0003 and the index
+    test checks the 20 runs exactly. New tests/test_databrowser_page.py runs the page in headless Chrome (skipped
+    without Chrome or websockets) for B1 and the old colours. src/orchid/databrowser/plotdata.py,
+    assets/databrowser.css, assets/js/icons.js, assets/js/menu.js, assets/js/plot/ (model.js, main.js, left.js,
+    center.js, right.js, map.js), tests/test_databrowser_plot.py, tests/test_databrowser_index.py,
+    tests/test_databrowser_page.py, docs/design/briefs/browse/sample-runs.json, docs/orchid.md.
+80. Data Viewer Plot (2D): stacked-axis follow-up to polish-01. Tick labels at block starts give the outer value
+    only, never rotated and without the unit, which moves into the axis title (`Vsd (mV) ▸ Vgt`); when labels
+    would overlap, every k-th block start is labelled, k from the axis's length on screen and its zoom (checked
+    again after each zoom or resize), with the faint full separators at the labelled starts only. The same on a
+    stacked y axis and on map axes. Hover chips on stacked axes drop the `#n ·` index, as Measurements did
+    (`Vsd 0 mV · Vgt 0 V · B 0.5 T · 0.2969 nA`). assets/js/plot/center.js, model.js, main.js,
+    tests/test_databrowser_page.py, docs/orchid.md.
+81. Data Viewer: Plot 1 is always the run's preview in Browse; the "Preview in Browse" section (Use selected plot)
+    is gone from the Plot page's right panel. The preview is written when Plot 1 (or the heatmap a cut follows)
+    changes, including a reorder; opening a run still writes nothing. Browse shows new previews on return: the
+    Plot page writes a pending preview before going back (and with keepalive when the page closes), and Browse,
+    when the browser restores it from its page cache or its tab is shown again, asks again for the thumbnails on
+    screen and the selected run's. assets/js/plot/main.js, right.js, assets/js/thumbs.js, assets/js/main.js,
+    databrowser.css, docs/orchid.md.
+82. Data Viewer Plot (2D): a trace readout plots in a sweep of any number of axes, not only one or two. The
+    cube's `spectrum` (B × Vsd × Vgt × freq, iceox 0001 and 0002) is no longer greyed "trace · next round": it
+    can be a map of any two of its dimensions (or a stacked axis) with sliders for the others, a cut, a line or
+    Multi-line, with steps, Measurements, Copy Python and the Browse preview. The processing path was already
+    general; only the readout list held it back. src/orchid/databrowser/plot2d.py,
+    tests/test_databrowser_plot.py, tests/test_databrowser_plot2d.py, docs/orchid.md.
+83. Data Viewer Browse (polish-07): the left pane for busy labs, runs grouped by hour, one selection mark. L1: the
+    root rows become one card at the top (icon in a sunken tile, `parent/folder`, `local · 2 roots`, a NAS's
+    status dot or `offline`, full path on hover); it opens a menu of the roots (✓ on the open one, Remove on
+    hover or Delete, Undo for 8 s) with Add root… opening the paste field in the menu; arrows, Enter, Esc. L2:
+    Starred and All days under it, no "Data root" / "Quick access" headings, counts with thin-space thousands.
+    L3: days named Today / Yesterday (`Wed 12-16`), weekdays for the last 7 days, then dates; a 24-bar
+    activity strip per day from the runs' start hours (the index sends `hours` per day), with tooltips; a bar
+    click chooses the day and scrolls the list to that hour; a click on a day (or Enter) chooses it and opens
+    it to its fridges (icon in the fridge colour of colour.md, a guide line), a second click closes it again,
+    the chevron only opens and closes; Today open on first look, then as left (per root, per tab); 14 days at
+    first, more on scrolling or the `Earlier: … ↓` row; role="tree" with ↑/↓/←/→/Enter. L4: Go to date, a
+    month calendar shaded by runs per day, empty days muted, today outlined, the chosen day ringed; picking
+    lists down to the day, opens and chooses it. L5: one day (or one fridge) lists in groups by start hour,
+    newest first, with a heading pinned at the top while its runs scroll; rows show their fridge when the
+    day's fridges share the list; runs in an hour go by start time (IDs are per fridge); a series folds per
+    hour, so a fold never spans two hours; a long series shows 5 squares and `+N`. L6: Type and Status become
+    two sunken radiogroup tracks under Show at the bottom, counts following the day or fridge. S1: the
+    selected row everywhere (left pane, list rows, the Plot page's plot list) is a tint plus a 3 px orange bar
+    on its left edge from 9 px below its top to 9 px above its bottom, flat on the edge with its right corners
+    rounded (2 px, as the plot frame's edge tab); the list's and plot list's rings are gone; Selection outline
+    (O) off hides the plot list's bar. The "Watching …" note at the bottom of the pane is
+    gone (the center shows a missing root); the read-only note stays under Show. Fix: a link with a selected run
+    keeps it while the root's first scan is still listing runs (it was dropped if not found yet); it is dropped
+    only once the root is fully listed. src/orchid/databrowser/index.py,
+    assets/js/left.js (rewritten), main.js, center.js, model.js, addroot.js, format.js, icons.js,
+    plot/left.js, databrowser.css, tests/test_databrowser_index.py, tests/test_databrowser_page.py,
+    docs/orchid.md.
+84. Data Viewer Plot (2D): a monitor with a trace opens in the 2D workspace with `time` as its axis. A monitor's
+    `spectrum` (time × freq, 2026-12-04/bluefors/0002, 2026-12-03 and 2026-12-05/bluefors/0001) was greyed
+    "trace · in 2D" on a 1D page that never offered 2D for a monitor. It is now a spectrogram (freq × time) with
+    cuts at one time or one freq, lines and Multi-line, steps, Measurements, Copy Python (`run.time -
+    run.time[0]`) and the Browse preview; its scalars are lines against time. A monitor still recording reads as
+    many samples as times (cut or NaN-padded). Monitors of scalars only stay on the 1D page. Fix: a readout's
+    trace axis is its own before one shared by name, so a monitor's vna (41 freq points) no longer took the
+    spectrum's `freq` (61). src/orchid/databrowser/plot2d.py, tests/test_databrowser_plot.py,
+    tests/test_databrowser_plot2d.py, docs/orchid.md.
+85. Data Viewer Plot (2D): readouts of any shape, up to a size limit (step 1 of "images"). A readout with two axes
+    of its own, a 2-D trace per point (a fast readout's gate × freq (41, 801), a VNA's re/im × freq, a camera
+    frame), is no longer greyed "image · next round": it maps any two of its axes with sliders for the rest, with
+    cuts, lines, Multi-line, steps, Measurements, Copy Python and the Browse preview, like the cube's spectrum. An
+    axis of text labels that isn't called `component` (I/Q, re/im) gives one quantity per label on both pages
+    (the run used to fail to open: "could not convert string to float"); Copy Python uses `np.take`. An own axis
+    stored without values, or a readout declared without axes (`dim0`), runs over the point index (it was greyed,
+    or failed to draw on a 2-axis sweep: "cannot reshape"). A trace axis shows its own unit (`gate (V)`), read
+    from where zarro keeps it; before, only a `freq` guessed as Hz had one. A readout of more than 25 M values
+    is listed as "too large to plot yet (55 M values)" under Not yet, and a run with nothing else to plot says so
+    in the middle instead of showing empty plots. The raw-readout cache is bounded at 1 GB instead of 8 arrays.
+    Reading only the part shown (step 2) is in src/orchid/databrowser/TODO.md. src/orchid/databrowser/plot2d.py,
+    plotdata.py, assets/js/plot/left.js, TODO.md, tests/test_databrowser_plot2d.py, docs/orchid.md.
+86. Data Viewer Browse (polish-07 follow-up): the run list is one card. Group headings (`14:00  96 runs` and a
+    hairline, or `2026-12-15 · bluefors` on Starred and All days) are 34 px rows inside it instead of a raised card
+    per group with a gap between, and the pinned heading is that same row drawn over the card. Go to date opens
+    inside the left pane at the root card's width, so it never covers the pane's edge; its cells shrink to fit.
+    While a day or fridge is grouped by hour the sort menu reads Newest first / Oldest first, both "by start
+    time", and leaves out Start time (the same there). assets/js/center.js, left.js, databrowser.css,
+    tests/test_databrowser_page.py, docs/orchid.md.
+87. Data Viewer Plot: events on plots for monitor runs (brief plot-1d/events, E1–E7). A monitor's events.yaml is
+    served with the run on the plots' time axis (t = time − first sample time), each parameter with its kind
+    (number, on/off, text), count, range and unit. Units come from an event's own `unit`, else this run's
+    procedure.yaml, else the newest run in the root that sweeps a controller of that name, same fridge first.
+    Parameters get Okabe–Ito colours that skip the plotted lines' colours, fixed while the page is open. Every plot
+    against time, in 1D and 2D, gets a 14 px event strip (hover tooltip, click to select, follows zoom), and state
+    lanes under the plots show numbers as a step line with their range, on/off as bands and text as labelled
+    segments. A new Events section, last in the right panel, has a chip per parameter (hide or show), a lanes
+    checkbox, List | State, and a listbox stepped with ↑/↓. Selecting an event draws its line through the plots
+    and lanes, moves the value chips to the nearest point, shows `t 5.01 s · Vgt −0.5 → 0.25 V` under the time
+    axis, scrolls a zoomed plot to it (Esc clears), and is kept in the URL and workspace.json (`events`).
+    PNG/SVG include strips and lanes, CSV adds <run>-events.csv, Copy Python reads the events, and the Browse
+    inspector has an `events  262 · Vgt, RF, Vsd, B` row. src/orchid/databrowser/events.py (new), app.py,
+    index.py, plotdata.py, plot2d.py, assets/js/plot/events.js (new), center.js, main.js, right.js,
+    assets/js/inspector.js, databrowser.css, tests/test_databrowser_events.py (new), docs/orchid.md.
+88. Data Viewer Plot, events follow-up: the event chip shows once, under the time axis of the lowest time plot, and
+    every plot keeps its normal x chip. The state lanes sit after all time plots (lines and time maps): inside the
+    lowest one, between its data and its time axis (its tick labels moved down, the plot taller by as much), as on the
+    Design board. Parameter colours never repeat: after the free Okabe–Ito colours come ink #181817, then #8E8E88.
+    Each parameter's colour is fixed at first appearance and saved in workspace.json (events.colors). The value chips
+    are drawn over the selected event's line, and the 2D page shows them at a saved event after a reload. On a run
+    with events, Measurements starts folded and the event list is at least 320 px tall. The Browse inspector's Grid
+    row drops "with events (262)". A lane's range text has a tooltip saying where the unit came from ("unit from
+    2026-12-04/bluefors/0001"). In the State view the hover and selected tints cover the sticky time cell too, as
+    one overlay over the row, so the time cell no longer stays white on hover or sits a pixel off when selected.
+    assets/js/plot/events.js, center.js, main.js, assets/js/inspector.js,
+    databrowser.css, tests/test_databrowser_events.py, docs/orchid.md.
+89. Data Viewer Plot (1D and 2D), right panel sections: a menu at the top of the right panel (the sunken track, the
+    open item raised with an orange icon and its name, the others icon only with the name as title and label) shows
+    one section at a time: Processing, Measurements, Pinned cuts (when the page has a map) and Events (when the run
+    has events.yaml). Tablist, tabs and tabpanels; ←/→, Home/End move between items, Enter or Space opens one. Each
+    section starts with its name and the selected plot on one line, and has the panel's full height. The open
+    section is remembered per run (URL and workspace.json, "panel"); one that doesn't apply opens Processing. The
+    page's first pin opens Pinned cuts; a click on an event strip's tick opens Events. The Measurements fold is gone
+    (always measured), and so is "Measurements starts folded on runs with events". Pinned cuts shows the selected
+    map's pins, or a note when there are none or another plot is selected. assets/js/plot/right.js, main.js,
+    events.js, plot.html, databrowser.css, tests/test_databrowser_right_panel.py, tests/test_databrowser_events.py,
+    docs/orchid.md.
+90. Data Viewer Plot, right panel follow-up: the section heading no longer repeats the section name (the open tab
+    shows it; the name stays as a heading for screen readers). Each section starts with one row: the selected plot
+    on the left, muted 12 px, and the section's action on the right (Copy, Clear all). On Events the row shows the
+    count, "262 of 262 events", moved up from the list's foot. assets/js/plot/right.js, events.js, databrowser.css,
+    tests/test_databrowser_right_panel.py, tests/test_databrowser_events.py, docs/orchid.md.
+91. zarro 0.2.6: every run failed to open ("property 'status' of 'Run' object has no setter", in the Data Viewer as
+    "Couldn't open this run: 422"). zarro's Vault now has read-only status, is_complete, started, finished and
+    duration; orchid's Run assigned them. Run now takes them from zarro and keeps only its fallback for started
+    (procedure.yaml, for runs whose metadata has none). The monitor runner passes its status as
+    StreamingWriter.close(status=): zarro 0.2.6 sets status after meta, with "completed" by default, so a stopped,
+    failed or interrupted monitor would have been saved as completed. A monitor's finished and duration_s are now
+    zarro's (measured from the writer's start). Needs zarro 0.2.6 (pyproject note). src/orchid/vault.py,
+    runner.py, pyproject.toml, docs/orchid.md.
+92. zarro 0.2.6, recorded at the start of a run: the runner passes the start metadata (the bench's and procedure's
+    metadata such as sample and operator, the fridge, and orchid's start time) to ZarrWriter/StreamingWriter as
+    meta=, so metadata.yaml has them while the run is going and the Data Viewer shows them before it ends; zarro
+    measures a monitor's duration from that same start. Sweeps pass scan="snake" or "raster" to MeasurementSchema,
+    so the vault's manifest records the visiting order for readers without orchid (zarro.Vault.scan, scan_order()).
+    Run's handling of old snake runs (stored in visiting order) now reads their mask in plain C order explicitly,
+    since zarro follows a recorded scan otherwise. runner.py (_start_metadata, _build_schema), vault.py,
+    tests/test_run_times.py (TestWhileRunning, TestScanRecorded), docs/orchid.md, docs/data-format.md.
+93. Data Viewer stands on its own (separating it, step 1): orchid.databrowser imports nothing else from orchid. It
+    reads runs with its own reader, orchid.databrowser.runs (orchid.vault's Run, the same reading, plus "plain":
+    the vault records its structure and, for a snake scan, its scan order, and isn't an old visiting-order snake
+    run), and finds ~/.orchid (ORCHID_HOME) itself. Copy Python opens a plain run with zarro's open_vault, other
+    runs with orchid.databrowser.runs.open_run (Plot snippets and the Browse inspector's, from /api/run "plain"),
+    imports process as P only when a plot has steps (no steps: zarro alone), and reads events with plain pyyaml
+    instead of orchid.utils.read_events. pyproject: extra "data" (flask, plotly). New
+    tests/test_databrowser_independent.py: no imports from orchid outside the viewer (modules and the code it
+    writes), the reader matches orchid.vault on every demo run, plain runs read the same in zarro alone, a
+    no-steps snippet runs with orchid unimportable, an old snake run copies with the viewer's reader and gives the
+    page's map. databrowser/runs.py (new), store.py, app.py, thumbs.py, plotdata.py, plot2d.py, events.py,
+    process.py, assets/js/inspector.js, pyproject.toml, tests (open_run from the viewer's reader; Copy Python
+    openers), docs/orchid.md, docs/data-format.md.
+94. Data Viewer tests stand on their own (separating it, step 2): they no longer read docs/design/data (git-ignored,
+    so ten test files only ran on one machine) or examples/data, and use no runner, bench or orchid.vault.
+    tests/databrowser_data.py writes the 20 demo runs into a temporary folder once per test session (plain zarr and
+    pyyaml, about 15 MB in a second) from tests/databrowser_demo.json: each run's procedure, metadata, manifest,
+    arrays (shape, dims, attributes, axis values), written points for the stopped runs, the events run's 262
+    events, and the card the index should give. Values follow the scenarios' formulas with seeded noise, so tests
+    that checked numbers from the old snapshot now compute them from the run (the peak on the line run, the event
+    value chips). write_sweep and write_monitor write small runs as the runner does (2-D traces per point, text
+    labels, axes stored without values, a monitor with events) in place of the runner in the plot, plot2d and
+    events tests. New tests/test_runner_to_viewer.py stays with orchid: runs orchid's runner and checks the viewer
+    reads its sweeps and monitors as it reads the helpers' (dims, quantities, cards, events), and that the viewer's
+    reader matches orchid.vault on every demo run and on the runner's runs (moved from
+    test_databrowser_independent.py, which now also checks that the viewer's tests import nothing else from
+    orchid). tests/test_run_times.py: the old-run check builds its run instead of reading examples/data/0001. The
+    whole suite passes in a checkout of only the files git keeps (1523 tests). tests/databrowser_data.py,
+    tests/databrowser_demo.json (new; not under tests/data/, which .gitignore's *data/ hides), test_databrowser_*.py,
+    tests/test_runner_to_viewer.py (new), tests/test_run_times.py, docs/orchid.md.
+95. The Data Viewer is now called the Data Browser, the name it keeps as its own package (orchid-databrowser, import
+    orchid_databrowser). The page: tab titles "Orchid Data Browser" and "Plot · Orchid Data Browser", the top bar's
+    mark "Orchid Data Browser" with the second part in --muted-on-well, 5.07:1 on the page (left out below 640 px wide, where it would run into the
+    centred tabs; the aria label keeps it). The command (orchid-data), the module (orchid.databrowser) and the
+    folders it keeps (~/.orchid/databrowser, <run>/.orchid) are unchanged. CLI help and its start line, docstrings,
+    docs/orchid.md (the "Data Browser (orchid-data)" section and links to it), docs/data-format.md, pyproject.toml,
+    examples/README.md. assets/index.html, plot.html, databrowser.css (.mark-sub), tests/test_databrowser_app.py.
+96. The Data Browser is a package of its own, orchid-databrowser (github.com/eeroqlab/orchid-databrowser, v0.1.0, taken
+    from commit cc58d90), and orchid's copy is gone: src/orchid/databrowser, its tests and demo runs, its chapter of
+    docs/orchid.md (now a short section with links) and docs/data-format.md, which moved there. `pip install
+    orchid[data]` installs it. The orchid-data command comes from it too, next to orchid-databrowser. A few lines stay
+    in src/orchid/databrowser so that old code runs when the package is installed: orchid.databrowser.runs, .process,
+    create_app and python -m orchid.databrowser; without it they say what to install. tests/test_runner_to_viewer.py
+    now sends real runs of every kind through the runner (all readout shapes, snake, two controllers together,
+    stopped, old-layout snake, monitor with events) and checks that the package's pages and reader read them, the
+    reader as orchid.vault does; skipped when the package isn't installed. New tests/test_databrowser_moved.py for the
+    old imports. pyproject.toml, README.md, docs/orchid.md.
+97. A Sweep or MultiSweep used again with another bench drove the first bench's controllers without a word: Procedure wrote
+    the controllers it looked up by name into the sweep it was given, so the next procedure found no name to look up.
+    The same happened on one bench when a controller was added again under its name. Procedure now resolves names in
+    copies of the sweeps and leaves the given ones as they were; controllers given as objects are kept. Changing a
+    sweep's values after making the procedure no longer reaches it: change proc.sweeps[i]. src/orchid/procedure.py,
+    tests/test_sweep_reuse.py (new), docs/orchid.md.
+98. Merged main (v0.1.2, changes of July and August 2026): host= on DashPlotter, DashPlotter.load(), DashPlotter.browse()
+    and ControlPanel (default 127.0.0.1; "0.0.0.0" accepts other machines on the network), their servers answer
+    several requests at once, and a 2D plot of a readout that returns a list or tuple. The version still comes from git
+    tags, not main's fixed 0.1.2. pyproject.toml, src/orchid/control_panel.py, plotting/_base.py, _browse.py, _dash.py.

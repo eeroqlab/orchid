@@ -1,29 +1,29 @@
-"""Example: 1D sweep with simulated instruments.
+"""Example: a 1D sweep with simulated instruments.
 
-Demonstrates the full orchid pipeline:
-  1. Create mock instruments
-  2. Set up ExperimentContext with parameters and readouts
-  3. Define a Procedure with a 1D sweep
-  4. Run the experiment
-  5. Read back saved data
+The whole pipeline in one short script:
+  1. mock instruments
+  2. a Bench with a controller and a readout
+  3. a Procedure with one sweep
+  4. run it (optionally watch it in the live viewer)
+  5. read the saved data back
+
+Run from the repository root:   python examples/example_1d_sweep.py
+To watch it live, start `orchid-viewer` in another terminal first and set WATCH = True below.
 """
 
 import numpy as np
-from src.orchid import (
-    DataKind,
-    ExperimentContext,
-    ExperimentRunner,
-    Parameter,
-    Procedure,
-    Readout,
-    Sweep,
-)
+import zarr
+
+from orchid import Bench, ExperimentRunner, Procedure, Sweep
+
+WATCH = False        # True: stream the run to the live viewer (bench.serve())
 
 
-# ── 1. Mock instruments ──────────────────────────────────────────────
+# ── 1. mock instruments ───────────────────────────────────────────────
 
 class MockVoltageSource:
-    """Simulated voltage source with one channel."""
+    """A voltage source with one channel."""
+
     def __init__(self):
         self._voltage = 0.0
 
@@ -33,67 +33,55 @@ class MockVoltageSource:
 
     @voltage.setter
     def voltage(self, v):
-        self._voltage = v
+        self._voltage = float(v)
 
 
 class MockLockin:
-    """Simulated lockin amplifier returning a signal dependent on voltage."""
+    """A lock-in amplifier whose signal depends on the source voltage."""
+
     def __init__(self, source: MockVoltageSource):
         self._source = source
 
     def read_x(self) -> float:
-        """Return X channel — a Lorentzian peak at V=0.5."""
+        """The X channel: a Lorentzian peak at V = 0.5 with a little noise."""
         v = self._source.voltage
         return 1.0 / (1.0 + ((v - 0.5) / 0.05) ** 2) + np.random.normal(0, 0.01)
 
 
-# ── 2. Set up context ────────────────────────────────────────────────
+source = MockVoltageSource()
+lockin = MockLockin(source)
 
-vs = MockVoltageSource()
-lockin = MockLockin(vs)
+# ── 2. the bench ──────────────────────────────────────────────────────
 
-ctx = ExperimentContext(data_root="./example_data", metadata={"sample": "test_chip"})
+bench = Bench(data_root="./example_data", metadata={"sample": "test_chip"})
+bench.add_instrument("voltage_source", source)
+bench.add_instrument("lockin", lockin)
+bench.add_controller("Vgt", instrument="voltage_source", attr="voltage", unit="V")
+bench.add_readout("lockin_X", kind="scalar", get_func=lockin.read_x, unit="V")
 
-# Register instruments
-ctx.add_instrument("voltage_source", vs)
-ctx.add_instrument("lockin", lockin)
-
-# Register control parameter
-Vgt = ctx.add_parameter("Vgt", instrument="voltage_source", attr="voltage", unit="V")
-
-# Register readout
-lockin_X = ctx.add_readout(
-    "lockin_X",
-    kind=DataKind.SCALAR,
-    get_func=lockin.read_x,
-    unit="V",
-    contains="X quadrature",
-)
-
-
-# ── 3. Define procedure ──────────────────────────────────────────────
+# ── 3. the procedure ──────────────────────────────────────────────────
 
 proc = Procedure(
     name="gate_sweep",
-    context=ctx,
-    sweeps=[Sweep(parameter=Vgt, values=np.linspace(0, 1, 101))],
+    bench=bench,
+    sweeps=[Sweep("Vgt", np.linspace(0, 1, 101))],
     readouts=["lockin_X"],
-    settle_time=0.0,  # no settle needed for simulation
-    tags=["example", "1d"],
 )
 
+# ── 4. run it ─────────────────────────────────────────────────────────
 
-# ── 4. Run ────────────────────────────────────────────────────────────
+if WATCH:
+    server = bench.serve()
+    print(f"Live endpoint on {server.url}; start orchid-viewer and watch.")
 
-if __name__ == "__main__":
-    runner = ExperimentRunner()
-    data_dir = runner.run(proc)
+data_dir = ExperimentRunner().run(proc)
 
-    # ── 5. Read back ──────────────────────────────────────────────────
-    import zarr
+# ── 5. read the data back ─────────────────────────────────────────────
 
-    z = zarr.open(str(data_dir / "vault.zarr"), mode="r")
-    print(f"\nArrays in vault: {list(z.keys())}")
-    print(f"Vgt shape: {z['Vgt'][:].shape}")
-    print(f"lockin_X shape: {z['lockin_X'][:].shape}")
-    print(f"lockin_X first 5 values: {z['lockin_X'][:5]}")
+vault = zarr.open(str(data_dir / "vault.zarr"), mode="r")
+signal = vault["lockin_X"][:]
+print(f"{signal.shape[0]} points saved in {data_dir}; the peak is {signal.max():.2f} at Vgt = "
+      f"{np.linspace(0, 1, 101)[signal.argmax()]:.2f} V")
+
+if WATCH:
+    bench.stop_serving()

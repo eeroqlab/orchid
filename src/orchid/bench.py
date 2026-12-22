@@ -9,6 +9,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+import numpy as np
+from zarro import TrailingDim
+
 from .instrument import InstrumentAdapter
 from .controller import (
     DataKind, Controller, ControllerBase, PhysicalController, VirtualController,
@@ -37,6 +40,69 @@ def _func_source(func) -> str | None:
         return repr(func)
 
 
+def _dims_for_yaml(dims: list[TrailingDim] | None) -> list[dict] | None:
+    """Trailing dimensions as plain YAML: name, and unit / data_units / values where they are set."""
+    if dims is None:
+        return None
+    out = []
+    for d in dims:
+        entry: dict = {"name": d.name}
+        if d.unit is not None:
+            entry["unit"] = d.unit
+        if d.data_units is not None:
+            entry["data_units"] = list(d.data_units)
+        if d.values is not None:
+            entry["values"] = list(d.values) if isinstance(d.values, list) else np.asarray(d.values, dtype=float).tolist()
+        out.append(entry)
+    return out
+
+
+def _saved_axes(rcfg: dict) -> tuple[str | None, list[TrailingDim] | None, bool]:
+    """The unit and trailing dimensions of a saved readout, and whether the file used the old format.
+
+    Files saved before dimensions were TrailingDim objects described layers with ``contains`` (a list of
+    labels, with the dimensions after the layer axis in ``trailing_dims``), per-layer units as a list
+    ``unit``, and ``units`` instead of ``data_units``; a ``contains`` string was only a description.
+    """
+    unit, contains, raw = rcfg.get("unit"), rcfg.get("contains"), rcfg.get("trailing_dims")
+    old = contains is not None or isinstance(unit, list) or any(isinstance(d, dict) and "units" in d for d in raw or [])
+    dims = []
+    for entry in raw or []:
+        entry = dict(entry)
+        if "units" in entry:
+            entry["data_units"] = entry.pop("units")
+        dims.append(entry)
+    shape = tuple(rcfg.get("shape") or ())
+    if isinstance(contains, list) and shape and shape[0] == len(contains) and not any(d.get("name") == "component" for d in dims):
+        dims.insert(0, {"name": "component", "values": list(contains)})
+    if isinstance(unit, list):
+        layer = next((d for d in dims if d.get("name") == "component"), None)
+        if layer is not None and layer.get("data_units") is None and len(unit) == len(layer.get("values") or []):
+            layer["data_units"] = list(unit)
+        unit = None
+    if raw is None and not dims:
+        return unit, None, old
+    return unit, [TrailingDim(d["name"], unit=d.get("unit"), data_units=d.get("data_units"), values=d.get("values"))
+                  for d in dims], old
+
+
+def _refuse_contains(where: str, name: str, contains) -> None:
+    """``contains`` was removed: say what to write instead."""
+    if isinstance(contains, (list, tuple)):
+        raise TypeError(
+            f"{where}({name!r}): contains was removed. Name the layers as a trailing dimension: "
+            f"trailing_dims=[TrailingDim(\"component\", values={list(contains)!r}), ...] "
+            "(one TrailingDim per trailing axis, in order; from orchid import TrailingDim)"
+        )
+    raise TypeError(
+        f"{where}({name!r}): contains was removed, and a description has no replacement: "
+        "the readout's name, unit and trailing_dims describe it"
+    )
+
+
+_REMOVED = object()      # default of the removed `contains` argument, to recognise it was given
+
+
 @dataclass
 class Bench:
     """Container for all instruments, controllers, and readouts.
@@ -48,11 +114,16 @@ class Bench:
     data_root : str or Path
         Root directory where experiment data will be saved.
     metadata : dict
-        User metadata (sample name, operator, fridge, etc.).
+        User metadata (sample name, operator, etc.).
+    fridge : str, optional
+        The fridge (or setup) this bench measures on, e.g. ``"iceox"``. Every run records it in
+        ``procedure.yaml`` and ``metadata.yaml``. Data usually lives in a folder per fridge
+        (``data_root="data/2026-12-06/iceox"``); the runner does not build that path itself.
     """
 
     data_root: str | Path = "./data"
     metadata: dict = field(default_factory=dict)
+    fridge: str | None = None
 
     instruments: dict[str, InstrumentAdapter] = field(default_factory=dict, init=False)
     controllers: dict[str, ControllerBase] = field(default_factory=dict, init=False)
@@ -67,14 +138,49 @@ class Bench:
     _event_log: list | None = field(default=None, init=False, repr=False)
     _event_callback: Callable | None = field(default=None, init=False, repr=False)
 
+    # The live endpoint's publisher — set by serve(); the runner streams every run to it
+    _publisher: Any = field(default=None, init=False, repr=False)
+    _server: Any = field(default=None, init=False, repr=False)
+
     # Event suppression flag — set by suppress_events() during bulk operations
     _suppress_events: bool = field(default=False, init=False, repr=False)
 
     # Gate arrays registered via add_gate_array()
     _gate_arrays: dict = field(default_factory=dict, init=False, repr=False)
 
+    # The runner warns once per bench when a saved run has no fridge to record
+    _fridge_warned: bool = field(default=False, init=False, repr=False)
+
     def __post_init__(self):
         self.data_root = Path(self.data_root)
+        if self.fridge is not None:
+            if not isinstance(self.fridge, str) or not self.fridge.strip():
+                raise ValueError(f"fridge must be a non-empty name, not {self.fridge!r}")
+            self.fridge = self.fridge.strip()
+
+    def serve(self, port: int | None = None, **options):
+        """Start the live endpoint: viewers on this machine can follow every run of this bench.
+
+        Listens on localhost only (port 8765, or ``$ORCHID_PORT``, or ``port``); viewers need the token
+        in ``~/.orchid/token``. Returns the server; calling this again while serving returns the same one.
+        Fails with :class:`~orchid.endpoint.server.EndpointError` if the port is taken, for example by
+        another bench that is serving. Stop with :meth:`stop_serving`.
+        """
+        from .endpoint.publisher import Publisher
+        from .endpoint.server import EndpointServer
+
+        if self._server is not None and self._server.running:
+            return self._server
+        publisher = Publisher()
+        server = EndpointServer(publisher, port=port, **options).start()
+        self._publisher, self._server = publisher, server
+        return server
+
+    def stop_serving(self) -> None:
+        """Stop the live endpoint and disconnect its viewers. Does nothing if it is not serving."""
+        server, self._server, self._publisher = self._server, None, None
+        if server is not None:
+            server.close()
 
     def add_instrument(
         self,
@@ -314,8 +420,9 @@ class Bench:
         instrument: "InstrumentAdapter | str | None" = None,
         attr: str | None = None,
         shape: tuple[int, ...] | None = None,
-        unit: str | list[str] | None = None,
-        contains: str | list[str] | None = None,
+        unit: str | None = None,
+        trailing_dims: list[TrailingDim] | None = None,
+        contains=_REMOVED,
     ):
         """Register a measurement readout.
 
@@ -338,10 +445,26 @@ class Bench:
         shape : tuple, optional
             Trailing shape for trace/image readouts.
         unit : str, optional
-            Physical unit.
-        contains : str, optional
-            Description of what is measured.
+            Physical unit of the measured data. Layers with different units (a VNA's
+            magnitude and phase) give theirs as ``data_units`` of the layer dimension.
+        trailing_dims : list of TrailingDim, optional
+            The axes of a trace or image readout, one :class:`TrailingDim` per trailing axis,
+            in order (fewer entries describe the first axes)::
+
+                trailing_dims=[TrailingDim("component", values=["mag", "phase"], data_units=["dB", "deg"]),
+                               TrailingDim("freq", unit="Hz", values=freqs)]
+
+            They are stored with each run. After changing the instrument (center, span),
+            change the values without registering again::
+
+                bench.readouts["S21"].update(trailing_dims={"freq": freqs})
+
+        contains :
+            Removed: layers are a ``TrailingDim("component", values=[...])``. Giving it raises
+            ``TypeError`` with the line to write instead.
         """
+        if contains is not _REMOVED:
+            _refuse_contains("add_readout", name, contains)
         if isinstance(kind, str):
             kind = DataKind(kind)
         if isinstance(instrument, str):
@@ -354,7 +477,7 @@ class Bench:
             attr=attr,
             shape=shape,
             unit=unit,
-            contains=contains,
+            trailing_dims=trailing_dims,
         )
         self.readouts[name] = readout
 
@@ -367,8 +490,9 @@ class Bench:
         kind: DataKind | str = DataKind.SCALAR,
         shape: tuple[int, ...] | None = None,
         unit: str | None = None,
-        contains: str | list[str] | None = None,
         setup: Callable[[], None] | None = None,
+        trailing_dims: list[TrailingDim] | None = None,
+        contains=_REMOVED,
     ) -> VirtualReadout:
         """Register a derived readout computed from physical readout data.
 
@@ -397,8 +521,6 @@ class Bench:
             Trailing shape for trace/image outputs. Required for non-scalar.
         unit : str, optional
             Physical unit of the computed result.
-        contains : str or list of str, optional
-            Description of the computed quantity.
         setup : callable or None, optional
             Zero-argument callable (sync or async) invoked by the runner
             **before** the sources are re-read for this virtual readout.
@@ -409,6 +531,11 @@ class Bench:
                     bench["vna_stop"]  = bench["vna_center"] + 5e6
 
                 bench.add_virtual_readout("res_fit", ..., setup=narrow_span)
+
+        trailing_dims : list of TrailingDim, optional
+            Axes of a trace or image result, as for :py:meth:`add_readout`.
+        contains :
+            Removed, as for :py:meth:`add_readout`.
 
         Returns
         -------
@@ -431,6 +558,8 @@ class Bench:
                 unit="dB",
             )
         """
+        if contains is not _REMOVED:
+            _refuse_contains("add_virtual_readout", name, contains)
         if isinstance(kind, str):
             kind = DataKind(kind)
         missing = [s for s in sources if s not in self.readouts]
@@ -451,14 +580,14 @@ class Bench:
             transform=transform,
             shape=shape,
             unit=unit,
-            contains=contains,
             setup=setup,
+            trailing_dims=trailing_dims,
         )
         self.readouts[name] = vrd
         return vrd
 
     def remove_instrument(self, name: str) -> None:
-        """Remove an instrument and all parameters/readouts that depend on it.
+        """Remove an instrument and the controllers that use it (readouts are left in place).
 
         Parameters
         ----------
@@ -468,10 +597,10 @@ class Bench:
         if name not in self.instruments:
             raise KeyError(f"No instrument named {name!r}")
         adapter = self.instruments.pop(name)
-        # Remove controllers that reference this instrument
+        # Remove controllers that reference this instrument (virtual controllers have no instrument)
         to_remove = [
             pname for pname, p in self.controllers.items()
-            if p.instrument is adapter
+            if getattr(p, "instrument", None) is adapter
         ]
         for pname in to_remove:
             del self.controllers[pname]
@@ -749,6 +878,7 @@ class Bench:
         config: dict = {
             "bench": {
                 "data_root": str(self.data_root),
+                "fridge": self.fridge,
                 "metadata": dict(self.metadata),
             },
             "instruments": {},
@@ -850,7 +980,7 @@ class Bench:
                 "kind": str(ro.kind),
                 "shape": list(ro.shape) if ro.shape is not None else None,
                 "unit": ro.unit,
-                "contains": ro.contains,
+                "trailing_dims": _dims_for_yaml(ro.trailing_dims),
             }
             if isinstance(ro, VirtualReadout):
                 vro_entry: dict = {
@@ -931,6 +1061,7 @@ class Bench:
         bench = cls(
             data_root=bench_cfg.get("data_root", "./data"),
             metadata=bench_cfg.get("metadata", {}),
+            fridge=bench_cfg.get("fridge"),
         )
 
         failed_instruments: set[str] = set()
@@ -1077,7 +1208,12 @@ class Bench:
                 break
 
         # ── readouts ──────────────────────────────────────────────────
+        old_format = []
         for rname, rcfg in config.get("readouts", {}).items():
+            unit, dims, was_old = _saved_axes(rcfg)
+            if was_old:
+                old_format.append(rname)
+            rcfg = {**rcfg, "unit": unit, "trailing_dims": _dims_for_yaml(dims)}
             if rcfg.get("virtual"):
                 bench._stubs[rname] = {
                     "kind": "readout",
@@ -1087,6 +1223,7 @@ class Bench:
                     "shape": rcfg.get("shape"),
                     "sources": rcfg.get("sources", []),
                     "transform_src": rcfg.get("transform_src"),
+                    "trailing_dims": rcfg.get("trailing_dims"),
                 }
                 continue
 
@@ -1101,6 +1238,7 @@ class Bench:
                     "unit": rcfg.get("unit"),
                     "shape": rcfg.get("shape"),
                     "get_func_src": rcfg.get("get_func_src"),
+                    "trailing_dims": rcfg.get("trailing_dims"),
                 }
                 continue
             if instr_name in failed_instruments:
@@ -1110,6 +1248,7 @@ class Bench:
                     "readout_kind": rcfg.get("kind", "scalar"),
                     "unit": rcfg.get("unit"),
                     "shape": rcfg.get("shape"),
+                    "trailing_dims": rcfg.get("trailing_dims"),
                 }
                 continue
             raw_shape = rcfg.get("shape")
@@ -1119,9 +1258,12 @@ class Bench:
                 instrument=instr_name,
                 attr=attr,
                 shape=tuple(raw_shape) if raw_shape is not None else None,
-                unit=rcfg.get("unit"),
-                contains=rcfg.get("contains"),
+                unit=unit,
+                trailing_dims=dims,
             )
+        if old_format:
+            print(f"Bench.load: {', '.join(old_format)} saved in the old format (contains / list units / units) "
+                  "were translated to TrailingDim; call bench.save() again to update the file.")
 
         # ── gate arrays ───────────────────────────────────────────────
         for ga_name, ga_cfg in config.get("gate_arrays", {}).items():

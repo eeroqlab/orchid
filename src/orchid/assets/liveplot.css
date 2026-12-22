@@ -2,28 +2,31 @@
    Orchid Live Plotter — DashPlotter stylesheet
 
    Theming is done by setting a single className on #lp-root
-   (`theme-orchid`, `theme-t1000`, `theme-vitsoe`, `theme-modern`,
-   `theme-console`).  Each theme block sets a uniform set of CSS
+   (`theme-orchid`, `theme-orchid-dark`, `theme-t1000`, `theme-vitsoe`,
+   `theme-modern`, `theme-console`).  Each theme block sets a uniform set of CSS
    variables; everything below reads only from those variables.
    ════════════════════════════════════════════════════════════════════ */
 
 /* ───────────────────── Theme tokens ────────────────────────────── */
+/* Orchid, the default: the warm palette (docs/orchid_theme/orchid-theme-warm.md). Six brand colours: near-black
+   #0B0B0B, warm grey #52514E, white, deep green #1F4D3A, gold #F3D27F (attention only), cream #EEECE6; the other
+   roles (viewer.css, #lp-root.theme-orchid) are derived from them. Keep in step with plotting/_themes.py. */
 .theme-orchid {
-  --surface: #f2f0f7;
-  --panel: #ffffff;
-  --panel-border: #ddd8ea;
-  --hairline: #ddd8ea;
-  --ink: #1a1628;
-  --ink-mute: #5c5470;
-  --ink-faint: #9b96ab;
-  --accent: #6d28d9;
-  --accent-soft: rgba(109, 40, 217, 0.10);
-  --on-accent: #ffffff;
-  --ok: #16a34a;
-  --err: #dc2626;
-  --trace-0: #4878d0;
-  --trace-1: #ee854a;
-  --trace-2: #6acc64;
+  --surface: #EEECE6;               /* bg: brand cream */
+  --panel: #FFFFFF;                 /* brand white: cards, header, menus */
+  --panel-border: #DEDBD3;          /* border: card borders */
+  --hairline: #ECE9E2;              /* hair: dividers, plot gridlines */
+  --ink: #0B0B0B;                   /* text: brand near-black (19:1 on white) */
+  --ink-mute: #52514E;              /* muted: brand warm grey (7.9:1 on white, 6.7:1 on cream) */
+  --ink-faint: #52514E;             /* small labels, units, indices: muted too (the palette has one muted grey) */
+  --accent: #1F4D3A;                /* brand deep green: active, selected (9.6:1 on white) */
+  --accent-soft: #E4ECE7;           /* accent-tint: selected backgrounds, the running pill */
+  --on-accent: #FFFFFF;
+  --ok: #2F7A55;                    /* live: brighter than the accent, so it reads as alive */
+  --err: #B3412E;                   /* danger */
+  --trace-0: #0B0B0B;               /* single traces: near-black, never the accent */
+  --trace-1: #2f6f8f;
+  --trace-2: #7A5A12;
   --font: "Helvetica Neue", Helvetica, Arial, sans-serif;
   --mono: "Helvetica Neue", Helvetica, Arial, sans-serif;
   --label-tt: none;
@@ -43,7 +46,7 @@
   --hairline: #c8c0ac;
   --ink: #1f1b15;
   --ink-mute: #5a5142;
-  --ink-faint: #8b8170;
+  --ink-faint: #6b6255;             /* ≥ 4.5:1 on panel and surface (small labels, units, indices) */
   --accent: #cc5500;
   --accent-soft: rgba(204, 85, 0, 0.12);
   --on-accent: #fff;
@@ -71,7 +74,7 @@
   --hairline: #d8d2c4;
   --ink: #1a1714;
   --ink-mute: #6b6457;
-  --ink-faint: #9a9384;
+  --ink-faint: #696459;             /* ≥ 4.5:1 on panel and surface (small labels, units, indices) */
   --accent: #8a2a1f;
   --accent-soft: rgba(138, 42, 31, 0.10);
   --on-accent: #fff;
@@ -99,7 +102,7 @@
   --hairline: #e5e4e0;
   --ink: #16181a;
   --ink-mute: #5e6166;
-  --ink-faint: #9aa0a6;
+  --ink-faint: #696e72;             /* ≥ 4.5:1 on panel and surface (small labels, units, indices) */
   --accent: #006a52;
   --accent-soft: rgba(0, 106, 82, 0.10);
   --on-accent: #fff;
@@ -127,7 +130,7 @@
   --hairline: #2e2a22;
   --ink: #e8e0cf;
   --ink-mute: #a39a87;
-  --ink-faint: #6b6557;
+  --ink-faint: #948e7f;             /* ≥ 4.5:1 on panel and surface (small labels, units, indices) */
   --accent: #e0922f;
   --accent-soft: rgba(224, 146, 47, 0.14);
   --on-accent: #1a1612;
@@ -146,6 +149,37 @@
   --d-pad: 22px;
   --d-rail: 300px;
   --d-header: 64px;
+}
+
+/* Dark Orchid: the same palette on black. Near-black #0B0B0B is the page, cream the text, gold the accent (active,
+   selected: 13:1 on black), a lighter green #6FB08F the live colour (the brand's deep green is 2:1 on black); attention
+   is amber (viewer.css #lp-root.theme-orchid-dark has the derived roles). Keep in step with plotting/_themes.py. */
+.theme-orchid-dark {
+  --surface: #0B0B0B;               /* bg: brand near-black */
+  --panel: #171715;                 /* cards, header, menus: a warm lift off black */
+  --panel-border: #31312E;
+  --hairline: #262624;
+  --ink: #EEECE6;                   /* text: brand cream (15:1 on the card) */
+  --ink-mute: #A8A49B;              /* muted (7.2:1 on the card) */
+  --ink-faint: #A8A49B;
+  --accent: #F3D27F;                /* brand gold: active, selected */
+  --accent-soft: #363124;           /* accent-tint */
+  --on-accent: #0B0B0B;
+  --ok: #6FB08F;                    /* live */
+  --err: #E07A65;                   /* danger */
+  --trace-0: #EEECE6;               /* single traces: cream */
+  --trace-1: #7FB6D9;
+  --trace-2: #B9A3D9;
+  --font: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --mono: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --label-tt: none;
+  --label-tracking: 0;
+  --label-weight: 500;
+  --radius: 6px;
+  --d-gap: 14px;
+  --d-pad: 18px;
+  --d-rail: 300px;
+  --d-header: 60px;
 }
 
 /* ───────────────────── Reset / page chrome ─────────────────────── */
@@ -294,9 +328,12 @@ body {
   animation: lp-pulse 1.6s ease-out infinite;
 }
 @keyframes lp-pulse {
-  0%   { box-shadow: 0 0 0 0   color-mix(in srgb, var(--accent) 55%, transparent); }
+  0%   { box-shadow: 0 0 0 0   color-mix(in srgb, var(--live, var(--accent)) 55%, transparent); }
   70%  { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 0%,  transparent); }
   100% { box-shadow: 0 0 0 0   color-mix(in srgb, var(--accent) 0%,  transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lp-dot-pulse { animation: none; }          /* the accent colour and the "Running" label still say it */
 }
 
 /* Acquisition buttons */
@@ -311,15 +348,16 @@ body {
   border: 1px solid var(--hairline);
   background: transparent;
   color: var(--ink);
-  transition: background .12s, color .12s, border-color .12s;
+  transition: background .12s, color .12s, border-color .12s, transform .12s;
 }
 .lp-btn:hover { border-color: var(--ink-mute); }
+.lp-btn:active:not(:disabled) { transform: scale(0.96); }
 .lp-btn-primary {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--on-accent);
 }
-.lp-btn-primary:hover { filter: brightness(1.05); }
+.lp-btn-primary:hover { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); }
 .lp-btn-ghost { color: var(--ink-mute); }
 
 /* Stop button */
@@ -376,10 +414,10 @@ body {
   background: var(--panel);
   border: 1px solid var(--hairline);
   border-radius: var(--radius);
-  box-shadow: 0 12px 36px rgba(0, 0, 0, .10);
+  box-shadow: var(--shadow-pop, 0 12px 36px rgba(0, 0, 0, .10));     /* the viewer sets --shadow-pop per theme */
   z-index: 50;
 }
-.theme-console .lp-appearance-panel {
+.theme-console .lp-appearance-panel, .theme-orchid-dark .lp-appearance-panel {
   box-shadow: 0 12px 36px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .04);
 }
 .lp-appearance-heading {
@@ -394,7 +432,7 @@ body {
   padding: 8px 10px; border-radius: var(--radius);
 }
 .lp-theme-option-label:hover { background: var(--accent-soft); }
-.lp-theme-option-label input[type="radio"] { display: none; }
+.lp-theme-option-label input[type="radio"] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .lp-theme-option-label:has(input:checked) { background: var(--accent-soft); }
 
 .lp-theme-option {
@@ -458,7 +496,7 @@ body {
   font-family: var(--mono); font-size: 10px; color: var(--ink-faint);
   margin-top: 2px;
 }
-.lp-panel-actions { display: flex; gap: 6px; }
+.lp-panel-actions { display: flex; gap: 8px; }
 
 .lp-graph { flex: 1 1 auto; min-height: 0; }
 .lp-graph .js-plotly-plot, .lp-graph .plot-container, .lp-graph .svg-container {
@@ -614,7 +652,8 @@ body {
   font-family: var(--mono); font-size: 14px; font-weight: 700;
   color: var(--accent); margin-right: 3px;
 }
-.lp-btn-sm { font-size: 10px; padding: 2px 8px; }
+.lp-btn-sm { font-size: 10px; padding: 2px 8px; position: relative; }
+.lp-btn-sm::after { content: ""; position: absolute; inset: -11px -3px; }   /* a 40 px tall target; the 8 px gaps keep neighbours apart */
 
 /* ───────────────────── Plotly modebar / hover polish ───────────── */
 .modebar { right: 4px !important; top: 4px !important; }
