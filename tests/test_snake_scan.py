@@ -171,7 +171,7 @@ def test_reader_aligns_snake_runs_written_by_older_versions(tmp_path):
 
 
 def test_to_xarray_aligns_snake_runs_written_by_older_versions(tmp_path):
-    """The Data Viewer's Copy Python snippet loads a readout with open_run(...).to_xarray(...)."""
+    """The Data Browser's Copy Python snippet loads a readout with open_run(...).to_xarray(...)."""
     path = run(tmp_path, [Sweep("x", X3), Sweep("y", Y4)])
     make_legacy(path, (3, 4))
 

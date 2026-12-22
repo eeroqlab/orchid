@@ -26,7 +26,7 @@ orchid-viewer                                         # in another terminal
 | `cube` | a 3D scan: sliders, *latest*, and the layout coming back on the next run |
 | `parametric` | two controllers moving together on one axis |
 | `images` | an image with components (VNA `mag`/`phase`) as a line against `freq` and a lock-in's `X`/`Y` as lines against `Vgt`; pick another *Component*, or tick *index*, in **Edit** |
-| `lockin` | a 1D sweep of `Vgt` with a scalar `current` and a lock-in trace of components (`X`, `Y`), no image: in the Data Viewer the form's *Component* on a 1D run |
+| `lockin` | a 1D sweep of `Vgt` with a scalar `current` and a lock-in trace of components (`X`, `Y`), no image: in the Data Browser the form's *Component* on a 1D run |
 | `vna_scan` | a 2D scan (`Vsd` × `Vgt`) of a VNA readout `s21`, a `(2, 801)` image (`mag`, `phase`) over frequency: the `mag` trace with a slider per axis; add a heatmap of `freq` × `Vgt` (`Vsd` on a slider) with *Component* `phase`, a line against `Vgt` at one frequency, or every trace at once: a heatmap with Y = `Vsd ▸ Vgt` |
 | `camera` | a 2-D frame per point as a heatmap of its `x` and `y`, with sliders |
 | `layers` | an image's `mag` component plotted directly and through a virtual readout, and its minimum as a line (virtual readouts are for derived values) |

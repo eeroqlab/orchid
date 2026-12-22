@@ -1,4 +1,4 @@
-"""Orchid Data Viewer: browse saved runs by day and fridge, with thumbnails and an inspector.
+"""Orchid Data Browser: browse saved runs by day and fridge, with thumbnails and an inspector.
 
 Start it with ``orchid-data ROOT`` (or ``python -m orchid.databrowser ROOT``), or from Python::
 

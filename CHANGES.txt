@@ -1219,3 +1219,10 @@ Layouts saved before are translated when loaded.
     whole suite passes in a checkout of only the files git keeps (1523 tests). tests/databrowser_data.py,
     tests/databrowser_demo.json (new; not under tests/data/, which .gitignore's *data/ hides), test_databrowser_*.py,
     tests/test_runner_to_viewer.py (new), tests/test_run_times.py, docs/orchid.md.
+95. The Data Viewer is now called the Data Browser, the name it keeps as its own package (orchid-databrowser, import
+    orchid_databrowser). The page: tab titles "Orchid Data Browser" and "Plot · Orchid Data Browser", the top bar's
+    mark "Orchid Data Browser" with the second part in --muted-on-well, 5.07:1 on the page (left out below 640 px wide, where it would run into the
+    centred tabs; the aria label keeps it). The command (orchid-data), the module (orchid.databrowser) and the
+    folders it keeps (~/.orchid/databrowser, <run>/.orchid) are unchanged. CLI help and its start line, docstrings,
+    docs/orchid.md (the "Data Browser (orchid-data)" section and links to it), docs/data-format.md, pyproject.toml,
+    examples/README.md. assets/index.html, plot.html, databrowser.css (.mark-sub), tests/test_databrowser_app.py.

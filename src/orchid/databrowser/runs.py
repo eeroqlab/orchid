@@ -1,6 +1,6 @@
-"""Read a run folder for the Data Viewer: zarro's :class:`zarro.Vault` plus what the run folder's YAML adds.
+"""Read a run folder for the Data Browser: zarro's :class:`zarro.Vault` plus what the run folder's YAML adds.
 
-The Data Viewer reads runs with this module and imports nothing else from orchid, so it can live in its own
+The Data Browser reads runs with this module and imports nothing else from orchid, so it can live in its own
 package (``tests/test_databrowser_independent.py`` keeps it so). It reads what orchid's runner writes, as
 ``docs/data-format.md`` describes; :mod:`orchid.vault` is orchid's own copy, and both are tested on the same runs.
 

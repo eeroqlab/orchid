@@ -1,4 +1,4 @@
-"""orchid's runner and the Data Viewer agree on the run folder (docs/data-format.md).
+"""orchid's runner and the Data Browser agree on the run folder (docs/data-format.md).
 
 The viewer's own tests write their runs without orchid (tests/databrowser_data.py: the demo runs, ``write_sweep``,
 ``write_monitor``). These tests run the real runner and check that the viewer reads what it writes the same way,

@@ -1,4 +1,4 @@
-# Data Viewer: to do
+# Data Browser: to do
 
 ## Plot page: read only the part shown (step 2 of 2-D traces per point)
 

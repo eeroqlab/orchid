@@ -1,4 +1,4 @@
-"""Per-person files of the Data Viewer, in ``$ORCHID_HOME/databrowser/`` (default ``~/.orchid/databrowser/``).
+"""Per-person files of the Data Browser, in ``$ORCHID_HOME/databrowser/`` (default ``~/.orchid/databrowser/``).
 
 - ``starred.json``: starred runs, each ``{"root": absolute data root, "path": run path relative to it}``,
   so the same relative path under two roots stays two runs. Nothing is written into run folders, so

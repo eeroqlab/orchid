@@ -35,7 +35,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The Data Viewer (orchid-data): `pip install orchid[data]`. Besides numpy, pyyaml, zarro and zarr (above) it needs
+# The Data Browser (orchid-data): `pip install orchid[data]`. Besides numpy, pyyaml, zarro and zarr (above) it needs
 # Flask and plotly's JavaScript bundle. Both come with dash today; they are listed so the viewer keeps them when it
 # becomes its own package (it imports nothing else from orchid: tests/test_databrowser_independent.py).
 data = [

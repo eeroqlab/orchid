@@ -1,4 +1,4 @@
-"""Demo runs for the Data Viewer's tests, written with plain zarr and pyyaml (the format in docs/data-format.md).
+"""Demo runs for the Data Browser's tests, written with plain zarr and pyyaml (the format in docs/data-format.md).
 
 ``tests/databrowser_demo.json`` holds the 20 demo runs of ``docs/design/data`` without their values: each
 run's procedure.yaml and metadata.yaml, the vault's manifest and arrays (shapes, dtypes, fill values, dimension

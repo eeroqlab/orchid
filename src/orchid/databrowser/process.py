@@ -1,4 +1,4 @@
-"""Processing steps for the Data Viewer's Plot page: lines (1D) and planes or blocks of a gridded run (2D).
+"""Processing steps for the Data Browser's Plot page: lines (1D) and planes or blocks of a gridded run (2D).
 
 Plain numpy, one function per step. The Plot page, its **Copy Python** snippet and the Browse thumbnail all
 call these, so a snippet gives exactly the arrays the page draws::

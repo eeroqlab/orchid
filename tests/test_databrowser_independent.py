@@ -1,4 +1,4 @@
-"""The Data Viewer stands on its own: it imports nothing from orchid outside ``orchid.databrowser``, reads runs with
+"""The Data Browser stands on its own: it imports nothing from orchid outside ``orchid.databrowser``, reads runs with
 its own reader (``orchid.databrowser.runs``, the same as ``orchid.vault``), and its Copy Python needs zarro alone
 for runs zarro reads the same way (separating the viewer, step 1)."""
 

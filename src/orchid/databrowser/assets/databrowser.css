@@ -1,4 +1,4 @@
-/* Orchid Data Viewer: the orange studio look (brief §2). Every colour, radius and shadow is a variable here. */
+/* Orchid Data Browser: the orange studio look (brief §2). Every colour, radius and shadow is a variable here. */
 
 @font-face { font-family: "Geist"; font-weight: 400; font-display: swap; src: url("fonts/Geist-Regular.woff2") format("woff2"); }
 @font-face { font-family: "Geist"; font-weight: 500; font-display: swap; src: url("fonts/Geist-Medium.woff2") format("woff2"); }
@@ -57,6 +57,8 @@ h1, h2, p { margin: 0; }
 .top-left { display: flex; align-items: center; gap: 18px; min-width: 0; }   /* equal side columns keep the tabs at the page centre */
 .mark { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; color: var(--text); text-decoration: none; }
 .mark-dot { width: 14px; height: 14px; border-radius: 50%; background: var(--go); box-shadow: 0 0 0 1px var(--go-ring); }
+.mark-sub { margin-left: -4px; font-weight: 400; color: var(--muted-on-well); white-space: nowrap; }   /* "Orchid Data Browser": the product, then what it is; 5.07:1 on --chassis (--muted is 3.92:1) */
+@media (max-width: 640px) { .mark-sub { display: none; } }   /* the left column is too narrow for it beside the centred tabs */
 .crumbs-top { display: flex; align-items: center; gap: 8px; color: var(--muted); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .crumbs-top .sep { opacity: .5; }
 .crumbs-top > :last-child { color: var(--text); }

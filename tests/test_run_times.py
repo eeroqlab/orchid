@@ -249,7 +249,7 @@ class TestPointsWritten:
 
 class TestWhileRunning:
     """zarro's writer writes metadata.yaml as the run starts (zarro 0.2.6), with what orchid knows then: a running
-    run already has its sample, operator, fridge and start time (the Data Viewer lists them before it ends)."""
+    run already has its sample, operator, fridge and start time (the Data Browser lists them before it ends)."""
 
     @staticmethod
     def watching_bench(root, seen, **kw):

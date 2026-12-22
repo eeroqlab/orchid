@@ -1,4 +1,4 @@
-"""The Data Viewer's index: card fields from the three small files of each run (checked against each demo run's
+"""The Data Browser's index: card fields from the three small files of each run (checked against each demo run's
 card in tests/databrowser_demo.json, from the design's fixture), the day tree with each day's runs per hour (the left pane's
 activity strip, Browse polish-07 L3), back-to-back series, and that listing never looks inside vault.zarr beyond
 zarr.json."""

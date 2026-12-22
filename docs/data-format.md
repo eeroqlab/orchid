@@ -1,6 +1,6 @@
-# Run folder format for the Data Viewer
+# Run folder format for the Data Browser
 
-This document lists what a folder must hold for the Data Viewer (`orchid-data`) to list it and plot it.
+This document lists what a folder must hold for the Data Browser (`orchid-data`) to list it and plot it.
 Orchid's runner writes this format. You can also write it from any program with `zarr` (v3) and `pyyaml`;
 see [the example](#writing-a-run-without-orchid) at the end.
 
@@ -22,7 +22,7 @@ There are two kinds of run:
 ├── procedure.yaml         recommended: what was planned (name, sweeps, settings)
 ├── metadata.yaml          recommended: how it went (status, times, sample, operator)
 ├── events.yaml            optional, monitors only: parameter changes during the run
-└── .orchid/               written by the Data Viewer itself (see the end)
+└── .orchid/               written by the Data Browser itself (see the end)
 ```
 
 **What makes a folder a run:** it holds `vault.zarr/zarr.json`. Nothing else is required to list the run.

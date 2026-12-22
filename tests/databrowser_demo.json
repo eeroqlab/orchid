@@ -1,5 +1,5 @@
 {
- "about": "The Data Viewer's demo runs (docs/design/data, made by make_sample_data.py from examples/live_viewer_scenarios.py) without their values: structure, YAML and events. tests/databrowser_data.py writes runs from it with values from the scenarios' formulas. Each run's card is what the Browse index should give for it (from the design's fixture, docs/design/briefs/browse/sample-runs.json, without size and thumbnail).",
+ "about": "The Data Browser's demo runs (docs/design/data, made by make_sample_data.py from examples/live_viewer_scenarios.py) without their values: structure, YAML and events. tests/databrowser_data.py writes runs from it with values from the scenarios' formulas. Each run's card is what the Browse index should give for it (from the design's fixture, docs/design/briefs/browse/sample-runs.json, without size and thumbnail).",
  "runs": [
   {
    "path": "2026-12-03/bluefors/0001",

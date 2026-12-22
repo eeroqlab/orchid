@@ -1,4 +1,4 @@
-"""The Data Viewer's Flask app and per-person store: routes, stars (per person, survive a restart, two roots
+"""The Data Browser's Flask app and per-person store: routes, stars (per person, survive a restart, two roots
 don't collide), data roots, and that the live viewer's assets folder is untouched."""
 
 import shutil
@@ -35,7 +35,16 @@ def test_the_page_and_its_modules_are_served(client):
     for asset in ("/assets/databrowser.css", "/assets/js/main.js", "/assets/js/center.js", "/assets/fonts/Geist-Regular.woff2",
                   "/assets/fonts/OFL.txt"):
         assert client.get(asset).status_code == 200, asset
-    assert b'src="/assets/js/plot/main.js"' in client.get("/plot?root=0&run=2026-12-04/iceox/0001").data
+    plot = client.get("/plot?root=0&run=2026-12-04/iceox/0001").data
+    assert b'src="/assets/js/plot/main.js"' in plot
+
+
+def test_it_is_called_the_data_browser(client):
+    # The tab titles and the top bar's mark: "Orchid Data Browser" (the package is orchid-databrowser).
+    for path, title in (("/", "Orchid Data Browser"), ("/plot", "Plot · Orchid Data Browser")):
+        html = client.get(path).get_data(as_text=True)
+        assert f"<title>{title}</title>" in html, path
+        assert 'aria-label="Orchid Data Browser, Browse"' in html and '<span class="mark-sub">Data Browser</span>' in html, path
 
 
 def test_roots(client, roots):

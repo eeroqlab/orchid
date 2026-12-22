@@ -18,7 +18,7 @@ DEFAULT_PORT = 8055
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="orchid-data",
-        description="Orchid Data Viewer: browse saved runs by day and fridge (<root>/<date>/<fridge>/<run>).",
+        description="Orchid Data Browser: browse saved runs by day and fridge (<root>/<date>/<fridge>/<run>).",
     )
     parser.add_argument("roots", nargs="*", metavar="ROOT",
                         help="data root folder(s) to add to the remembered ones (none: just the remembered ones)")
@@ -43,7 +43,7 @@ def main(argv: list[str] | None = None) -> int:
     roots = [e["path"] for e in store.roots()]
     url = f"http://127.0.0.1:{args.port}"
     where = ", ".join(roots) if roots else "no data roots yet: add one on the page"
-    print(f"orchid data viewer on {url}  ({where}; Ctrl+C to quit)")
+    print(f"orchid data browser on {url}  ({where}; Ctrl+C to quit)")
     if not args.no_browser:
         threading.Timer(1.0, webbrowser.open, args=(url,)).start()
     app.run(host="127.0.0.1", port=args.port, debug=False, use_reloader=False, threaded=True)

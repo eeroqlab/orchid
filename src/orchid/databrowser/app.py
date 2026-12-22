@@ -1,4 +1,4 @@
-"""The Data Viewer's web app: a plain Flask app that serves one static page and the JSON it draws from.
+"""The Data Browser's web app: a plain Flask app that serves one static page and the JSON it draws from.
 
 The browser draws the three panes itself (``assets/databrowser.js``), so long lists can be virtualised
 and thumbnails requested only for what is on screen. Routes:

@@ -58,7 +58,7 @@ const seg = text => `<span class="seg">${esc(text)}</span>`;
 const breakable = text => String(text).split('/').map((p, i, all) => seg(i < all.length - 1 ? p + '/' : p)).join('<wbr>');
 
 // I5: Python that opens this run, naming its readouts and axes: with zarro's open_vault when zarro reads it the
-// same way (detail.plain), else with the Data Viewer's own reader (old runs: grid order of old snake runs, the
+// same way (detail.plain), else with the Data Browser's own reader (old runs: grid order of old snake runs, the
 // structure from procedure.yaml).
 const ident = name => { const v = String(name).replace(/\W+/g, '_').replace(/^(\d)/, '_$1'); return v || 'data'; };
 const pyStr = text => /["\n]|\\$/.test(text) ? JSON.stringify(text) : `r"${text}"`;
