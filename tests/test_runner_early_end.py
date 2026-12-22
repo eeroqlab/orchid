@@ -68,7 +68,7 @@ def run_until(tmp_path, mode, *, snake=False, grid=(X, Y), after=7, how="stop", 
         name="p", bench=bench, sweeps=[Sweep(n, v) for n, v in zip("xyz", grid)],
         readouts=["s", "tr", "img"], write_mode=mode, snake=snake, after_point=hook,
     )
-    runner.run(proc, save_plot=False)
+    runner.run(proc)
     return visited
 
 
@@ -167,7 +167,7 @@ def test_a_monitor_run_saves_its_samples_when_a_hook_fails(tmp_path):
                             chunk_size=4, after_point=hook)
 
     with pytest.raises(RuntimeError, match="hook failed"):
-        ExperimentRunner(use_experiment_id=False).run_monitor(proc, save_plot=False)
+        ExperimentRunner(use_experiment_id=False).run_monitor(proc)
 
     vault = open_run(tmp_path / "p")
     assert vault.shape == (6,) and vault.status == "error"
@@ -188,7 +188,7 @@ def run_monitor_with(tmp_path, **options):
 
     proc = MonitorProcedure(name="p", bench=bench, readouts=["s"], interval=0.001, chunk_size=4,
                             after_point=after_point, **options)
-    runner.run_monitor(proc, save_plot=False)
+    runner.run_monitor(proc)
     return open_run(tmp_path / "p")
 
 

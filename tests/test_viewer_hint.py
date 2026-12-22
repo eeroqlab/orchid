@@ -15,7 +15,7 @@ def fresh_hint(monkeypatch, tmp_path):
 
 def run_once(bench, name):
     proc = Procedure(name=name, bench=bench, sweeps=[Sweep("x", [0.0, 1.0])], readouts=["s"])
-    ExperimentRunner(use_experiment_id=False).run(proc, save_plot=False)
+    ExperimentRunner(use_experiment_id=False).run(proc)
 
 
 def make_bench(root):

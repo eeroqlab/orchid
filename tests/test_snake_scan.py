@@ -10,28 +10,15 @@ import yaml
 import zarr
 
 from orchid import (
-    Bench, ExperimentRunner, PlotSpec, PlotterBase, Procedure, Sweep, WriteMode,
+    Bench, ExperimentRunner, Procedure, Sweep, WriteMode,
 )
+from orchid.endpoint.publisher import Publisher
 from orchid.vault import open_run
 
 MODES = [WriteMode.POINTWISE, WriteMode.SWEEPWISE, WriteMode.PLANEWISE, WriteMode.ALL]
 X2, X3 = np.array([1.0, 2.0]), np.array([1.0, 2.0, 3.0])
 Y3, Y4 = np.array([10.0, 20.0, 30.0]), np.array([10.0, 20.0, 30.0, 40.0])
 Z4 = np.array([100.0, 200.0, 300.0, 400.0])
-
-
-class QuietPlotter(PlotterBase):
-    """Builds figures and takes updates like DashPlotter, without a server."""
-
-    def _start_server(self):
-        pass
-
-    def stop(self, _silent=False):
-        pass
-
-    @property
-    def is_running(self):
-        return True
 
 
 def make_bench(root):
@@ -48,12 +35,14 @@ def make_bench(root):
     return bench
 
 
-def run(tmp_path, sweeps, readouts=("rx", "ry", "rz", "tr"), plotter=None, snake=True, **kwargs):
+def run(tmp_path, sweeps, readouts=("rx", "ry", "rz", "tr"), publisher=None, snake=True, **kwargs):
+    bench = make_bench(tmp_path)
+    bench._publisher = publisher
     proc = Procedure(
-        name="s", bench=make_bench(tmp_path), sweeps=sweeps,
+        name="s", bench=bench, sweeps=sweeps,
         readouts=list(readouts), snake=snake, **kwargs,
     )
-    ExperimentRunner(use_experiment_id=False).run(proc, plotter=plotter, save_plot=False)
+    ExperimentRunner(use_experiment_id=False).run(proc)
     return tmp_path / "s"
 
 
@@ -95,43 +84,22 @@ def test_hooks_still_get_loop_counters(tmp_path):
     assert seen == list(np.ndindex(3, 4))
 
 
-@pytest.mark.parametrize(
-    "mode, every",
-    [
-        (WriteMode.POINTWISE, "point"),
-        (WriteMode.SWEEPWISE, "sweep"),
-        (WriteMode.SWEEPWISE, "point"),
-        (WriteMode.PLANEWISE, "sweep"),
-        (WriteMode.ALL, "point"),
-    ],
-)
-def test_live_heatmap_is_aligned_with_coordinates(tmp_path, mode, every):
-    plotter = QuietPlotter([PlotSpec(x="y", y="x", z="ry", update_every=every)])
-    run(tmp_path, [Sweep("x", X3), Sweep("y", Y4)], readouts=["ry"], plotter=plotter, write_mode=mode)
+@pytest.mark.parametrize("mode", [*MODES, WriteMode.NONE])
+def test_live_data_is_aligned_with_coordinates(tmp_path, mode):
+    publisher = Publisher()
+    run(tmp_path, [Sweep("x", X3), Sweep("y", Y4)], publisher=publisher, write_mode=mode)
 
-    z = np.array(plotter._sweep_data[0][0]["z"])
-    np.testing.assert_array_equal(z, np.broadcast_to(Y4, (3, 4)))
+    np.testing.assert_array_equal(publisher.run.data("ry"), np.broadcast_to(Y4, (3, 4)))
+    np.testing.assert_array_equal(publisher.run.data("rx"), np.broadcast_to(X3[:, None], (3, 4)))
+    np.testing.assert_array_equal(publisher.run.data("tr"), np.broadcast_to(Y4[None, :, None], (3, 4, 3)))
 
 
-def test_live_line_restarts_on_each_snake_row(tmp_path):
-    plotter = QuietPlotter([PlotSpec(x="y", y="ry")])
-    run(tmp_path, [Sweep("x", X2), Sweep("y", Y4)], readouts=["ry"], plotter=plotter)
+def test_live_data_keeps_a_whole_hysteresis_sweep(tmp_path):
+    publisher = Publisher()
+    run(tmp_path, [Sweep("x", X2), Sweep("y", Y4, reverse=True)], publisher=publisher, snake=False)
 
-    state = plotter._sweep_data[0][0]
-    assert state["_n"] == 4
-    np.testing.assert_array_equal(state["x"][:4], Y4[::-1])  # the last row runs backwards
-
-
-def test_live_line_keeps_a_whole_hysteresis_sweep(tmp_path):
-    plotter = QuietPlotter([PlotSpec(x="y", y="ry")])
-    run(
-        tmp_path, [Sweep("x", X2), Sweep("y", Y4, reverse=True)],
-        readouts=["ry"], plotter=plotter, snake=False,
-    )
-
-    state = plotter._sweep_data[0][0]
-    assert state["_n"] == 8
-    np.testing.assert_array_equal(state["x"][:8], np.concatenate([Y4, Y4[::-1]]))
+    there_and_back = np.concatenate([Y4, Y4[::-1]])
+    np.testing.assert_array_equal(publisher.run.data("ry"), np.broadcast_to(there_and_back, (2, 8)))
 
 
 # ── reader ────────────────────────────────────────────────────────────

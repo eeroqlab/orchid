@@ -6,9 +6,7 @@ Run everything from the repository root, with orchid installed (`pip install -e 
 |------|------------|
 | `live_viewer_scenarios.py` | Simulated experiments for trying the **live viewer**: 1D, 2D (snake), 3D with sliders, parametric axes, traces, images with components, camera frames, monitors with events, Stop, failures, a stress test. `python examples/live_viewer_scenarios.py list`, then run one and start `orchid-viewer` in a second terminal. |
 | `example_1d_sweep.py` | The smallest complete example: a mock instrument, a bench, a 1D sweep, reading the data back. |
-| `demo_plot_scenarios.py` | One complete experiment per `PlotSpec` scenario for the built-in `DashPlotter` (`python examples/demo_plot_scenarios.py 8`). |
-| `demo_dummy.ipynb` | A notebook tour: sweeps, monitors, live plotting, the control panel. |
-| `demo_browse_history.ipynb` | Browsing saved runs with `DashPlotter.browse()`. |
+| `demo_dummy.ipynb` | A notebook tour: sweeps, monitors, the live viewer, the control panel. |
 
 Data from the scripts goes to a `data` or `example_data` folder next to where you run them (git ignores both).
 

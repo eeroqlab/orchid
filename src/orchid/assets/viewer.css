@@ -38,7 +38,7 @@
 .lp-main { min-width: 0; }
 .lp-main .lp-body {
   display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--d-gap); padding: var(--d-gap) var(--d-pad) var(--d-pad);
-  height: auto;                    /* liveplot.css fixes the plotter's body to the window; here the page grows below it */
+  height: auto;                    /* liveplot.css fixes the body to the window; here the page grows below it */
 }
 .lp-center { flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: var(--d-gap); }
 

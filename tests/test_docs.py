@@ -85,14 +85,14 @@ def parser():
 
 def test_every_option_the_docs_show_exists_and_every_option_is_documented():
     options = {o for action in parser()._actions for o in action.option_strings if o.startswith("--")}
-    text = section("Step 8: Following a Run in the Live Viewer") + section("Live Viewer (orchid-viewer)")
+    text = section("Step 7: Following a Run in the Live Viewer") + section("Live Viewer (orchid-viewer)")
     commands = re.findall(r"^(?:orchid-viewer|python -m orchid\.viewer)\b.*$", text, re.M)      # command lines in code blocks
     documented = set(re.findall(r"--[a-z][a-z-]*", "\n".join(commands))) | set(re.findall(r"^\| `(--[a-z-]+)`", text, re.M))
     assert documented - {"--help"} <= options, documented - options
     assert options - {"--help"} <= documented, options - documented
 
 
-BOTH = ("Step 8: Following a Run in the Live Viewer", "Live Viewer (orchid-viewer)")      # where the options are documented
+BOTH = ("Step 7: Following a Run in the Live Viewer", "Live Viewer (orchid-viewer)")      # where the options are documented
 
 
 def test_the_documented_defaults_are_the_real_ones():
@@ -107,7 +107,7 @@ def test_the_documented_defaults_are_the_real_ones():
 
 
 def test_every_theme_is_listed_in_the_docs():
-    from orchid.plotting._themes import THEMES
+    from orchid.themes import THEMES
     choices = [a for a in parser()._actions if a.dest == "theme"][0].choices
     assert list(choices) == list(THEMES)
     for title in BOTH:
@@ -135,14 +135,14 @@ def slug(heading: str) -> str:
 def test_every_link_in_the_new_parts_of_the_docs_resolves():
     slugs = {slug(name) for _, _, name in headings()}
     new_parts = "\n".join(section(t) for t in (
-        "Step 8: Following a Run in the Live Viewer", "Live Viewer Recipes", "Live Viewer (orchid-viewer)", "LiveClient",
+        "Step 7: Following a Run in the Live Viewer", "Live Viewer Recipes", "Live Viewer (orchid-viewer)", "LiveClient",
         "Live endpoint and viewer",
     ))
     links = re.findall(r"\]\(#([^)]+)\)", new_parts)
     assert links, "expected links"
     assert [l for l in links if l not in slugs] == []
     toc = DOCS[: DOCS.index("## Installation")]
-    for title in ("Step 8: Following a Run in the Live Viewer", "Live Viewer Recipes", "Live Viewer (orchid-viewer)", "LiveClient"):
+    for title in ("Step 7: Following a Run in the Live Viewer", "Live Viewer Recipes", "Live Viewer (orchid-viewer)", "LiveClient"):
         assert f"(#{slug(title)})" in toc, f"{title} is missing from the table of contents"
 
 

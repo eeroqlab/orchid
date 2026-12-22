@@ -859,7 +859,7 @@ def test_the_plot_list_names_each_plot_and_says_what_it_is():
 
 def test_a_card_is_its_title_subtitle_and_plot_with_no_menu_and_no_colour_map_chip():
     from orchid.viewer.app import _panel_chip, _panel_divs
-    from orchid.plotting._themes import THEMES
+    from orchid.themes import THEMES
 
     app, client = app_with_run()
     state = app.orchid_state
@@ -986,7 +986,7 @@ def test_the_now_card_and_the_layout_tile_share_one_row():
 
 
 def test_the_closed_theme_menu_shows_the_chosen_themes_swatches():
-    from orchid.plotting._themes import THEMES
+    from orchid.themes import THEMES
 
     app = create_app(FakeClient("disconnected"))
     reply = call(app, "lp-root", [("lp-theme-radio", "value", "orchid-dark")])

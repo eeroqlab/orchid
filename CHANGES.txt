@@ -1246,3 +1246,13 @@ Layouts saved before are translated when loaded.
     and ControlPanel (default 127.0.0.1; "0.0.0.0" accepts other machines on the network), their servers answer
     several requests at once, and a 2D plot of a readout that returns a list or tuple. The version still comes from git
     tags, not main's fixed 0.1.2. pyproject.toml, src/orchid/control_panel.py, plotting/_base.py, _browse.py, _dash.py.
+99. The old plotters are removed (v0.4.0 is the last version with them): DashPlotter, LivePlotter, PlotSpec, PostResult,
+    PlotterBase, BrowseApp and DashPlotter.browse(), replaced by the live viewer (bench.serve() and orchid-viewer) and
+    orchid-databrowser. Importing one says so. No replacement: update_func, PostResult overlays, the figure saved with a
+    run, and opening live plots from another computer. ExperimentRunner's run methods no longer take plotter= or
+    save_plot= (delete them, also plotter=None), and print_summary and background are given by name; the runner talks to
+    the bench's publisher only. The themes moved from orchid.plotting._themes to orchid.themes; importing orchid still
+    sets the default plotly style. The control panel prints and opens localhost instead of 0.0.0.0, and its host= is in
+    the guide. Guide: Step 7 is now the live viewer, with a table for old code; Data Browser in the contents.
+    Removed: tests/test_plotting_scenarios.py, examples/demo_plot_scenarios.py, examples/demo_browse_history.ipynb;
+    examples/demo_dummy.ipynb uses the live viewer. New: tests/test_old_plotters_removed.py.

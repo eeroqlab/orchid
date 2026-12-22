@@ -18,8 +18,7 @@ Orchid provides a clean pipeline for running automated lab experiments:
   - [Step 4: Procedures](#step-4-procedures)
   - [Step 5: Running Experiments](#step-5-running-experiments)
   - [Step 6: Reading Data Back](#step-6-reading-data-back)
-  - [Step 7: Live Plotting](#step-7-live-plotting)
-  - [Step 8: Following a Run in the Live Viewer](#step-8-following-a-run-in-the-live-viewer)
+  - [Step 7: Following a Run in the Live Viewer](#step-7-following-a-run-in-the-live-viewer)
 - [Cookbook](#cookbook)
   - [1D Sweep](#1d-sweep)
   - [2D Sweep](#2d-sweep)
@@ -30,8 +29,6 @@ Orchid provides a clean pipeline for running automated lab experiments:
   - [Virtual Controllers](#virtual-controllers)
   - [Gate Arrays](#gate-arrays)
   - [Controller Event Logging](#controller-event-logging)
-  - [Post-Experiment Analysis Overlay](#post-experiment-analysis-overlay)
-  - [Experiment Browser](#experiment-browser)
   - [Background Monitoring](#background-monitoring)
   - [Custom Hooks](#custom-hooks)
   - [Mixed Readouts (Scalar + Trace)](#mixed-readouts-scalar--trace)
@@ -53,13 +50,9 @@ Orchid provides a clean pipeline for running automated lab experiments:
   - [MultiSweep](#multisweep)
   - [Procedure](#procedure)
   - [MonitorProcedure](#monitorprocedure)
-  - [PostResult](#postresult)
-  - [PlotSpec](#plotspec)
-  - [PlotterBase](#plotterbase)
-  - [DashPlotter / LivePlotter](#dashplotter--liveplotter)
-  - [BrowseApp](#browseapp)
   - [ControlPanel](#controlpanel)
   - [Live Viewer (orchid-viewer)](#live-viewer-orchid-viewer)
+  - [Data Browser (orchid-databrowser)](#data-browser-orchid-databrowser)
   - [LiveClient](#liveclient)
   - [WriteMode](#writemode)
   - [ErrorPolicy](#errorpolicy)
@@ -79,7 +72,7 @@ pip install -e .          # orchid
 
 **Dependencies** (installed with orchid): `numpy`, `tqdm`, `pyyaml`, `tabulate`, `plotly`, `dash`, `qcodes`, `pymeasure`, `websockets`, `zarro`, `zarr`. qcodes and pymeasure are regular dependencies, not optional extras.
 
-Installing creates the `orchid-viewer` command for the [live viewer](#step-8-following-a-run-in-the-live-viewer). If you update orchid in an existing environment, run `pip install -e . --no-deps` once so the command appears (`python -m orchid.viewer` works without it).
+Installing creates the `orchid-viewer` command for the [live viewer](#step-7-following-a-run-in-the-live-viewer). If you update orchid in an existing environment, run `pip install -e . --no-deps` once so the command appears (`python -m orchid.viewer` works without it).
 
 ---
 
@@ -374,7 +367,7 @@ bench.add_readout("camera", kind="image", shape=(480, 640),
 | `trace`  | `(N,)`         | 1D `ndarray`        | one `TrailingDim`: an axis (e.g. `freq`) or layer labels (e.g. `["X", "Y"]`) |
 | `image`  | `(H, W)`       | 2D `ndarray`        | up to two `TrailingDim`, in order (e.g. the layers, then `freq`) |
 
-Layer labels in a dimension named `"component"` let the `LivePlotter` select a layer by name with `y_col` or `z_col` (there the layers must be the first trailing axis) — see [Trace heatmap (VNA)](#trace-heatmap-vna) and [`z_col`](#z_col--column-extraction-for-heatmap-and-trace_heatmap-color-axis) below — and let `run.read("S21", component="mag")` pick one layer when reading the data back.
+Layer labels in a dimension named `"component"` let the live viewer offer the layers by name (*Component* in the plot form), and let `run.read("S21", component="mag")` pick one layer when reading the data back.
 
 #### Trailing dimensions (the axes inside a trace or image)
 
@@ -617,7 +610,7 @@ proc = Procedure(..., write_mode=WriteMode.ALL)
 proc = Procedure(..., write_mode=WriteMode.NONE)
 ```
 
-With `WriteMode.NONE` no output directory is created and no files are written. The plotter still receives all updates and shows a **NOT SAVING** badge in the header so the absence of recording is visually obvious.
+With `WriteMode.NONE` no output directory is created and no files are written. The live viewer still follows the run and shows *not saving*.
 
 | Mode        | Writes to disk                | zarro method          | Min. sweeps | Trade-off                        |
 |-------------|-------------------------------|-----------------------|-------------|----------------------------------|
@@ -943,427 +936,7 @@ print(meta["T_mc"])       # 0.015
 
 ---
 
-### Step 7: Live Plotting
-
-Orchid provides built-in live plotting using a Dash server that opens in a **separate browser window**. The plots update in real time as data is acquired. Create a `DashPlotter` (or its alias `LivePlotter`) with one or more `PlotSpec` objects and pass it to the runner.
-
-The plotter architecture separates data logic from the display backend: `PlotterBase` holds all figure-building and data-update code; `DashPlotter` adds the Dash/Werkzeug server on top.
-
-#### Scenarios at a glance
-
-Every combination of procedure type, readout kind, and plot style is covered. The table below shows what `PlotSpec` to write for each scenario. All `update_every` values are auto-resolved when left as `None` (the default).
-
-| # | Procedure | `DataKind` | Plot type | `x` | `y` | `y_col` | `z` / `z_col` |
-|---|-----------|------------|-----------|-----|-----|---------|---------------|
-| 1 | 1D sweep | `SCALAR` | line | sweep param | readout name | — | — |
-| 2 | 1D sweep | `TRACE` | line (col extraction) | sweep param | readout name | `int` or `str` | — |
-| 3 | 1D sweep | `TRACE` | multi-line | sweep param | readout name | `[col1, col2]` | — |
-| 4 | 1D sweep | `SCALAR` × N | multi-line (legacy) | sweep param | `[name1, name2]` | — | — |
-| 5 | 1D sweep | `TRACE` | live_trace | **array** (e.g. freqs) | readout name | — | — |
-| 6 | 1D sweep | `IMAGE` | live_trace (col) | **array** | readout name | `int` or `str` | — |
-| 7 | 1D sweep | `IMAGE` | live_trace multi-col | **array** | readout name | `[col1, col2]` | — |
-| 8 | 2D sweep | `SCALAR` | heatmap | inner param | outer param | — | readout / — |
-| 9 | 1D sweep | `TRACE` | trace_heatmap | sweep param | **array** | — | readout / — |
-| 10 | 1D sweep | `IMAGE` | trace_heatmap (col) | sweep param | **array** | — | readout / `str` or `int` |
-| 11 | Monitor | `SCALAR` | line vs time | `"_time"` | readout name | — | — |
-| 12 | Monitor | `TRACE` | line vs time (col) | `"_time"` | readout name | `int` or `str` | — |
-| 13 | Monitor | `TRACE` | multi-line vs time | `"_time"` | readout name | `[col1, col2]` | — |
-| 14 | Monitor | `TRACE` | live_trace | **array** | readout name | — | — |
-| 15 | Monitor | `IMAGE` | live_trace (col) | **array** | readout name | `int` or `str` | — |
-| 16 | Monitor | `SCALAR` × N | readout vs readout | readout name | readout name | — | — |
-| 19 | 2D sweep | `TRACE` | heatmap + z_col | inner param | outer param | — | readout / `int` or `str` |
-
-> **Runnable demos:** `examples/demo_plot_scenarios.py` contains one complete simulated experiment per scenario above.
-> Run any of them with:
-> ```
-> python examples/demo_plot_scenarios.py <N>      # N = 1 … 19
-> python examples/demo_plot_scenarios.py list     # print the menu
-> ```
-
----
-
-#### `y_col` — column extraction from TRACE and IMAGE readouts
-
-`y_col` selects one or more channels from a non-scalar readout for use in **line** and **live_trace** plots. It has no effect on `SCALAR` readouts.
-
-| `y_col` value | Behaviour |
-|---------------|-----------|
-| `None` (default) | Not used for SCALAR; use whole array for TRACE live_trace |
-| `int` | Zero-based channel index |
-| `str` | Layer name, looked up in the readout's `TrailingDim("component", values=[...])` (which must be the first trailing axis) |
-| `[col1, col2, …]` | Multiple channels → one trace per channel on the same subplot |
-
-For `TRACE` shape `(N,)`: `y_col` indexes elements → one scalar per sweep point → line plot.
-For `IMAGE` shape `(N_ch, N_pts)`: `y_col` indexes the channel (first) axis → one spectrum per sweep point → live_trace.
-
-```python
-# Lock-in returning [X, Y] as TRACE shape (2,) — plot X component only
-bench.add_readout("lockin", kind="trace", shape=(2,),
-    trailing_dims=[TrailingDim("component", values=["X", "Y"])], get_func=lockin.read_xy)
-
-plotter = LivePlotter([PlotSpec(x="Vgt", y="lockin", y_col="X")])
-
-# Same readout, plot both components as two traces in one subplot
-plotter = LivePlotter([PlotSpec(x="Vgt", y="lockin", y_col=["X", "Y"])])
-
-# VNA returning (freq, mag, phase) as IMAGE shape (3, N_freq) — live spectrum
-bench.add_readout("vna", kind="image", shape=(3, 1601),
-    trailing_dims=[TrailingDim("component", values=["freq", "mag", "phase"])], get_func=vna.get_trace)
-
-plotter = LivePlotter([PlotSpec(x=flist, y="vna", y_col="mag")])
-```
-
-#### `z_col` — column extraction for heatmap and trace_heatmap color axis
-
-`z_col` selects one element or channel from a non-scalar readout for the color (z) axis. The same `int`/`str` semantics as `y_col` apply.
-
-| Plot type | Readout kind | `z_col` behaviour |
-|-----------|--------------|-------------------|
-| `trace_heatmap` | `TRACE` | Not needed — the whole 1D array IS the y-axis; `z_col` is ignored |
-| `trace_heatmap` | `IMAGE` | Selects which channel (row) becomes the color column; without it row 0 is used, with a warning |
-| `heatmap` | `SCALAR` | Not applicable |
-| `heatmap` | `TRACE` | Selects which element of the 1D trace becomes the cell color. Defaults to index `0` when `None` |
-
-```python
-# trace_heatmap — IMAGE readout, pick the magnitude channel
-plotter = LivePlotter([
-    PlotSpec(x="Vgt", y=flist, z="vna", z_col="mag"),
-])
-
-# heatmap — TRACE readout, pick element by name per cell
-bench.add_readout("lockin", kind="trace", shape=(2,),
-    trailing_dims=[TrailingDim("component", values=["X", "Y"])], get_func=lockin.read_xy)
-
-# Default update_every="sweep": one full row written per inner sweep
-plotter = LivePlotter([
-    PlotSpec(x="Vgt", y="fac", z="lockin", z_col="X"),
-    PlotSpec(x="Vgt", y="fac", z="lockin", z_col="Y"),
-])
-
-# update_every="point" also works: each cell fills as the data arrives
-plotter = LivePlotter([
-    PlotSpec(x="Vgt", y="fac", z="lockin", z_col="X", update_every="point"),
-    PlotSpec(x="Vgt", y="fac", z="lockin", z_col="Y", update_every="point"),
-])
-```
-
-**Demo:** `python examples/demo_plot_scenarios.py 19`
-
----
-
-#### 1D sweep — line plot
-
-```python
-from orchid import LivePlotter, PlotSpec
-
-plotter = LivePlotter([PlotSpec(x="Vgt", y="lockin_X")])
-runner.run(proc, plotter=plotter)
-```
-
-#### 2D sweep — heatmap
-
-For 2D scans, specify `x` (inner/fast sweep), `y` (outer/slow sweep), and `z` (readout for color). The heatmap fills row-by-row as each inner sweep completes:
-
-```python
-plotter = LivePlotter([PlotSpec(x="fac", y="Vgt", z="lockin_X")])
-runner.run(proc_2d, plotter=plotter)
-```
-
-#### Multiple subplots
-
-```python
-plotter = LivePlotter([
-    PlotSpec(x="Vgt", y="lockin_X"),
-    PlotSpec(x="Vgt", y="lockin_Y"),
-])
-runner.run(proc, plotter=plotter)
-```
-
-#### Multiple traces in one subplot
-
-**Two named readouts (both SCALAR):**
-
-```python
-plotter = LivePlotter([
-    PlotSpec(x="Vgt", y=["lockin_X", "lockin_Y"]),   # overlay on one subplot
-])
-```
-
-**One TRACE readout, multiple columns via `y_col`:**
-
-```python
-# Lock-in returns [X, Y] as a single TRACE readout
-plotter = LivePlotter([
-    PlotSpec(x="Vgt", y="lockin", y_col=["X", "Y"]),
-])
-```
-
-Mix single and multi-trace subplots freely:
-
-```python
-plotter = LivePlotter([
-    PlotSpec(x="Vgt", y="lockin", y_col=["X", "Y"]),   # XY on top
-    PlotSpec(x="Vgt", y="temperature"),                  # temperature below
-])
-```
-
-#### Heatmap colorscale
-
-Override the default colorscale per subplot with the `colorscale` argument
-(any Plotly colorscale name or custom list). Leave it as `None` to use the
-active template default (set by `apply_theme`):
-
-```python
-plotter = LivePlotter([
-    PlotSpec(x="fac", y="Vgt", z="lockin_X", colorscale="RdBu_r"),
-    PlotSpec(x="fac", y="Vgt", z="lockin_Y", colorscale="Viridis"),
-])
-```
-
-#### Live trace (VNA / spectrum at each step)
-
-When `x` is a fixed array (e.g. a frequency list), the plot type auto-detects as `live_trace` — a line plot whose y values are **overwritten** at each sweep step to show the most recent trace.
-
-```python
-flist = np.linspace(4e9, 8e9, 1601)
-
-# Plain TRACE readout (1D array) — whole spectrum shown, no y_col needed
-bench.add_readout("mag", kind="trace", shape=(1601,), get_func=vna.get_magnitude)
-plotter = LivePlotter([PlotSpec(x=flist, y="mag")])
-
-# IMAGE readout (freq, mag, phase) — select one channel with y_col
-bench.add_readout("S21", kind="image", shape=(3, 1601),
-    get_func=vna.get_trace, trailing_dims=[TrailingDim("component", values=["freq", "mag", "phase"])])
-plotter = LivePlotter([PlotSpec(x=flist, y="S21", y_col="mag")])
-
-# Show magnitude and phase in separate subplots simultaneously
-plotter = LivePlotter([
-    PlotSpec(x=flist, y="S21", y_col="mag"),
-    PlotSpec(x=flist, y="S21", y_col="phase"),
-])
-runner.run(proc_power_sweep, plotter=plotter)
-```
-
-#### Trace heatmap (VNA)
-
-When `y` is a fixed array (e.g. frequencies) and `x` is a sweep parameter, the plot auto-detects as `trace_heatmap` — a heatmap that **accumulates** one column per sweep step. The x-axis is the sweep parameter and the y-axis is the fixed array.
-
-```python
-flist = np.linspace(4e9, 8e9, 1601)
-
-# Plain TRACE readout — no z_col needed
-bench.add_readout("mag", kind="trace", shape=(1601,), get_func=vna.get_magnitude)
-plotter = LivePlotter([PlotSpec(x="vna_power", y=flist, z="mag")])
-
-# IMAGE readout — pick the magnitude channel with z_col
-bench.add_readout("S21", kind="image", shape=(3, 1601),
-    get_func=vna.get_trace, trailing_dims=[TrailingDim("component", values=["freq", "mag", "phase"])])
-plotter = LivePlotter([
-    PlotSpec(x="vna_power", y=flist, z="S21", z_col="mag"),
-])
-runner.run(proc_power_sweep, plotter=plotter)
-```
-
-> **Note on axes:** `x` is the sweep parameter — it maps to the *x-axis* of the heatmap (each step adds a new column). `y` is the fixed array — it maps to the *y-axis*. This matches how VNA waterfall plots are normally displayed (frequency on y, power on x, color = magnitude).
-
-Combine `live_trace` and `trace_heatmap` in one plotter for a complete VNA dashboard:
-
-```python
-plotter = LivePlotter([
-    PlotSpec(x=flist, y="S21", y_col="mag"),               # current trace
-    PlotSpec(x="vna_power", y=flist, z="S21", z_col="mag"), # waterfall
-])
-runner.run(proc_power_sweep, plotter=plotter)
-```
-
-#### Plotting against time
-
-When `x="_time"`, the x-axis shows elapsed time starting from zero. The axis label auto-scales: seconds (s) for < 2 min, minutes (min) for < 2 hr, hours (hr) beyond that.
-
-```python
-# Scalar readout vs time
-plotter = LivePlotter([PlotSpec(x="_time", y="temperature")])
-runner.run_monitor(monitor, plotter=plotter)
-
-# TRACE readout — extract one component vs time
-plotter = LivePlotter([PlotSpec(x="_time", y="lockin", y_col="X")])
-
-# TRACE readout — plot both components as two rolling lines
-plotter = LivePlotter([PlotSpec(x="_time", y="lockin", y_col=["X", "Y"])])
-
-# IMAGE readout — live spectrum (single channel) that refreshes every sample
-plotter = LivePlotter([PlotSpec(x=flist, y="vna", y_col="mag")])
-runner.run_monitor(monitor_vna, plotter=plotter)
-
-# TRACE readout — live spectrum (whole array) that refreshes every sample
-plotter = LivePlotter([PlotSpec(x=flist, y="mag")])
-runner.run_monitor(monitor_vna, plotter=plotter)
-```
-
-**Readout vs readout** — when `x` is a readout name (not `"_time"` and not an array), each sample plots `(x_readout, y_readout)` as a trajectory point. Both readouts must be measured each sample. Useful for IQ plots and Lissajous-style traces:
-
-```python
-# Lock-in X vs Y — traces a circle in IQ space as the resonance is swept
-plotter = LivePlotter([PlotSpec(x="lockin_X", y="lockin_Y")])
-runner.run_monitor(monitor, plotter=plotter)
-```
-
-With background mode — change parameters while monitoring:
-
-```python
-plotter = LivePlotter([PlotSpec(x="_time", y="lockin_X")])
-runner.run_monitor(monitor, plotter=plotter, background=True)
-
-# In the next cell:
-bench["Vgt"] = 0.5   # change gate voltage while monitoring
-
-# When done:
-data_dir = runner.stop_monitor()
-```
-
-#### `update_every` — when the plot refreshes
-
-`update_every` controls which runner event triggers a plot update. The default (`None`) is **auto-resolved** from the plot type and sweep depth:
-
-| Plot type | Default `update_every` |
-|-----------|------------------------|
-| `line` | `"point"` |
-| `live_trace` | `"point"` |
-| `trace_heatmap` | `"point"` |
-| `heatmap` (2D) | `"sweep"` |
-| `heatmap` (3D+) | `"plane"` |
-
-Override when needed:
-
-```python
-# Save per sweep (fast I/O), but plot every point (real-time visual)
-proc = Procedure(..., write_mode=WriteMode.SWEEPWISE)
-plotter = LivePlotter([PlotSpec(x="Vgt", y="sig")])          # auto → "point"
-runner.run(proc, plotter=plotter)
-
-# Explicitly slow the plot refresh down to once per inner sweep
-plotter = LivePlotter([PlotSpec(x="Vgt", y="sig", update_every="sweep")])
-
-# Multiple subplots with different update rates
-plotter = LivePlotter([
-    PlotSpec(x="Vgt", y="lockin_X"),                         # auto → "point"
-    PlotSpec(x="fac",  y="Vgt", z="lockin_X"),               # auto → "sweep"
-])
-```
-
-| `update_every` value | Updates on |
-|----------------------|------------|
-| `"point"` | Every measurement point |
-| `"sweep"` | Each inner sweep completion |
-| `"plane"` | Each 2D plane completion (3D scans) |
-| `None` (default) | Auto-determined from plot type and sweep depth |
-
-Note that `update_every` is **independent** of `write_mode` — you can save data in large batches while still seeing every point appear live.
-
-#### Custom update function
-
-When `update_func` is set on a `PlotSpec`, the default line/heatmap logic is skipped entirely. Your function is called every time a matching event fires:
-
-| Argument | Type | Description |
-|----------|------|-------------|
-| `fig` | `dict` | The Plotly figure dict. `fig["data"][0]` is the first trace. |
-| `index` | `tuple` | Current sweep index, e.g. `(3,)` for 1D, `(2, 5)` for 2D. Monitor: `sample_idx` (int). |
-| `data` | `dict` | Readout name → value(s) just measured. |
-
-```python
-import numpy as np
-
-def plot_s21_mag(fig, index, data):
-    s21 = data["S21"]
-    fig["data"][0]["y"] = (20 * np.log10(np.abs(s21))).tolist()
-
-plotter = LivePlotter([PlotSpec(x="freq", y="S21", update_func=plot_s21_mag)])
-runner.run(proc, plotter=plotter)
-```
-
-#### Configuration
-
-```python
-plotter = DashPlotter(
-    [PlotSpec(x="Vgt", y="sig")],
-    port=8050,            # Dash server port (default 8050)
-    height=400,           # pixels per subplot row
-    width=800,            # figure width
-    open_browser=True,    # auto-open browser tab
-    update_interval=500,  # poll interval in ms (default 500)
-    theme="orchid",       # UI colour theme (see below)
-    rail_readouts=["T_mc"],            # scalar readouts shown in the side rail
-    instrument_info={"SR830": "GPIB::8"},  # instrument labels in the side rail
-)
-```
-
-The Dash server runs on a background daemon thread. After the experiment completes, the plot freezes (zoom/pan preserved) but the server stays alive for inspection. Free the port when done with:
-
-```python
-plotter.stop()
-```
-
-A `DashPlotter` can be reused across experiments — `setup()` resets all state without restarting the server:
-
-```python
-plotter = DashPlotter([PlotSpec(x="Vgt", y="sig")])
-
-runner.run(proc1, plotter=plotter)  # first experiment
-runner.run(proc2, plotter=plotter)  # fresh plot, same browser tab
-```
-
-#### Early browser open
-
-Call `prepare(proc)` before the runner to start the server (and, with `open_browser=True`, open the browser tab) while instruments warm up or pre-checks run:
-
-```python
-plotter = DashPlotter([PlotSpec(x="_time", y="lockin_X")], open_browser=True)
-plotter.prepare(monitor)      # server starts, browser opens now
-
-# ... instrument warmup, baseline checks, etc. ...
-
-runner.run_monitor(monitor, plotter=plotter)   # runner detects prepare() was called,
-                                               # skips setup, resets elapsed timer
-```
-
-The elapsed timer always starts from the true experiment start, not from when `prepare()` was called.
-
-#### Themes
-
-Six built-in colour schemes, switchable live from the **Appearance** menu in the browser:
-
-| Key        | Name       | Style                    |
-|------------|------------|--------------------------|
-| `orchid`   | Orchid     | Default · light · warm (cream, deep green; gold only for attention) |
-| `orchid-dark` | Dark Orchid | The same palette on black · gold accent, green for live, amber for attention |
-| `t1000`    | T1000      | Braun homage · warm cream |
-| `vitsoe`   | Vitsœ      | Office calm · oxblood    |
-| `modern`   | Functional | Modern neutral · green   |
-| `console`  | Console    | Dark lab · amber         |
-
-```python
-plotter = DashPlotter([PlotSpec(x="Vgt", y="sig")], theme="console")
-```
-
-#### Side rail
-
-When sweeps are defined, a side panel shows sweep parameters automatically. Additional readouts and instrument labels can be added:
-
-```python
-plotter = DashPlotter(
-    [PlotSpec(x="Vgt", y="lockin_X")],
-    rail_readouts=["T_mc", "pressure"],          # live scalar values
-    instrument_info={"SR830": "GPIB::8", "Keithley 2400": "USB0::..."},
-)
-```
-
-`rail_readouts` must be `DataKind.SCALAR` readouts registered on the bench.
-
-#### Snapshot
-
-The **Snapshot** button in the header captures the full browser page (plots, header, and rail) as a PNG and downloads it immediately. No server-side dependencies — the capture runs entirely in the browser via `html2canvas`.
-
-### Step 8: Following a Run in the Live Viewer
+### Step 7: Following a Run in the Live Viewer
 
 The **live viewer** is a separate program that plots your experiment while it runs. Your notebook or script keeps owning the bench and running the experiment; the viewer is a second window that only *listens*. It never reads files, so it costs the experiment nothing and keeps working when the notebook is busy.
 
@@ -1375,7 +948,7 @@ bench.serve()                                   # in your notebook or script, on
 
 proc = Procedure(name="gate_sweep", bench=bench,
                  sweeps=[Sweep("Vgt", np.linspace(0, 1, 101))], readouts=["signal"])
-ExperimentRunner().run(proc)                    # the viewer follows it; no plotter argument needed
+ExperimentRunner().run(proc)                    # the viewer follows it
 ```
 
 ```bash
@@ -1435,7 +1008,7 @@ Or set `ORCHID_PORT=8766` for both. The notebook and the terminal must use the s
 | Notebook restarted or `stop_serving()` | "Not connected", the last run stays on screen; the viewer reconnects when the endpoint is back |
 | Viewer restarted | The endpoint's last run comes back (the endpoint keeps it until the next run starts); if the notebook was restarted too, it is gone. Layouts are kept either way (see below) |
 
-Each tab shows **one run at a time**: the live one, or an earlier run the viewer still holds in memory (next section). The viewer never reads saved data. Use [`BrowseApp`](#browseapp) or the zarro reader for older runs.
+Each tab shows **one run at a time**: the live one, or an earlier run the viewer still holds in memory (next section). The viewer never reads saved data. Use the [Data Browser](#data-browser-orchid-databrowser) for older runs.
 
 #### Earlier runs
 
@@ -1624,7 +1197,7 @@ and `orchid-viewer` in another. Options: `--repeat`, `--speed 0.2`, `--quick`, `
 * **Same machine only.** The endpoint listens on localhost. There is no remote viewer yet.
 * **One bench, one endpoint, one run at a time** in the viewer.
 * **Windows:** the exclusive port binding, the firewall prompt on the first `serve()`, and the permissions of the token file have not been verified there yet. macOS and Linux are tested.
-* The old `DashPlotter` still works. The viewer needs no `plotter=` argument; if you pass one anyway it runs next to the viewer.
+* **The old plotters are gone.** `v0.4.0` is the last version with `DashPlotter` (also called `LivePlotter`), `PlotSpec`, `PostResult` and `DashPlotter.browse()`; see [below](#coming-from-the-old-plotters).
 
 | What you see | Why, and what to do |
 |--------------|--------------------|
@@ -1640,6 +1213,27 @@ and `orchid-viewer` in another. Options: `--repeat`, `--speed 0.2`, `--quick`, `
 | A saved plot is missing, with a note | Its readout or axis is not in this run, so it was left out; add it again or *Reset layout*. |
 | Stop seems to do nothing | The experiment stops after the current point (or monitor sample). A long single readout delays it. |
 | The page misbehaves after upgrading orchid | Reload the browser tab; an open page keeps the old callbacks. |
+
+#### Coming from the old plotters
+
+| Before | Now |
+|--------|-----|
+| `runner.run(proc, plotter=plotter, save_plot=False)` | `bench.serve()` once, then `runner.run(proc)`; both arguments are gone, so delete them (also `plotter=None`) |
+| `PlotSpec(x="Vgt", y="signal")` | A *Line* plot in the viewer; plots are kept per procedure name |
+| `PlotSpec(x=..., y=..., z=...)`, `y_col=`, `z_col=` | A *Heatmap*, and *Component* in the plot form |
+| `DashPlotter.browse(folder)`, `DashPlotter.load(run)` | `orchid-databrowser folder` ([Data Browser](#data-browser-orchid-databrowser)); it draws from the saved data, so it opens old runs too |
+| `PostResult`, `update_func=` | No replacement: plot analysis results in the notebook, and compute derived values with a [virtual readout](#virtual-readouts) |
+| `host="0.0.0.0"` on a plotter | No replacement: the viewer runs on the computer that runs the experiment |
+
+Runs saved before keep their `figure.json.gz` and `plotter_config.yaml`; new runs don't write them. A saved figure still opens with plotly alone:
+
+```python
+import gzip, json
+import plotly.graph_objects as go
+
+figure = json.loads(gzip.open("data/0006/figure.json.gz").read())
+go.Figure(figure, skip_invalid=True).show()
+```
 
 ---
 
@@ -2050,7 +1644,7 @@ gates.load("gates_presets.yaml")    # reload presets separately
 While a background monitor is running, every `bench["param"] = value` call is automatically recorded as a timestamped event. Events are saved to `events.yaml` alongside the data when the monitor finishes.
 
 ```python
-runner.run_monitor(monitor, plotter=plotter, background=True)
+runner.run_monitor(monitor, background=True)
 
 # These are recorded automatically:
 bench["Vgt"] = 0.5    # t=12.3s
@@ -2082,124 +1676,9 @@ Each event dict contains:
 | `param`   | Parameter name (str)                 |
 | `value`   | Value that was set                   |
 
-**Live plot integration:**
-
-If a `DashPlotter` is passed with a `PlotSpec(x="_time", ...)`, each parameter change is shown in the event UI:
-
-- A **diamond marker** appears in a thin strip above the plot, coloured per parameter.
-- An **event log** entry appears in the side rail showing the timestamp, parameter name, and value.
-- **Clicking** a diamond or a log row highlights it: a vertical guide line appears on the plot and the row is marked as selected. Shift-click to range-select; click again or press Esc to deselect.
-
-```python
-plotter = DashPlotter([PlotSpec(x="_time", y="lockin_X")])
-runner.run_monitor(monitor, plotter=plotter, background=True)
-
-bench["Vgt"] = 0.5   # diamond appears in the strip; event logged in the rail
-```
-
-Each parameter gets its own colour from the built-in palette, used for its diamonds and for its guide line when the event is selected.
+In the live viewer each change is a marker above the plots against time and a row in the **Events** card; see [Monitor runs: the Events card](#monitor-runs-the-events-card).
 
 If no events occurred during the run, no `events.yaml` is written.
-
----
-
-### Post-Experiment Analysis Overlay
-
-Run your own analysis after the sweep completes and overlay the results on the live plot — the Dash server keeps running after `runner.run()` returns.
-
-```python
-import numpy as np
-from scipy.optimize import curve_fit
-from orchid import DashPlotter, PlotSpec, PostResult, ExperimentRunner
-
-plotter = DashPlotter([PlotSpec(x="Vgt", y="signal")], open_browser=True)
-data_dir = runner.run(proc, plotter=plotter)
-
-# ── Your analysis (load data, fit, etc.) ──────────────────────────────
-import zarr
-z = zarr.open(str(data_dir / "vault.zarr"))
-x_data = z["Vgt"][:]
-y_data = z["signal"][:]
-
-def lorentzian(x, x0, w, amp):
-    return amp / (1 + ((x - x0) / w) ** 2)
-
-(x0, w, amp), _ = curve_fit(lorentzian, x_data, y_data, p0=[-0.5, 0.1, 1.0])
-fit_x = np.linspace(x_data[0], x_data[-1], 400)
-fit_y = lorentzian(fit_x, x0, w, amp)
-ss_res = np.sum((y_data - lorentzian(x_data, x0, w, amp)) ** 2)
-r2 = 1 - ss_res / np.sum((y_data - y_data.mean()) ** 2)
-
-# ── Overlay results on the live plot ──────────────────────────────────
-plotter.show_analysis([
-    PostResult(
-        name="Lorentzian Fit",
-        traces=[{"x": fit_x, "y": fit_y, "name": "fit", "dash": "dot"}],
-        vlines=[{"name": "peak",  "x": x0}],
-        hlines=[{"name": "½ max", "y": amp / 2}],
-        points=[{"name": "peak",  "x": x0, "y": amp}],
-        boxes= [{"name": "FWHM",  "x0": x0 - w, "x1": x0 + w,
-                                  "y0": 0.0,     "y1": amp / 2}],
-        railpanel={"peak x": round(x0, 4), "FWHM": round(2 * w, 4), "R²": round(r2, 4)},
-    ),
-])
-```
-
-The plot updates in the browser within 500 ms. The rail shows the **Lorentzian Fit** section with sub-groups for VLines, HLines, Points, Boxes, and the KV rows from `railpanel`.
-
-**Multiple results on different subplots:**
-
-```python
-plotter.show_analysis([
-    PostResult(name="Fit",       subplot=0, traces=[...], railpanel={"R²": 0.997}),
-    PostResult(name="Threshold", subplot=1, hlines=[{"name": "limit", "y": 3.0}]),
-])
-```
-
-Each `PostResult` gets its own colour (auto-assigned from the palette) and its own collapsible section in the rail. Calling `show_analysis()` again replaces the overlay entirely — safe to call in a loop while iterating fits.
-
-**Demo:** `python examples/demo_plot_scenarios.py 17`
-
----
-
-### Experiment Browser
-
-`DashPlotter.browse()` opens a standalone gallery that scans a directory tree for all saved experiment runs and displays them in a two-panel Dash app — a scrollable sidebar on the left and the full interactive figure on the right. It requires no zarr dependency: every figure is loaded from the `figure.json.gz` snapshot written at run time.
-
-```python
-from orchid import DashPlotter
-
-browser = DashPlotter.browse("~/experiments/")
-# Browser opens at http://localhost:8053 showing all runs under ~/experiments/
-```
-
-The left sidebar lists every experiment found under the root directory, sorted newest-first. Each entry shows the experiment name, date/time, and elapsed duration. A real-time search box filters by name or path as you type. Experiments that are currently live (their port is still serving) display a pulsing indicator.
-
-Clicking an entry loads its figure into the right panel, together with the **event log** and **analysis overlays** that were active when the experiment ended — both are restored from the saved `plotter_config.yaml` (the runner saves it as the run ends; overlays added with `show_analysis()` afterwards are kept only if you call `plotter.save(data_dir)` again). Event selection (click / shift-click / Esc) works exactly as in the live plotter.
-
-```python
-# Keep the browser running and inspect; shut it down when done
-browser.stop()
-```
-
-**Opening on a different port** (e.g. alongside a live experiment on port 8050):
-
-```python
-browser = DashPlotter.browse("~/experiments/", port=8054)
-```
-
-**Switching themes:** The Appearance menu in the browser header works the same as in the live plotter; the selected theme applies to both the chrome and the loaded figure.
-
-**Programmatic stop / restart:**
-
-```python
-browser = DashPlotter.browse("~/experiments/")
-# ...
-browser.stop()
-
-# Calling browse() again on the same port auto-stops the previous instance:
-browser = DashPlotter.browse("~/experiments/")
-```
 
 ---
 
@@ -2209,10 +1688,9 @@ Run monitoring in the background so you can change parameters from other cells:
 
 ```python
 runner = ExperimentRunner()
-plotter = LivePlotter([PlotSpec(x="_time", y="lockin_X")])
 
 # Cell 1: start
-runner.run_monitor(monitor, plotter=plotter, background=True)
+runner.run_monitor(monitor, background=True)
 ```
 
 ```python
@@ -2647,22 +2125,32 @@ panel.stop()
 print(panel.is_running)  # False
 ```
 
-#### Integration with live plots
+#### Integration with the live viewer
 
-Because `panel.set()` writes via `bench[name] = val`, every change fires the bench event log automatically. If a `DashPlotter` with `x="_time"` is running alongside, parameter changes appear as diamond markers in the event strip and entries in the event log, without any extra wiring.
+`panel.set()` and the page's controls write with `bench[name] = val`, so while a monitor runs every change is logged as an event and shows in the live viewer, without any extra wiring:
 
 ```python
-plotter = LivePlotter([PlotSpec(x="_time", y="lockin_X")])
-runner.run_monitor(monitor, plotter=plotter, background=True)
+bench.serve()
+runner.run_monitor(monitor, background=True)
 
 panel = ControlPanel(bench)
 panel.start()
-# Adjust Vgt in the browser → a diamond appears in the live plot's event strip
+# Adjust Vgt in the panel → a marker appears in the viewer
 ```
+
+#### From another computer
+
+The panel listens on this computer only. `host="0.0.0.0"` lets other computers on the network open it at `http://<this computer's address>:8051`:
+
+```python
+panel = ControlPanel(bench, host="0.0.0.0")
+```
+
+The panel has no password: anyone who can reach that address can change your controllers. Add `read_only=True` to only show values.
 
 ### Live Viewer Recipes
 
-All of these assume `bench.serve()` has been called and `orchid-viewer` is running (see [Step 8](#step-8-following-a-run-in-the-live-viewer)).
+All of these assume `bench.serve()` has been called and `orchid-viewer` is running (see [Step 7](#step-7-following-a-run-in-the-live-viewer)).
 
 #### Watch a monitor and mark what you change
 
@@ -3238,394 +2726,6 @@ happens on `close()`, so no data is lost on normal exit or `Ctrl+C`.
 
 ---
 
-### PostResult
-
-```python
-from orchid import PostResult
-```
-
-Describes one post-experiment analysis result to overlay on a live plot after `runner.run()` completes. Pass a list of `PostResult` objects to `plotter.show_analysis()`.
-
-| Argument     | Type                    | Default  | Description |
-|--------------|-------------------------|----------|-------------|
-| `name`       | `str`                   | required | Section header in the rail panel and label for this analysis |
-| `subplot`    | `int`                   | `0`      | Default subplot index (0-based) for all elements. Individual elements can override with their own `"subplot"` key |
-| `color`      | `str` or `None`         | `None`   | Colour for all elements. Auto-assigned from the built-in 8-colour palette by result index when `None` |
-| `traces`     | `list[dict]` or `None`  | `None`   | Overlay line traces. Each dict: `{"x", "y", "name"?, "subplot"?, "dash"?, "width"?, "mode"?}` |
-| `vlines`     | `list[dict]` or `None`  | `None`   | Vertical lines. Each dict: `{"name": str, "x": float, "subplot"?: int}`. A chip annotation with the name and x-value appears at the top of the subplot |
-| `hlines`     | `list[dict]` or `None`  | `None`   | Horizontal lines. Each dict: `{"name": str, "y": float, "subplot"?: int}`. A chip annotation with the name and y-value appears at the left edge of the subplot |
-| `points`     | `list[dict]` or `None`  | `None`   | Scatter points. Each dict: `{"name": str, "x": float, "y": float, "subplot"?: int}`. The list index (0, 1, 2…) is shown as a label on the plot marker |
-| `boxes`      | `list[dict]` or `None`  | `None`   | Filled rectangles. Each dict: `{"name": str, "x0", "x1", "y0", "y1": float, "subplot"?: int}`. The list index is shown as a label at the box centre |
-| `railpanel`  | `dict` or `None`        | `None`   | Arbitrary `{label: value}` rows shown at the bottom of the rail section |
-
-All geometric elements (vlines, hlines, points, boxes, traces) work on any subplot type — line, heatmap, live_trace, or trace_heatmap — because they are drawn in axis coordinate space.
-
-Calling `show_analysis()` a second time cleanly replaces the previous overlay.
-
-**Example:**
-
-```python
-from orchid import PostResult
-
-fit_x = np.linspace(-1.0, 0.0, 300)
-fit_y = lorentzian(fit_x, x0=-0.40, width=0.08)
-
-plotter.show_analysis([
-    PostResult(
-        name="Lorentzian Fit",
-        traces=[{"x": fit_x, "y": fit_y, "name": "fit", "dash": "dot"}],
-        vlines=[{"name": "peak",      "x": -0.40}],
-        hlines=[{"name": "½ max",     "y": 0.50}],
-        points=[{"name": "peak",      "x": -0.40, "y": 1.00}],
-        boxes =[{"name": "FWHM",      "x0": -0.48, "x1": -0.32, "y0": 0.0, "y1": 0.5}],
-        railpanel={"peak x": -0.40, "FWHM": 0.16, "R²": 0.998},
-    ),
-])
-```
-
----
-
-### PlotSpec
-
-```python
-from orchid import PlotSpec
-```
-
-Describes one subplot in a `LivePlotter`.
-
-| Argument      | Type                               | Default   | Description                                      |
-|---------------|------------------------------------|-----------|--------------------------------------------------|
-| `x`           | `str` or `array-like`              | required  | **str**: sweep parameter name, readout name, or `"_time"` (monitor). **array**: fixed axis values (e.g. frequency list) — triggers `live_trace` auto-detection. |
-| `y`           | `str`, `list[str]`, or `array-like`| required  | **str**: readout name. **list[str]**: multiple readout names overlaid on one subplot. **array**: fixed axis values (e.g. frequency list) — triggers `trace_heatmap` auto-detection. Heatmap: outer sweep parameter name (string). |
-| `z`           | `str` or `None`                    | `None`    | Readout name for color values. Required for `"heatmap"` and `"trace_heatmap"`. |
-| `y_col`       | `int`, `str`, `list`, or `None`    | `None`    | Column selector for TRACE or IMAGE readouts on `"line"` and `"live_trace"` plots: `int` = zero-based channel, `str` = layer name from the `"component"` trailing dimension, a list overlays several. `None`: the scalar itself, or the whole trace for `live_trace`. |
-| `z_col`       | `int`, `str`, or `None`            | `None`    | Column selector for the color (z) axis. `int` = zero-based index. `str` = layer name looked up in the readout's `"component"` trailing dimension. `None` behaviour depends on context: ignored for `SCALAR`; uses the whole 1D array for `TRACE trace_heatmap`; defaults to column `0` for `TRACE heatmap`; for `IMAGE` readouts selects one channel/row (row 0, with a warning, when `None`). |
-| `plot_type`   | `str`                              | `"auto"`  | `"line"`, `"heatmap"`, `"live_trace"`, `"trace_heatmap"`, or `"auto"` (infer from types of `x` and `y`). |
-| `update_every`| `str` or `None`                    | `None`    | `"point"`, `"sweep"`, or `"plane"`; `None` chooses: `"point"` for line, live_trace and trace_heatmap, `"sweep"` for a heatmap (`"plane"` with three or more sweeps) |
-| `update_func` | `callable` or `None`               | `None`    | Custom `(fig_dict, index, data) -> None`         |
-| `colorscale`  | `str`, `list`, or `None`           | `None`    | Plotly colorscale name (heatmaps only). `None` uses the active template default. |
-
-**Auto-detection rules** (when `plot_type="auto"`):
-
-| `x`    | `y`    | procedure ndim | resolved type    |
-|--------|--------|----------------|------------------|
-| str    | str    | any, no `z`    | `line`           |
-| str    | str    | ≥ 2, `z` set   | `heatmap`        |
-| array  | str    | any            | `live_trace`     |
-| str    | array  | any            | `trace_heatmap`  |
-
----
-
-### PlotterBase
-
-```python
-from orchid import PlotterBase
-```
-
-Abstract base class for live plotters. Holds all figure-building and data-update logic — no server code. Subclass it to add a new display backend; you only need to implement three things:
-
-```python
-class MyPlotter(PlotterBase):
-    def _start_server(self) -> None: ...   # start your server
-    def stop(self, _silent=False) -> None: ...   # stop it
-    @property
-    def is_running(self) -> bool: ...      # check if alive
-```
-
-Override `on_data_changed()` to push updates to your server after each data write:
-
-```python
-    def on_data_changed(self) -> None:
-        # e.g. increment a version counter that the browser polls
-        self._data_version += 1
-```
-
-#### Lifecycle methods (called by the runner)
-
-| Method / Property                              | Description                                                                 |
-|------------------------------------------------|-----------------------------------------------------------------------------|
-| `setup(proc)`                                  | Reset state, build figure dict, call `_start_server()` if not running      |
-| `update_point(index, data, sweep_values)`      | After every measurement point                                               |
-| `update_sweep(outer_index, data, sweep_values)`| After each inner sweep completes                                            |
-| `update_plane(outer_index, data, sweep_values)`| After each 2D plane completes                                               |
-| `update_monitor(sample_idx, data, timestamp)`  | After each monitor sample. `x="_time"` auto-scales to s/min/hr from zero.  |
-| `notify_event(timestamp, param, value)`        | Add a diamond marker to the event strip and log entry to the rail sidebar   |
-| `show_analysis(results)`                       | Overlay post-experiment analysis on the plot. No-op in base; `DashPlotter` overrides. See [`PostResult`](#postresult). |
-| `finalize()`                                   | Freeze the plot: latch elapsed time, stop live updates. Server stays up.    |
-| `stop()`                                       | *(abstract)* Stop server, free resources                                    |
-| `is_running` *(property)*                      | *(abstract)* `True` if the server is running                                |
-| `on_data_changed()`                            | Hook called after every write to `_fig_dict`. No-op in base; override for push/poll. |
-
-#### Data helpers (available to subclasses)
-
-| Method                                          | Description                                         |
-|-------------------------------------------------|-----------------------------------------------------|
-| `build_figure_dict(proc, n) -> dict`            | Build initial Plotly figure as a plain dict         |
-| `dispatch(event, index, data, sweep_values)`    | Route update to matching subplots by `update_every` |
-| `update_line(spec_idx, spec, index, data, sweep_values)` | Update a line trace buffer                        |
-| `update_heatmap(spec_idx, spec, index, data)`   | Fill one row/cell of a heatmap                      |
-| `update_live_trace(spec_idx, spec, data)`       | Overwrite a live trace                              |
-| `update_trace_heatmap(spec_idx, spec, index, data)` | Fill one column of a trace heatmap              |
-| `resolve_col(z_col, readout) -> int or None`    | Resolve `z_col` string/int/None to a column index   |
-| `extract_col(raw, z_col, readout) -> ndarray`   | Extract one channel from a raw readout array        |
-| `format_elapsed(seconds) -> (value, unit)`      | *(static)* Scale seconds to s/min/hr                |
-| `unit_divisor(unit) -> float`                   | *(static)* Seconds per display unit                 |
-
-#### Constructor parameters
-
-| Argument          | Type                       | Default             | Description                          |
-|-------------------|----------------------------|---------------------|--------------------------------------|
-| `plots`           | `list[PlotSpec]`           | required            | Subplot specifications               |
-| `height`          | `int`                      | `350`               | Height in pixels per subplot         |
-| `width`           | `int`                      | `700`               | Figure width in pixels               |
-| `open_browser`    | `bool`                     | `False`             | Open a browser tab when the server starts (otherwise the address is printed) |
-| `max_display_pts` | `int`                      | `5000`              | Rolling window size for monitor line plots |
-
----
-
-### DashPlotter / LivePlotter
-
-```python
-from orchid import DashPlotter   # preferred
-from orchid import LivePlotter   # backward-compat alias: LivePlotter = DashPlotter
-```
-
-Concrete implementation of `PlotterBase` using a Dash/Werkzeug server. The browser polls for updates every `update_interval` milliseconds.
-
-Adds these constructor arguments on top of `PlotterBase`:
-
-| Argument           | Type              | Default    | Description                                              |
-|--------------------|-------------------|------------|----------------------------------------------------------|
-| `port`             | `int`             | `8050`     | Dash server port                                         |
-| `update_interval`  | `int`             | `500`      | Browser polling interval in milliseconds                 |
-| `theme`            | `str`             | `"orchid"` | Initial UI colour theme; switchable live in the browser  |
-| `rail_readouts`    | `list[str]`       | `None`     | Scalar readout names to display in the side rail         |
-| `instrument_info`  | `dict[str, str]`  | `None`     | `{name: detail}` entries for the Instruments rail group  |
-
-All `PlotterBase` constructor arguments (`plots`, `height`, `width`, `open_browser`, `max_display_pts`) are also accepted.
-
-Available `theme` values: `"orchid"` (default), `"t1000"`, `"vitsoe"`, `"modern"`, `"console"`.
-
-#### Additional methods
-
-| Method / Property | Description                                                                                     |
-|-------------------|-------------------------------------------------------------------------------------------------|
-| `prepare(proc)`   | Build the figure and start the server *before* calling the runner. See [Early browser open](#early-browser-open). |
-| `stop()`          | Shut down the Dash server and free the port.                                                    |
-| `is_running`      | `True` if the Dash server thread is alive                                                       |
-| `set_run_info(data_dir, experiment_id=None)` | Called automatically by the runner to display the save path in the header. Pass `None` for `write_mode=NONE`. |
-| `show_analysis(results)` | Overlay post-experiment analysis on the live plot. `results` is a `list[PostResult]`. See [Post-experiment analysis](#post-experiment-analysis-overlay). |
-| `save(data_dir)`  | Save the complete figure, event log, analysis results, and plotter config to `data_dir`. Called automatically by the runner at experiment end. See [Static quickview](#static-quickview). |
-| `DashPlotter.load(data_dir, *, port=8052)` | *(classmethod)* Reload a saved figure and serve it on `port` (`None`: the port it was saved with); a tab opens if the run used `open_browser=True`. Event log and analysis overlays are restored. See [Static quickview](#static-quickview). |
-| `DashPlotter.browse(root_dir, *, port=8053, theme="orchid")` | *(classmethod)* Open a standalone experiment gallery for all runs under `root_dir`. Returns a `BrowseApp` instance. See [Experiment Browser](#experiment-browser) and [`BrowseApp`](#browseapp). |
-
-**Reusable across experiments:** `setup()` resets figure state but keeps the server alive, so the browser reconnects without a page reload. Call `stop()` manually to free the port entirely.
-
-#### Stop button
-
-The header shows a **⏹ Stop** button in both sweep and monitor modes. Clicking it signals the measurement loop to stop after the current point completes, then freezes the plot — identical to the experiment finishing naturally. Collected data is saved with `status: "stopped"`. The plot remains interactive (theme switching, zoom/pan) and the server keeps running. The button changes to **✓ Stopped** and disables itself.
-
-You can also stop a running sweep programmatically from code:
-
-```python
-runner.stop()   # sweep exits cleanly after the current point
-```
-
-#### Time axis formatting
-
-When `x="_time"` is used (monitoring mode), the x-axis shows elapsed time from zero with auto-scaling units:
-
-| Elapsed time | x-axis unit | Label      |
-|--------------|-------------|------------|
-| < 2 minutes  | seconds     | Time (s)   |
-| < 2 hours    | minutes     | Time (min) |
-| ≥ 2 hours    | hours       | Time (hr)  |
-
-The label updates automatically. Existing data points are rescaled when the unit changes.
-
-#### Event strip (monitor mode)
-
-When a `DashPlotter` is used with a monitor procedure, every `bench["param"] = value` call fires an event that appears in two places:
-
-- **Strip** — a row of coloured diamond markers above the plot, one per event. Each unique parameter name gets a distinct colour from the built-in 8-colour palette.
-- **Event log** — a scrollable list in the side rail showing `MM:SS / param / value` for every event, newest first.
-
-**Interaction:**
-- Click a diamond or a log row to select it — a vertical guide line appears on the plot and the row highlights.
-- Click again to deselect, or Shift-click a second row to range-select.
-- Press Esc or click **Clear** to clear all selections.
-
-The x-coordinates of diamonds and guide lines are kept in sync with the time axis unit (s → min → hr).
-
-#### Usage
-
-```python
-from orchid import DashPlotter, PlotSpec
-
-plotter = DashPlotter([PlotSpec(x="Vgt", y="lockin_X")])
-runner.run(proc, plotter=plotter)
-# Served at http://localhost:8050 (a tab opens with open_browser=True); plot freezes when run completes
-
-plotter.stop()  # free the port when done (optional)
-```
-
-Requires `plotly` and `dash` (included in the default dependencies).
-
-#### Post-experiment analysis overlay
-
-After `runner.run()` returns, call `show_analysis()` to overlay fit curves, annotated lines, scatter points, and shaded regions on the existing live plot. The server is still running — the browser updates on the next 500 ms poll.
-
-```python
-data_dir = runner.run(proc, plotter=plotter)
-
-fit_x, fit_y = compute_fit(data_dir)   # your analysis code
-
-plotter.show_analysis([
-    PostResult(
-        name="Peak Fit",
-        traces=[{"x": fit_x, "y": fit_y, "name": "fit", "dash": "dot"}],
-        vlines=[{"name": "peak",  "x": x0}],
-        hlines=[{"name": "½ max", "y": amp / 2}],
-        points=[{"name": "peak",  "x": x0, "y": amp}],
-        boxes= [{"name": "FWHM",  "x0": x0 - w, "x1": x0 + w,
-                                  "y0": 0.0, "y1": amp / 2}],
-        railpanel={"peak x": x0, "FWHM": 2 * w, "R²": r2},
-    ),
-])
-```
-
-**What appears on the plot:**
-
-| Element  | Rendered as | Annotation |
-|----------|-------------|------------|
-| `traces` | Dashed overlay scatter | Legend entry |
-| `vlines` | Dashed vertical line spanning subplot height | Chip at top: name + x-value |
-| `hlines` | Dashed horizontal line spanning subplot width | Chip at left: name + y-value |
-| `points` | Scatter markers with list-index text labels | — |
-| `boxes`  | Filled rectangle (15 % opacity) with list-index label at centre | — |
-
-**What appears in the rail:** A section per `PostResult`, showing sub-groups for each element type, individual entries with their coordinates, and any `railpanel` KV rows at the bottom. Chip and dot colours match the `color` assigned to that `PostResult`.
-
-**Multiple results** stack as separate rail sections and can target different subplots:
-
-```python
-plotter.show_analysis([
-    PostResult(name="Fit",  subplot=0, traces=[...], railpanel={"R²": 0.998}),
-    PostResult(name="QC",   subplot=1, hlines=[{"name": "threshold", "y": 3.0}]),
-])
-```
-
-Calling `show_analysis()` again replaces the entire previous overlay cleanly.
-
-#### Static quickview
-
-At the end of every run the runner automatically calls `plotter.save(data_dir)`, which writes two files into the experiment's data directory:
-
-| File | Contents |
-|------|----------|
-| `plotter_config.yaml` | Plotter constructor args, `PlotSpec` list, internal bookkeeping (resolved types, trace offsets, monitor flag, elapsed time), event log, parameter colours, and post-experiment analysis results. Human-readable. |
-| `figure.json.gz` | Complete Plotly figure dict — layout **and** all trace data — gzip-compressed. Self-contained; no zarr dependency at load time. |
-
-To reopen any saved figure in a new notebook or script:
-
-```python
-from orchid import DashPlotter
-
-plotter = DashPlotter.load("path/to/data_dir")
-# serves the saved figure at http://localhost:8052 (a tab opens if the run used open_browser=True)
-```
-
-The plot opens in a frozen **Done** state — identical to how it looked when the experiment ended. Theme switching, zoom/pan, and event selection all remain interactive. The event log and any `show_analysis()` overlays that were present at experiment end are fully restored.
-
-**Opening an old run while an experiment is live:**
-
-```python
-# live experiment already occupying port 8050
-old = DashPlotter.load("path/to/data_dir", port=8051)
-# serves it at http://localhost:8051, next to the live one
-```
-
-**Opening multiple old runs side by side:**
-
-```python
-r1 = DashPlotter.load("run_001", port=8051)
-r2 = DashPlotter.load("run_002", port=8055)
-```
-
-**Replacing a previously loaded figure** (no `port` conflict handling needed):
-
-```python
-p = DashPlotter.load("run_001")
-# ... browse ...
-p = DashPlotter.load("run_002")   # auto-stops the previous server on port 8052
-```
-
-Repeated `load()` calls on the same port silently stop the previous server first — the browser tab refreshes automatically.
-
----
-
-### BrowseApp
-
-```python
-from orchid import BrowseApp       # or: DashPlotter.browse(...)  → BrowseApp
-```
-
-Standalone experiment gallery server returned by `DashPlotter.browse()`. Scans a root directory tree recursively for saved experiment runs (identified by `plotter_config.yaml`) and renders them in a two-panel Dash interface.
-
-Do **not** construct `BrowseApp` directly — use `DashPlotter.browse()`.
-
-#### Constructor (internal — use `DashPlotter.browse()`)
-
-| Argument   | Type            | Default      | Description                             |
-|------------|-----------------|--------------|-----------------------------------------|
-| `root_dir` | `str` or `Path` | required     | Root directory to scan                  |
-| `port`     | `int`           | required     | TCP port for the gallery server (`DashPlotter.browse` passes 8053) |
-| `theme`    | `str`           | `"orchid"`   | Initial UI colour theme                 |
-
-#### Methods and properties
-
-| Method / Property | Description |
-|-------------------|-------------|
-| `stop()` | Shut down the gallery server and free the port. |
-
-#### UI layout
-
-```
-┌─ header ──────────────────────────────────────────────────────┐
-│  Orchid  Experiment Browser            [Appearance ▾]         │
-├─ sidebar ────────────────┬─ main ─────────────────────────────┤
-│  Experiments  (42)       │  [name · date · elapsed · path]    │
-│  ┌─ search ────────────┐ │  ┌─────────────────────────────┐   │
-│  └─────────────────────┘ │  │                             │   │
-│  ┌─ entry (selected) ──┐ │  │      figure.json.gz         │   │
-│  │ MyExperiment        │ │  │                             │   │
-│  │ 2026-05-21  04:32   │ │  │   (zoom / pan / hover)      │   │
-│  └─────────────────────┘ │  │                             │   │
-│  ┌─ entry ─────────────┐ │  └─────────────────────────────┘   │
-│  │ ...                 │ │                                    │
-│  └─────────────────────┘ │  [event log + analysis rail]       │
-└──────────────────────────┴────────────────────────────────────┘
-```
-
-- **Sidebar** — sorted newest-first; a real-time search box filters by name or path.
-- **Figure panel** — loads `figure.json.gz` from the selected experiment. Theme switching updates both chrome and plot immediately.
-- **Rail** — shows the restored event log and `PostResult` analysis overlays. Event selection (click / shift-click / Esc) is fully interactive.
-- **Live indicator** — entries whose port is still serving show a pulsing dot.
-- **Auto-refresh** — sidebar rescans and updates every 4 s, picking up new experiments automatically.
-
-#### Example
-
-```python
-from orchid import DashPlotter
-
-browser = DashPlotter.browse("~/experiments/")
-# Opens http://localhost:8053
-
-browser.stop()   # shut down when done
-```
-
----
-
 ### ControlPanel
 
 ```python
@@ -3647,6 +2747,7 @@ panel.stop()
 |---------------------|-----------------------------|---------|----------------------------------------------------------------------------------|
 | `bench`             | `Bench`                     | required | The lab bench whose controllers this panel controls                             |
 | `read_only`         | `bool`                      | `False` | Show the controllers' values only: no sliders or set controls                    |
+| `host`              | `str`                       | `"127.0.0.1"` | Address to listen on; `"0.0.0.0"` lets other computers on the network in, [without a password](#from-another-computer) |
 | `port`              | `int`                       | `8051`  | TCP port for the Dash server                                                     |
 | `controllers`       | `list[str]` or `None`       | `None`  | Names to show; `None` shows all controllers in `bench`                           |
 | `open_browser`      | `bool`                      | `False` | Open a browser tab automatically on `start()`                                   |
@@ -3677,7 +2778,7 @@ panel.stop()
 
 #### Event log integration
 
-`ControlPanel` writes via `bench[name] = val`, which fires the bench event log. If a `LivePlotter` with `x="_time"` is running, every manual panel adjustment automatically appears as an annotated vertical line on the plot.
+`ControlPanel` writes via `bench[name] = val`, which fires the bench event log. While a monitor runs, every adjustment appears as an event in the live viewer.
 
 #### Dependencies
 
@@ -3696,7 +2797,7 @@ orchid-viewer [--port PORT] [--endpoint URL] [--token TOKEN] [--theme THEME] [--
 python -m orchid.viewer ...            # the same, without the installed command
 ```
 
-A web page (default `http://127.0.0.1:8054`) that follows the runs of a bench that called [`bench.serve()`](#bench). See [Step 8](#step-8-following-a-run-in-the-live-viewer) for the tour.
+A web page (default `http://127.0.0.1:8054`) that follows the runs of a bench that called [`bench.serve()`](#bench). See [Step 7](#step-7-following-a-run-in-the-live-viewer) for the tour.
 
 | Option | Default | Description |
 |--------|---------|-------------|
@@ -3792,7 +2893,7 @@ Controls when data is flushed to disk during a sweep. Maps to zarro `WriteType`.
 | `WriteMode.SWEEPWISE`| `write_trace()`  | 1           | Buffer innermost sweep, write after it completes            |
 | `WriteMode.PLANEWISE`| `write_image()`  | 2           | Buffer two innermost sweeps, write after they complete      |
 | `WriteMode.ALL`      | `write_all()`    | 1           | Buffer entire experiment, write once at the end (fastest)   |
-| `WriteMode.NONE`     | —                | 1           | No data written; plotter still receives all updates. Shows **NOT SAVING** badge in the DashPlotter header. |
+| `WriteMode.NONE`     | —                | 1           | No data written; the live viewer still follows the run |
 
 ---
 
@@ -3826,14 +2927,14 @@ Executes procedures and manages data flow to zarro. Internally delegates sweep e
 
 | Method / Property                       | Description                              |
 |-----------------------------------------|------------------------------------------|
-| `run(procedure, plotter=None, print_summary=False, save_plot=True) -> Path or None` | Run sweep experiment (sync) |
-| `await arun(procedure, plotter=None, print_summary=False, save_plot=True) -> Path` | Run sweep experiment (async) |
-| `stop()`                                | Stop a running sweep after the current point — data saved, plot frozen |
-| `run_monitor(procedure, plotter=None, background=False, print_summary=False, save_plot=True) -> Path or None` | Run time-series monitor |
-| `await arun_monitor(procedure, plotter=None, print_summary=False, save_plot=True) -> Path` | Run monitor (async) |
+| `run(procedure, *, print_summary=False) -> Path or None` | Run sweep experiment (sync) |
+| `await arun(procedure, *, print_summary=False) -> Path` | Run sweep experiment (async) |
+| `stop()`                                | Stop a running sweep after the current point — data saved |
+| `run_monitor(procedure, *, background=False, print_summary=False) -> Path or None` | Run time-series monitor |
+| `await arun_monitor(procedure, *, print_summary=False) -> Path` | Run monitor (async) |
 | `stop_monitor() -> Path or None`        | Stop a background monitor and return its data path (None if there was none) |
 | `is_monitoring` *(property)*            | `True` if a background monitor is currently running |
-| `record(bench, *readouts, values=None, name="record", tags=(), meta=None, plotter=None) -> Path or None` | Save one reading without a sweep: reads `readouts` now and/or saves `values` (`{readout: value}`) as a one-point run (`kind: record`), with a `controllers` snapshot and `meta` in `metadata.yaml`. See [Recording a single reading](#recording-a-single-reading). |
+| `record(bench, *readouts, values=None, name="record", tags=(), meta=None) -> Path or None` | Save one reading without a sweep: reads `readouts` now and/or saves `values` (`{readout: value}`) as a one-point run (`kind: record`), with a `controllers` snapshot and `meta` in `metadata.yaml`. See [Recording a single reading](#recording-a-single-reading). |
 
 The run methods return the `Path` to the output data directory, or `None` when a run was interrupted before its directory existed; `run_monitor(..., background=True)` returns `None` at once (`stop_monitor()` gives the path).
 
@@ -3842,19 +2943,15 @@ The run methods return the `Path` to the output data directory, or `None` when a
 | Argument        | Type                    | Default | Description                                   |
 |-----------------|-------------------------|---------|-----------------------------------------------|
 | `procedure`     | `Procedure`             | required| The sweep procedure                           |
-| `plotter`       | `PlotterBase` or `None` | `None`  | Live plotter (any `PlotterBase` subclass)     |
 | `print_summary` | `bool`                  | `False` | If `True`, print the procedure summary table before running. |
-| `save_plot`     | `bool`                  | `True`  | If `True`, call `plotter.save()` at experiment end so the figure can be reloaded with `DashPlotter.load()`. Set to `False` to skip (e.g. quick tests). |
 
 **`run_monitor` parameters:**
 
 | Argument        | Type                    | Default | Description                                    |
 |-----------------|-------------------------|---------|------------------------------------------------|
 | `procedure`     | `MonitorProcedure`      | required| The monitoring procedure                       |
-| `plotter`       | `LivePlotter` or `None` | `None`  | Live plotter                                   |
 | `background`    | `bool`                  | `False` | If `True`, run in background thread and return immediately. Use `bench["Vgt"] = 0.5` to change parameters, `runner.stop_monitor()` to stop. |
 | `print_summary` | `bool`                  | `False` | If `True`, print the procedure summary table before running. |
-| `save_plot`     | `bool`                  | `True`  | If `True`, call `plotter.save()` at experiment end. Set to `False` to skip. |
 
 **Stopping experiments:**
 
@@ -3912,7 +3009,7 @@ from orchid import apply_theme, PALETTE, read_events, read_limit_log, read_metad
 **`apply_theme(palette="vivid", colorscale="Inferno", name="sw_clean", base="simple_white") -> str`**
 
 Register a Plotly template and set it as the global default. Called automatically when
-`orchid.plotting` is imported (with default arguments), so plots look consistent without
+`orchid` is imported (with default arguments), so plots look consistent without
 any extra setup. Call again to switch themes.
 
 | Argument     | Type              | Default          | Description                                          |
@@ -4043,11 +3140,7 @@ data/0001/
   procedure.yaml         # full procedure spec: sweeps, readouts, settings, hook source
   events.yaml            # parameter changes during monitor runs (only if any occurred)
   limit_log.yaml         # controller limit violations (only if any occurred)
-  plotter_config.yaml    # plotter constructor args, PlotSpec list, event log, analysis results
-  figure.json.gz         # complete Plotly figure dict (layout + data), gzip-compressed
 ```
-
-`plotter_config.yaml` and `figure.json.gz` are written by `plotter.save()`, called automatically by the runner at experiment end (requires `save_plot=True`, the default). They are the source for `DashPlotter.load()` and `DashPlotter.browse()`.
 
 **Metadata includes:** date (ISO 8601), schema, tags, and all user metadata from both the context and the procedure.
 
@@ -4132,30 +3225,6 @@ Older vaults need `zarro.upgrade_vault(path)` first (it adds the names and units
                      |  vault.zarr +        |
                      |  metadata.yaml       |
                      +-----------------------+
-
-Live plotting (optional, passed to runner as plotter=...):
-
-              +----------------------------+
-              |       PlotterBase          |
-              |  build_figure_dict()       |
-              |  update_line/heatmap/...   |
-              |  on_data_changed() [hook]  |
-              |  _start_server() [abstract]|
-              +-------------+--------------+
-                            |
-              +-------------+--------------+
-              |
-    +---------+----------+
-    |    DashPlotter      |
-    |  (LivePlotter)      |
-    |  Werkzeug + Dash    |
-    |  dcc.Interval poll  |
-    |  .save(data_dir)   |
-    |  .load(data_dir)   |
-    |  .browse(root_dir) |----> BrowseApp
-    +---------------------+       (gallery server,
-                                   no zarr needed,
-                                   loads figure.json.gz)
 ```
 
 ### Live endpoint and viewer
@@ -4164,14 +3233,14 @@ Live plotting (optional, passed to runner as plotter=...):
   your process (notebook / script)                      another process
  ┌──────────────────────────────────────────┐        ┌─────────────────────────────┐
  │ ExperimentRunner ──► Publisher            │        │ orchid-viewer (Dash page)   │
- │   (plotter interface   │  LiveRun state   │  WS    │   ViewerState (layouts)     │
- │    + begin/end)        ▼  + one cursor    │◄──────►│   LiveClient ─► LiveRun     │
+ │   (tells it of         │  LiveRun state   │  WS    │   ViewerState (layouts)     │
+ │    every point)        ▼  + one cursor    │◄──────►│   LiveClient ─► LiveRun     │
  │                  EndpointServer           │ 127.0.0.1   (same arrays, rebuilt   │
  │   bench.serve()  token, 1 thread/viewer   │        │    from the messages)       │
  └──────────────────────────────────────────┘        └─────────────────────────────┘
 ```
 
-* **The publisher is a plotter.** `bench.serve()` gives the bench a `Publisher`, and the runner drives it through the same interface a `DashPlotter` uses (plus `begin()` and `end(status)`), next to any plotter you pass. It keeps the run in a `LiveRun`: arrays filled with NaN and a mask of the points written for a sweep, growing arrays for a monitor, the events, and the schema. It never raises into the experiment: if it fails it warns once and goes quiet for the rest of the run.
+* **The publisher.** `bench.serve()` gives the bench a `Publisher`, and the runner tells it when a run begins, every point or block measured, every event and how the run ended. It keeps the run in a `LiveRun`: arrays filled with NaN and a mask of the points written for a sweep, growing arrays for a monitor, the events, and the schema. It never raises into the experiment: if it fails it warns once and goes quiet for the rest of the run.
 * **Cursors, not queues.** Each connected viewer is a cursor into the run's state. A slow or stuck viewer finds, on its next turn, everything that changed meanwhile (or a full snapshot); it can neither slow the experiment nor grow a backlog.
 * **The stream equals the vault.** The arrays a viewer rebuilds from the messages are identical to what the run saves, in every write mode, for snake scans, 3D scans, monitors, and runs that are stopped, fail or are interrupted. A test per case compares them.
 * **Wire format.** WebSocket on localhost. JSON text frames for control messages and events; one binary frame for messages that carry arrays: `[4-byte header length][JSON header][raw little-endian arrays]`. No pickle. Messages: `hello` (token, role), `stop`, `resync` from the viewer; `hello_ok`, `error`, `run_started`, `snapshot`, `points`, `monitor_samples`, `event`, `run_finished` from the endpoint. A gap in the sequence numbers makes the viewer ask for a `resync`.

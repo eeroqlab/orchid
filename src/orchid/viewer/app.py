@@ -20,7 +20,7 @@ import time
 import weakref
 from dataclasses import replace
 
-from ..plotting._themes import THEMES, build_theme_picker
+from ..themes import THEMES, build_theme_picker
 from . import builder, events_ui
 from .events import (
     EventsView, Selection, compare_rows, event_records, palette_for, select, selected_ids, visible_ids,

@@ -64,7 +64,7 @@ def sweep(root, rel, sweeps, readouts=None, **kw):
         spec = dict(spec)
         bench.add_readout(name, get_func=lambda g=spec.pop("get"): g(state["x"]), **spec)
     proc = Procedure(name="p", bench=bench, sweeps=sweeps, readouts=list(readouts or ["s"]), **kw)
-    path = ExperimentRunner().run(proc, plotter=None, save_plot=False)
+    path = ExperimentRunner().run(proc)
     place(path, root, rel)
     shutil.rmtree(root / "_written")
 
@@ -82,7 +82,7 @@ def monitor(root, rel):
 
     proc = MonitorProcedure(name="mon", bench=bench, readouts=["current"], interval=0.005, duration=0.25, chunk_size=8,
                             after_point=step)
-    place(ExperimentRunner().run_monitor(proc, plotter=None, save_plot=False), root, rel)
+    place(ExperimentRunner().run_monitor(proc), root, rel)
     shutil.rmtree(root / "_written")
 
 

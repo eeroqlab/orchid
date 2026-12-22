@@ -44,7 +44,7 @@ def make_bench(root):
 
 def run(bench, name, readouts):
     proc = Procedure(name=name, bench=bench, sweeps=[Sweep("g", np.linspace(0, 1, 3))], readouts=readouts)
-    ExperimentRunner(use_experiment_id=False).run(proc, save_plot=False)
+    ExperimentRunner(use_experiment_id=False).run(proc)
     return open_run(bench.data_root / name)
 
 
@@ -98,7 +98,7 @@ def test_a_monitor_run_stores_units_layers_and_axis(tmp_path):
     bench.add_readout("s", kind="scalar", get_func=lambda: 1.0, unit="A")
     proc = MonitorProcedure(name="mon", bench=bench, readouts=["s", "img", "tr"], interval=0.01, duration=0.05,
                             chunk_size=2)
-    ExperimentRunner(use_experiment_id=False).run_monitor(proc, save_plot=False)
+    ExperimentRunner(use_experiment_id=False).run_monitor(proc)
 
     result = open_run(tmp_path / "mon")
 

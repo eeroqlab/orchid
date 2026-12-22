@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo
-from orchid.plotting._themes import THEMES
+from orchid.themes import THEMES
 from orchid.viewer import app as viewer_app
 from orchid.viewer.app import create_app
 from orchid.viewer.figures import figure_for

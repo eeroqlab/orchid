@@ -62,7 +62,7 @@ def apply_theme(
 ) -> str:
     """Register an orchid plot theme and set it as the Plotly default.
 
-    Call this once (it is applied automatically when orchid.plotting is
+    Call this once (it is applied automatically when orchid is
     imported). Call again with different arguments to switch themes.
 
     Parameters

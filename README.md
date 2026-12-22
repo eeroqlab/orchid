@@ -16,7 +16,6 @@ Orchid connects your lab instruments (pymeasure, qcodes, or custom drivers) to a
 - **Flexible write modes** — write per point, per sweep, per plane, all at once, or skip saving entirely (`NONE` for dry runs)
 - **Custom hooks** — inject logic before/after experiments, sweeps, and measurement points
 - **Async support** — both sync and async instrument drivers
-- **Live plotting** — real-time Dash browser window with themes, sweep rail, and snapshot (line, heatmap, multi-trace, custom)
 - **Live viewer** — `bench.serve()` and `orchid-viewer`: a separate window that follows every run, with a plot builder, saved layouts, Stop, progress and time left, the measurement schema, and controller-change events for monitors
 - **Data Browser** — find and plot saved runs in a web page: a separate package, [orchid-databrowser](https://github.com/eeroqlab/orchid-databrowser) (`pip install -e ".[data]"`)
 - **Configurable error handling** — stop, retry+skip, or ignore
@@ -89,7 +88,7 @@ ExperimentRunner().run(proc)       # runs as usual; every run is streamed
 orchid-viewer                      # opens http://127.0.0.1:8054 and connects by itself
 ```
 
-Build your own plots in the left rail (line, heatmap, trace, trace map, time series), pin slices of a 3D scan with sliders, press **Stop** to end a run with its data saved, and, for monitor runs, select the controller changes you made and compare the reading before and after. Layouts are remembered per procedure name. Try it with `python examples/live_viewer_scenarios.py list`. Details: [docs/orchid.md](docs/orchid.md#step-8-following-a-run-in-the-live-viewer).
+Build your own plots in the left rail (line, heatmap, trace, trace map, time series), pin slices of a 3D scan with sliders, press **Stop** to end a run with its data saved, and, for monitor runs, select the controller changes you made and compare the reading before and after. Layouts are remembered per procedure name. Try it with `python examples/live_viewer_scenarios.py list`. Details: [docs/orchid.md](docs/orchid.md#step-7-following-a-run-in-the-live-viewer).
 
 ## Key Concepts
 
@@ -148,7 +147,7 @@ Full tutorial, cookbook, and API reference: **[docs/orchid.md](docs/orchid.md)**
 - `tqdm`
 - `tabulate`
 - `zarro`
-- `plotly`, `dash` (for live plotting and the live viewer),
+- `plotly`, `dash` (for the live viewer and the control panel),
 - `websockets` (the live viewer's connection),
 - `qcodes`,
 - `pymeasure`

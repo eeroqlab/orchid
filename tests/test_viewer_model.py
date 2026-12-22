@@ -8,7 +8,7 @@ from orchid.viewer.figures import empty_figure, figure_for
 from orchid.viewer.model import (
     PanelSpec, data_dir_parts, default_panels, elapsed_clock, elapsed_text, shown_elapsed, summarize,
 )
-from orchid.plotting._themes import THEMES
+from orchid.themes import THEMES
 
 
 def arr(value):

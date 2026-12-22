@@ -8,7 +8,7 @@ import yaml
 
 from orchid import Bench, ExperimentRunner, TrailingDim
 from orchid.endpoint.client import LiveClient
-from orchid.plotting._themes import THEMES
+from orchid.themes import THEMES
 from orchid.vault import open_run
 from orchid.viewer.figures import figure_for
 from orchid.viewer.model import default_panels, validate

@@ -1,9 +1,8 @@
 """The experiment side of the endpoint: streams the runs of a bench to its viewers.
 
-``Publisher`` implements the runner's plotter interface (``setup``, ``update_point``,
-``update_sweep``, ``update_plane``, ``update_monitor``, ``notify_event``, ...) plus ``begin`` and
-``end(status)``, and keeps the current run in a :class:`~orchid.endpoint.state.LiveRun`. The
-runner attaches a bench's publisher to every run next to any plotter the user passes.
+The runner tells a bench's ``Publisher`` about every run (``setup``, ``begin``, ``update_point``,
+``update_sweep``, ``update_plane``, ``update_monitor``, ``notify_event``, ``end(status)``), and it
+keeps the current run in a :class:`~orchid.endpoint.state.LiveRun`.
 
 Viewers use :meth:`Publisher.subscribe`: each subscription has its own cursor, so a viewer that
 joins mid-run is brought up to date and a slow one never holds the others back. The server
@@ -72,7 +71,7 @@ class Publisher:
         self._units: dict[str, str] = {}          # controller name -> unit, for the events of the run
         self._stop_callback: Callable[[], None] | None = None
 
-    # ── the plotter interface the runner drives ───────────────────────
+    # ── what the runner calls ─────────────────────────────────────────
 
     def setup(self, proc) -> None:
         self.error = None
@@ -84,7 +83,7 @@ class Publisher:
         except Exception as exc:
             self._fail("could not describe the run", exc)
 
-    def set_run_info(self, data_dir, experiment_id=None) -> None:
+    def set_run_info(self, data_dir) -> None:
         if self._pending is not None:
             self._pending.data_dir = None if data_dir is None else str(data_dir)
 
@@ -127,9 +126,6 @@ class Publisher:
         except Exception as exc:
             self._fail("could not finish the run", exc)
         self._notify()
-
-    def finalize(self) -> None:
-        """Nothing to do: :meth:`end` already told the viewers how the run ended."""
 
     # ── what viewers and the server use ───────────────────────────────
 

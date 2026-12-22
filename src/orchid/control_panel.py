@@ -1060,16 +1060,18 @@ class ControlPanel:
 
         from werkzeug.serving import make_server
 
-        srv = make_server(self.host, self.port, app.server,threaded=True)
+        srv = make_server(self.host, self.port, app.server, threaded=True)
         self._wsgi_server = srv
         self._server_thread = threading.Thread(target=srv.serve_forever, daemon=True)
         self._server_thread.start()
 
         time.sleep(0.5)
 
+        # 0.0.0.0 means every interface; it is not an address a browser can open
+        host = "localhost" if self.host in ("0.0.0.0", "") else self.host
         if self.open_browser:
             import webbrowser
 
-            webbrowser.open(f"http://{self.host}:{self.port}")
+            webbrowser.open(f"http://{host}:{self.port}")
 
-        print(f"Control panel started at http://{self.host}:{self.port}")
+        print(f"Control panel started at http://{host}:{self.port}")

@@ -98,7 +98,7 @@ def assert_same(run, vault):
 def scan(bench, sweeps=None, after=None, readouts=("s", "tr", "img"), runner=None, name="p", **options):
     proc = Procedure(name=name, bench=bench, sweeps=sweeps or GRID, readouts=list(readouts),
                      after_point=after, **options)
-    (runner or ExperimentRunner(use_experiment_id=False)).run(proc, save_plot=False)
+    (runner or ExperimentRunner(use_experiment_id=False)).run(proc)
     return open_run(bench.data_root / name)
 
 
@@ -301,7 +301,7 @@ class TestFollowingRuns:
         first = client.run.run_id
 
         proc = Procedure(name="q", bench=bench, sweeps=GRID[:1], readouts=["s"])
-        ExperimentRunner(use_experiment_id=False).run(proc, save_plot=False)
+        ExperimentRunner(use_experiment_id=False).run(proc)
 
         assert client.wait(lambda c: c.run.name == "q" and c.run.status == "completed", 10)
         assert client.run.run_id != first
@@ -353,7 +353,7 @@ class TestFollowingRuns:
 
         proc = MonitorProcedure(name="p", bench=bench, readouts=["s", "tr"], interval=0.005, duration=0.1,
                                 chunk_size=4, after_point=hook)
-        ExperimentRunner(use_experiment_id=False).run_monitor(proc, save_plot=False)
+        ExperimentRunner(use_experiment_id=False).run_monitor(proc)
         vault = open_run(bench.data_root / "p")
 
         assert finished(client)
@@ -374,7 +374,7 @@ class TestFollowingRuns:
 
         proc = MonitorProcedure(name="p", bench=bench, readouts=["s"], interval=0.005, duration=30.0, after_point=hook)
         started = time.time()
-        ExperimentRunner(use_experiment_id=False).run_monitor(proc, save_plot=False)
+        ExperimentRunner(use_experiment_id=False).run_monitor(proc)
 
         assert time.time() - started < 10 and finished(client)
         assert client.run.status == "stopped"
