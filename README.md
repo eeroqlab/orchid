@@ -18,6 +18,7 @@ Orchid connects your lab instruments (pymeasure, qcodes, or custom drivers) to a
 - **Async support** — both sync and async instrument drivers
 - **Live plotting** — real-time Dash browser window with themes, sweep rail, and snapshot (line, heatmap, multi-trace, custom)
 - **Live viewer** — `bench.serve()` and `orchid-viewer`: a separate window that follows every run, with a plot builder, saved layouts, Stop, progress and time left, the measurement schema, and controller-change events for monitors
+- **Data Browser** — find and plot saved runs in a web page: a separate package, [orchid-databrowser](https://github.com/eeroqlab/orchid-databrowser) (`pip install -e ".[data]"`)
 - **Configurable error handling** — stop, retry+skip, or ignore
 - **Automatic data saving** — Zarr v3 (via zarro) with metadata YAML
 - **Live snapshot** — `ctx.snapshot()` prints a formatted table of all current values

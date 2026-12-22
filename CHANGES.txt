@@ -1226,3 +1226,13 @@ Layouts saved before are translated when loaded.
     folders it keeps (~/.orchid/databrowser, <run>/.orchid) are unchanged. CLI help and its start line, docstrings,
     docs/orchid.md (the "Data Browser (orchid-data)" section and links to it), docs/data-format.md, pyproject.toml,
     examples/README.md. assets/index.html, plot.html, databrowser.css (.mark-sub), tests/test_databrowser_app.py.
+96. The Data Browser is a package of its own, orchid-databrowser (github.com/eeroqlab/orchid-databrowser, v0.1.0, taken
+    from commit cc58d90), and orchid's copy is gone: src/orchid/databrowser, its tests and demo runs, its chapter of
+    docs/orchid.md (now a short section with links) and docs/data-format.md, which moved there. `pip install
+    orchid[data]` installs it. The orchid-data command comes from it too, next to orchid-databrowser. A few lines stay
+    in src/orchid/databrowser so that old code runs when the package is installed: orchid.databrowser.runs, .process,
+    create_app and python -m orchid.databrowser; without it they say what to install. tests/test_runner_to_viewer.py
+    now sends real runs of every kind through the runner (all readout shapes, snake, two controllers together,
+    stopped, old-layout snake, monitor with events) and checks that the package's pages and reader read them, the
+    reader as orchid.vault does; skipped when the package isn't installed. New tests/test_databrowser_moved.py for the
+    old imports. pyproject.toml, README.md, docs/orchid.md.

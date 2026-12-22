@@ -35,24 +35,20 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The Data Browser (orchid-data): `pip install orchid[data]`. Besides numpy, pyyaml, zarro and zarr (above) it needs
-# Flask and plotly's JavaScript bundle. Both come with dash today; they are listed so the viewer keeps them when it
-# becomes its own package (it imports nothing else from orchid: tests/test_databrowser_independent.py).
+# The Data Browser, a package of its own: `pip install orchid[data]` adds it and its orchid-databrowser command.
+# It lists zarro too: keep both zarro lines the same, since pip refuses one package at two URLs or tags.
 data = [
-    "flask>=3.0",
-    "plotly>=5.0",
+    "orchid-databrowser @ git+https://github.com/eeroqlab/orchid-databrowser.git",
 ]
 
 [project.scripts]
 orchid-viewer = "orchid.viewer.cli:main"
-orchid-data = "orchid.databrowser.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-orchid = ["assets/*.css", "assets/*.js", "assets/fonts/*", "databrowser/assets/*.html", "databrowser/assets/*.css",
-          "databrowser/assets/js/*.js", "databrowser/assets/fonts/*"]
+orchid = ["assets/*.css", "assets/*.js", "assets/fonts/*"]
 
 [tool.setuptools_scm]
 version_file = "src/orchid/_version.py"
