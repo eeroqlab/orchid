@@ -592,6 +592,8 @@ proc = Procedure(
 
 You can reference controllers by name (`"Vgt"`) or by the `Controller` object directly.
 
+**Reusing sweeps:** each procedure takes its own copy of the sweeps and looks up the names in its own bench, so the same `Sweep` or `MultiSweep` can be used again, with this bench or another. A `Controller` object always stays that controller. To change a sweep after the procedure is made, change `proc.sweeps[i]` or make the procedure again.
+
 #### Write mode
 
 The `write_mode` parameter controls when data is flushed to disk. This maps directly to the zarro `WriteType`:

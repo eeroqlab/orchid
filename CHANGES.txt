@@ -1236,3 +1236,9 @@ Layouts saved before are translated when loaded.
     stopped, old-layout snake, monitor with events) and checks that the package's pages and reader read them, the
     reader as orchid.vault does; skipped when the package isn't installed. New tests/test_databrowser_moved.py for the
     old imports. pyproject.toml, README.md, docs/orchid.md.
+97. A Sweep or MultiSweep used again with another bench drove the first bench's controllers without a word: Procedure wrote
+    the controllers it looked up by name into the sweep it was given, so the next procedure found no name to look up.
+    The same happened on one bench when a controller was added again under its name. Procedure now resolves names in
+    copies of the sweeps and leaves the given ones as they were; controllers given as objects are kept. Changing a
+    sweep's values after making the procedure no longer reaches it: change proc.sweeps[i]. src/orchid/procedure.py,
+    tests/test_sweep_reuse.py (new), docs/orchid.md.

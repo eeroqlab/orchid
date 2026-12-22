@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import inspect
 import textwrap
 from dataclasses import dataclass, field
@@ -282,7 +283,9 @@ class Procedure:
     after_sweep: Callable | None = None
 
     def __post_init__(self):
-        # Resolve string references to Controller objects
+        # Resolve string references to Controller objects, in copies: the sweeps given to us keep their names, so
+        # the same ones can be used again with another bench (and get that bench's controllers)
+        self.sweeps = [copy.copy(sweep) for sweep in self.sweeps]
         for sweep in self.sweeps:
             if isinstance(sweep, MultiSweep):
                 sweep.controllers = [
