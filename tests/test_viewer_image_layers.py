@@ -7,7 +7,7 @@ import pytest
 
 from orchid import Bench, ExperimentRunner, MonitorProcedure, Procedure, Sweep, TrailingDim
 from orchid.endpoint.client import LiveClient
-from orchid.plotting._themes import THEMES
+from orchid.themes import THEMES
 from orchid.vault import open_run
 from orchid.viewer import builder
 from orchid.viewer.figures import figure_for
@@ -59,7 +59,7 @@ def follow(bench, proc):
         with LiveClient(server.url) as client:
             assert client.wait(lambda c: c.connection == "connected", 10)
             runner = ExperimentRunner(use_experiment_id=False)
-            (runner.run_monitor if isinstance(proc, MonitorProcedure) else runner.run)(proc, save_plot=False)
+            (runner.run_monitor if isinstance(proc, MonitorProcedure) else runner.run)(proc)
             assert client.wait(lambda c: c.run is not None and c.run.status is not None, 15)
             return client.run, open_run(bench.data_root / proc.name)
     finally:

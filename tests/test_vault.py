@@ -43,7 +43,7 @@ def run_sweep(tmp_path, sweeps=None, **kwargs):
         readouts=["s", "tr", "img"],
         **kwargs,
     )
-    ExperimentRunner(use_experiment_id=False).run(proc, save_plot=False)
+    ExperimentRunner(use_experiment_id=False).run(proc)
     return tmp_path / "run"
 
 
@@ -142,7 +142,7 @@ def test_monitor_run(tmp_path):
     proc = MonitorProcedure(
         name="mon", bench=bench, readouts=["s", "tr"], interval=0.01, duration=0.15, chunk_size=4
     )
-    ExperimentRunner(use_experiment_id=False).run_monitor(proc, save_plot=False)
+    ExperimentRunner(use_experiment_id=False).run_monitor(proc)
     run = open_run(tmp_path / "mon")
 
     n = run.shape[0]

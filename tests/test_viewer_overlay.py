@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
-from orchid.plotting._themes import THEMES
+from orchid.themes import THEMES
 from orchid.viewer.figures import REFERENCE_COLOURS, drawn_references, figure_parts, reference_colour
 from orchid.viewer.model import PanelSpec
 from orchid.viewer.app import _panel_chip

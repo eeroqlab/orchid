@@ -1,5 +1,5 @@
-"""The publisher: the experiment side of the endpoint, plugged into the runner through the plotter
-interface. A viewer is simulated in-process: it polls a subscription and applies the messages it
+"""The publisher: the experiment side of the endpoint, told about every run by the
+runner. A viewer is simulated in-process: it polls a subscription and applies the messages it
 gets (through the real codec) to its own LiveRun, which must end up equal to the saved vault.
 """
 
@@ -16,7 +16,6 @@ from orchid import (
 from orchid.endpoint.protocol import decode, encode_message
 from orchid.endpoint.publisher import Publisher
 from orchid.endpoint.state import LiveRun, StateError
-from orchid.runner import _plotters
 from orchid.vault import open_run
 
 FREQ = np.linspace(4e9, 8e9, 5)
@@ -90,7 +89,7 @@ def scan(tmp_path, publisher, viewer=None, every=1, sweeps=None, runner=None, st
 
     proc = Procedure(name="p", bench=bench, sweeps=sweeps or GRID, readouts=["s", "tr", "img"],
                      after_point=hook, **options)
-    runner.run(proc, save_plot=False)
+    runner.run(proc)
     if viewer is not None:
         viewer.poll()
     return open_run(tmp_path / "p"), stops
@@ -122,7 +121,7 @@ class TestIdleAndStates:
 
         bench = make_bench(tmp_path, publisher)
         proc = Procedure(name="p", bench=bench, sweeps=GRID[:1], readouts=["s"], after_point=hook)
-        ExperimentRunner(use_experiment_id=False).run(proc, save_plot=False)
+        ExperimentRunner(use_experiment_id=False).run(proc)
 
         assert set(seen) == {"running"} and publisher.state == "finished"
         assert publisher.hello_info()["run_state"] == "finished"
@@ -176,7 +175,7 @@ class TestRunsReachTheViewer:
 
         bench = make_bench(tmp_path, publisher)
         proc = Procedure(name="p", bench=bench, sweeps=GRID, readouts=["s"], write_mode=WriteMode.NONE)
-        ExperimentRunner(use_experiment_id=False).run(proc, save_plot=False)
+        ExperimentRunner(use_experiment_id=False).run(proc)
         viewer.poll()
 
         assert viewer.started[0].fields["data_dir"] is None
@@ -231,7 +230,7 @@ class TestHowRunsEnd:
 
         proc = Procedure(name="p", bench=bench, sweeps=GRID, readouts=["s"], before_experiment=boom)
         with pytest.raises(RuntimeError, match="magnet failed"):
-            ExperimentRunner(use_experiment_id=False).run(proc, save_plot=False)
+            ExperimentRunner(use_experiment_id=False).run(proc)
         viewer.poll()
 
         assert viewer.run.status == "error" and viewer.run.done == 0
@@ -251,7 +250,7 @@ class TestMonitorRuns:
 
         proc = MonitorProcedure(name="p", bench=bench, readouts=["s", "tr"], interval=0.005, duration=0.1,
                                 chunk_size=4, after_point=hook)
-        ExperimentRunner(use_experiment_id=False).run_monitor(proc, save_plot=False)
+        ExperimentRunner(use_experiment_id=False).run_monitor(proc)
         viewer.poll()
         vault = open_run(tmp_path / "p")
 
@@ -277,7 +276,7 @@ class TestMonitorRuns:
                 viewer.poll()
 
         proc = MonitorProcedure(name="p", bench=bench, readouts=["s"], interval=0.005, duration=0.1, after_point=hook)
-        ExperimentRunner(use_experiment_id=False).run_monitor(proc, save_plot=False)
+        ExperimentRunner(use_experiment_id=False).run_monitor(proc)
         viewer.poll()
         events = {e["param"]: e for e in viewer.run.events}
         assert events["g"]["unit"] == "V" and events["g"]["value"] == 0.5
@@ -295,7 +294,7 @@ class TestMonitorRuns:
         proc = MonitorProcedure(name="p", bench=bench, readouts=["s"], interval=0.001, duration=5.0,
                                 chunk_size=4, after_point=hook)
         with pytest.raises(RuntimeError, match="hook failed"):
-            ExperimentRunner(use_experiment_id=False).run_monitor(proc, save_plot=False)
+            ExperimentRunner(use_experiment_id=False).run_monitor(proc)
         viewer.poll()
 
         assert viewer.run.status == "error" and viewer.run.done == 6
@@ -312,7 +311,7 @@ class TestMonitorRuns:
         proc = MonitorProcedure(name="p", bench=bench, readouts=["s"], interval=0.005, duration=30.0,
                                 after_point=hook)
         started = time.time()
-        ExperimentRunner(use_experiment_id=False).run_monitor(proc, save_plot=False)
+        ExperimentRunner(use_experiment_id=False).run_monitor(proc)
 
         assert stops == [True] and time.time() - started < 5
         assert publisher.state == "finished" and publisher.run.done == 5
@@ -331,7 +330,7 @@ class TestLateAndSeveralViewers:
 
         bench = make_bench(tmp_path, publisher)
         proc = Procedure(name="p", bench=bench, sweeps=GRID, readouts=["s", "tr", "img"], after_point=join)
-        ExperimentRunner(use_experiment_id=False).run(proc, save_plot=False)
+        ExperimentRunner(use_experiment_id=False).run(proc)
         late["viewer"].poll()
         vault = open_run(tmp_path / "p")
 
@@ -370,7 +369,7 @@ class TestLateAndSeveralViewers:
         (tmp_path / "p2").mkdir()
         bench = make_bench(tmp_path / "p2", publisher)
         proc = Procedure(name="q", bench=bench, sweeps=GRID[:1], readouts=["s"])
-        ExperimentRunner(use_experiment_id=False).run(proc, save_plot=False)
+        ExperimentRunner(use_experiment_id=False).run(proc)
         viewer.poll()
 
         assert len(viewer.started) == 2 and viewer.run.run_id != first
@@ -437,62 +436,6 @@ class TestWaiting:
 
         assert errors == []
         assert_same(viewer.run, vault)
-
-
-class TestAlongsideAUsersPlotter:
-    class Recorder:
-        def __init__(self, prepared=False):
-            self._prepared = prepared
-            self.calls = []
-
-        def setup(self, proc):
-            self.calls.append("setup")
-
-        def set_run_info(self, data_dir):
-            self.calls.append("set_run_info")
-
-        def set_stop_callback(self, fn):
-            self.calls.append("set_stop_callback")
-
-        def update_point(self, index, data, sweep_values):
-            self.calls.append("point")
-
-        def update_sweep(self, outer_index, data, sweep_values):
-            self.calls.append("sweep")
-
-        update_plane = update_sweep
-
-        def finalize(self):
-            self.calls.append("finalize")
-
-    def test_both_receive_the_run(self, tmp_path):
-        publisher, plotter = Publisher(), self.Recorder()
-        viewer = Viewer(publisher)
-        bench = make_bench(tmp_path, publisher)
-        proc = Procedure(name="p", bench=bench, sweeps=GRID, readouts=["s"])
-
-        ExperimentRunner(use_experiment_id=False).run(proc, plotter=plotter, save_plot=False)
-        viewer.poll()
-
-        assert plotter.calls[0] == "setup" and plotter.calls.count("point") == 12 and plotter.calls[-1] == "finalize"
-        assert viewer.run.status == "completed" and viewer.run.done == 12
-
-    def test_a_prepared_plotter_is_not_set_up_again(self, tmp_path):
-        publisher, plotter = Publisher(), self.Recorder(prepared=True)
-        bench = make_bench(tmp_path, publisher)
-        proc = Procedure(name="p", bench=bench, sweeps=GRID[:1], readouts=["s"])
-
-        ExperimentRunner(use_experiment_id=False).run(proc, plotter=plotter, save_plot=False)
-
-        assert "setup" not in plotter.calls and plotter._prepared is False
-        assert publisher.run.status == "completed"
-
-    def test_without_a_publisher_the_plotter_is_passed_through_untouched(self, tmp_path):
-        plotter = self.Recorder()
-        proc = Procedure(name="p", bench=make_bench(tmp_path), sweeps=GRID[:1], readouts=["s"])
-
-        assert _plotters(plotter, proc) is plotter
-        assert _plotters(None, proc) is None
 
 
 class TestTheExperimentIsNeverHarmed:

@@ -10,7 +10,6 @@ from .bench import Bench
 from .gate_array import GateArray
 from .procedure import ErrorPolicy, MonitorProcedure, MultiSweep, Procedure, Sweep, WriteMode
 from .runner import ExperimentRunner
-from .plotting import LivePlotter, DashPlotter, BrowseApp, PlotterBase, PlotSpec, PostResult
 from .control_panel import ControlPanel
 from .utils import apply_theme, read_events, read_limit_log, read_metadata, read_procedure, update_metadata, PALETTE
 
@@ -37,12 +36,6 @@ __all__ = [
     "Sweep",
     "WriteMode",
     "ExperimentRunner",
-    "PlotterBase",
-    "DashPlotter",
-    "BrowseApp",
-    "LivePlotter",
-    "PlotSpec",
-    "PostResult",
     "apply_theme",
     "PALETTE",
     "read_events",
@@ -52,3 +45,20 @@ __all__ = [
     "update_metadata",
     "ControlPanel",
 ]
+
+_REMOVED = (
+    "{name} was removed after orchid v0.4.0. To follow a run, call bench.serve() and start `orchid-viewer`; "
+    "to look at saved runs, use `orchid-databrowser`. Runs no longer take plotter= or save_plot=."
+)
+
+
+def __getattr__(name):
+    if name in ("DashPlotter", "LivePlotter", "PlotSpec", "PostResult", "PlotterBase", "BrowseApp"):
+        raise ImportError(_REMOVED.format(name=f"orchid.{name}"))    # `from orchid import ...` would hide an AttributeError
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+try:
+    apply_theme()          # orchid's style is the default for plotly figures made in a notebook
+except Exception:
+    pass

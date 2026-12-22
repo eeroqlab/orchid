@@ -171,72 +171,32 @@ class _StopRequested(Exception):
     """Raised internally when runner.stop() is called mid-sweep."""
 
 
-class _Fanout:
-    """The plotter interface forwarded to several plotters at once.
-
-    Used when a bench has a live-endpoint publisher: the user's plotter (if any) and the publisher
-    both follow the run. Members need only implement the methods they care about.
-    """
-
-    _prepared = False   # the runner's "already set up" flag; each member keeps its own
-
-    def __init__(self, members):
-        self.members = list(members)
-
-    def _each(self, name, *args, **kwargs):
-        for member in self.members:
-            method = getattr(member, name, None)
-            if method is not None:
-                method(*args, **kwargs)
-
-    def setup(self, proc):
-        for member in self.members:
-            if not getattr(member, "_prepared", False):
-                member.setup(proc)
-            member._prepared = False      # consume the flag, as for a single plotter
-
-    def _mark_start(self): self._each("_mark_start")
-    def set_run_info(self, data_dir, experiment_id=None): self._each("set_run_info", data_dir)
-    def set_stop_callback(self, fn): self._each("set_stop_callback", fn)
-    def begin(self): self._each("begin")
-    def end(self, status): self._each("end", status)
-    def update_point(self, *args): self._each("update_point", *args)
-    def update_sweep(self, *args): self._each("update_sweep", *args)
-    def update_plane(self, *args): self._each("update_plane", *args)
-    def update_monitor(self, *args): self._each("update_monitor", *args)
-    def notify_event(self, *args): self._each("notify_event", *args)
-    def finalize(self): self._each("finalize")
-    def save(self, data_dir): self._each("save", data_dir)
-    def stop(self, _silent=False): self._each("stop", _silent=_silent)
-
-
 _hint_shown = False
 
 
-def _plotters(plotter, proc):
-    """The plotter(s) to drive for this run: the user's plotter, plus the bench's publisher if it has one."""
+def _publisher(proc):
+    """The bench's live-endpoint publisher, or None if the bench is not serving (then a hint, once per process)."""
     global _hint_shown
     publisher = getattr(proc.bench, "_publisher", None)
-    if publisher is None:
-        if not _hint_shown:
-            _hint_shown = True
-            print("orchid: to follow runs in the live viewer, call bench.serve() and start `orchid-viewer`.")
-        return plotter
-    return _Fanout([publisher] if plotter is None else [plotter, publisher])
+    if publisher is None and not _hint_shown:
+        _hint_shown = True
+        print("orchid: to follow runs in the live viewer, call bench.serve() and start `orchid-viewer`.")
+    return publisher
 
 
-def _begin(plotter) -> None:
-    """Tell the plotter that the run is about to start (only plotters that care have ``begin``)."""
-    begin = getattr(plotter, "begin", None)
-    if begin is not None:
-        begin()
+def _begin(publisher, proc, data_dir, stop) -> None:
+    """Tell the viewers that the run starts; ``stop`` is what their Stop button calls."""
+    if publisher is not None:
+        publisher.setup(proc)
+        publisher.set_run_info(data_dir)
+        publisher.set_stop_callback(stop)
+        publisher.begin()
 
 
-def _end(plotter, status: str) -> None:
-    """Tell the plotter how the run ended; harmless if it already knows."""
-    end = getattr(plotter, "end", None)
-    if end is not None:
-        end(status)
+def _end(publisher, status: str) -> None:
+    """Tell the viewers how the run ended; harmless if they already know."""
+    if publisher is not None:
+        publisher.end(status)
 
 
 def _status_of(exc: BaseException) -> str:
@@ -249,12 +209,12 @@ class WriteStrategy(abc.ABC):
     Holds shared state and helpers used by all write modes.
     """
 
-    def __init__(self, proc: Procedure, writer: ZarrWriter, pbar, plotter=None,
+    def __init__(self, proc: Procedure, writer: ZarrWriter, pbar, publisher=None,
                  stop_event: threading.Event | None = None):
         self.proc = proc
         self.writer = writer
         self.pbar = pbar
-        self.plotter = plotter
+        self.publisher = publisher
         self._stop_event = stop_event
         # Track the last-set index and reversal flag per axis so that
         # _sweep_current_values() can read values from arrays instead of
@@ -298,7 +258,7 @@ class WriteStrategy(abc.ABC):
         The loop counter ``i`` counts steps in the order they are visited. On a
         reversed snake row step ``i`` is the point at position ``n - 1 - i``, so
         that is where its data belongs. Everything that stores data or hands an
-        index to the plotter uses these positions, which keeps the vault and
+        index to the viewers uses these positions, which keeps the vault and
         the live plot aligned with the coordinate arrays. Hooks and the limit
         log keep the loop counters.
         """
@@ -453,15 +413,15 @@ class WriteStrategy(abc.ABC):
         await _acall_hook(self.proc.after_point, index)
         self._point_done()
 
-    def _notify_plotter_point(self, index, data):
-        """Notify the plotter after a single measurement point."""
-        if self.plotter is None:
+    def _publish_point(self, index, data):
+        """Tell the viewers after a single measurement point."""
+        if self.publisher is None:
             return
-        self.plotter.update_point(index, data, self._sweep_current_values())
+        self.publisher.update_point(index, data, self._sweep_current_values())
 
-    def _notify_plotter_sweep(self, outer_index, buffers, inner_sweep):
-        """Notify the plotter after a full inner sweep completes."""
-        if self.plotter is None:
+    def _publish_sweep(self, outer_index, buffers, inner_sweep):
+        """Tell the viewers after a full inner sweep completes."""
+        if self.publisher is None:
             return
         sweep_values = self._sweep_current_values()
         if isinstance(inner_sweep, MultiSweep):
@@ -469,13 +429,13 @@ class WriteStrategy(abc.ABC):
                 sweep_values[ctrl.name] = vals
         else:
             sweep_values[inner_sweep.controller.name] = inner_sweep.values
-        self.plotter.update_sweep(outer_index, buffers, sweep_values)
+        self.publisher.update_sweep(outer_index, buffers, sweep_values)
 
-    def _notify_plotter_plane(self, outer_index, buffers):
-        """Notify the plotter after a full 2D plane completes."""
-        if self.plotter is None:
+    def _publish_plane(self, outer_index, buffers):
+        """Tell the viewers after a full 2D plane completes."""
+        if self.publisher is None:
             return
-        self.plotter.update_plane(outer_index, buffers, self._sweep_current_values())
+        self.publisher.update_plane(outer_index, buffers, self._sweep_current_values())
 
     async def _outer_loop(self, axis, index, on_leaf):
         """Generic recursive loop through outer sweep axes.
@@ -509,7 +469,7 @@ class PointwiseStrategy(WriteStrategy):
 
             pos = self._pos(index)
             self.writer.write_point(pos, data)
-            self._notify_plotter_point(pos, data)
+            self._publish_point(pos, data)
 
             await _acall_hook(self.proc.after_point, index)
             self._point_done()
@@ -561,7 +521,7 @@ class SweepwiseStrategy(WriteStrategy):
                     buffers[rname][pos[-1]] = point_data[rname]
                 measured += 1
 
-                self._notify_plotter_point(pos, point_data)
+                self._publish_point(pos, point_data)
 
                 await _acall_hook(self.proc.after_point, full_index)
                 self._point_done()
@@ -573,7 +533,7 @@ class SweepwiseStrategy(WriteStrategy):
 
         outer_pos = self._pos(outer_index)
         self.writer.write_trace(outer_pos, buffers)
-        self._notify_plotter_sweep(outer_pos, buffers, sweep)
+        self._publish_sweep(outer_pos, buffers, sweep)
 
         await _acall_hook(self.proc.after_sweep, inner_axis)
 
@@ -631,16 +591,16 @@ class PlanewiseStrategy(WriteStrategy):
                         buffers[rname][pos[-2], pos[-1]] = point_data[rname]
                     measured += 1
 
-                    self._notify_plotter_point(pos, point_data)
+                    self._publish_point(pos, point_data)
 
                     await _acall_hook(self.proc.after_point, full_index)
                     self._point_done()
                     self._check_stop()
 
-                # Notify plotter after each completed row
+                # Tell the viewers after each completed row
                 row_pos = self._pos(outer_index + (i,))
                 row_data = {rname: buffers[rname][row_pos[-1], :] for rname in self.proc.readouts}
-                self._notify_plotter_sweep(row_pos, row_data, sweep_col)
+                self._publish_sweep(row_pos, row_data, sweep_col)
 
                 await _acall_hook(self.proc.after_sweep, axis_col)
         except BaseException:
@@ -650,7 +610,7 @@ class PlanewiseStrategy(WriteStrategy):
 
         outer_pos = self._pos(outer_index)
         self.writer.write_image(outer_pos, buffers)
-        self._notify_plotter_plane(outer_pos, buffers)
+        self._publish_plane(outer_pos, buffers)
 
         await _acall_hook(self.proc.after_sweep, axis_row)
 
@@ -681,7 +641,7 @@ class AllStrategy(WriteStrategy):
                 buffers[rname][pos] = point_data[rname]
             self._measured += 1
 
-            self._notify_plotter_point(pos, point_data)
+            self._publish_point(pos, point_data)
 
             await _acall_hook(self.proc.after_point, index)
             self._point_done()
@@ -821,7 +781,6 @@ class ExperimentRunner:
         self._monitor_stop = threading.Event()
         self._monitor_thread: threading.Thread | None = None
         self._monitor_result: Path | None = None
-        self._monitor_plotter = None
 
     def _get_data_dir(self, proc: Procedure | MonitorProcedure) -> Path:
         """Determine the output directory for this run."""
@@ -831,9 +790,7 @@ class ExperimentRunner:
             return eid.next_dir()
         return root / proc.name
 
-    def run(self, procedure: Procedure, plotter=None,
-            print_summary: bool = False,
-            save_plot: bool = True) -> Path | None:
+    def run(self, procedure: Procedure, *, print_summary: bool = False) -> Path | None:
         """Run a sweep experiment synchronously.
 
         Works both from scripts (no event loop) and from Jupyter
@@ -845,15 +802,9 @@ class ExperimentRunner:
         ----------
         procedure : Procedure
             The experiment procedure to run.
-        plotter : LivePlotter, optional
-            Live plotter for real-time visualization.
         print_summary : bool
             If True, print the procedure summary table before running.
             Default is False.
-        save_plot : bool
-            If True (default), call ``plotter.save()`` at the end of the run
-            so the figure can be reloaded with ``DashPlotter.load()``.
-            Set to False to skip saving the figure (e.g. during quick tests).
 
         Returns
         -------
@@ -865,12 +816,10 @@ class ExperimentRunner:
         # even when asyncio.run() kills arun() before it can clean up.
         self._run_state = {
             "writer": None, "pbar": None, "data_dir": None,
-            "proc": procedure, "plotter": plotter,
+            "proc": procedure,
         }
         try:
-            result = _run_coro(self.arun(procedure, plotter=plotter,
-                                         print_summary=print_summary,
-                                         save_plot=save_plot))
+            result = _run_coro(self.arun(procedure, print_summary=print_summary))
         except (KeyboardInterrupt, asyncio.CancelledError):
             result = self._handle_interrupt()
 
@@ -887,11 +836,6 @@ class ExperimentRunner:
             try:
                 s["writer"].overwrite = True
                 s["writer"].write_metadata(meta=meta)
-            except Exception:
-                pass
-        if s["plotter"]:
-            try:
-                s["plotter"].stop(_silent=True)
             except Exception:
                 pass
         data_dir = s["data_dir"]
@@ -945,19 +889,16 @@ class ExperimentRunner:
                         f"in proc.readouts so their data is recorded"
                     )
 
-    async def arun(self, proc: Procedure, plotter=None,
-                   print_summary: bool = False,
-                   save_plot: bool = True) -> Path:
+    async def arun(self, proc: Procedure, *, print_summary: bool = False) -> Path:
         """Run a sweep experiment asynchronously."""
-        plotter = _plotters(plotter, proc)
+        publisher = _publisher(proc)
         try:
-            return await self._arun(proc, plotter, print_summary, save_plot)
+            return await self._arun(proc, publisher, print_summary)
         except BaseException as exc:
-            _end(plotter, _status_of(exc))    # a run that fails anywhere still tells its viewers
+            _end(publisher, _status_of(exc))    # a run that fails anywhere still tells its viewers
             raise
 
-    async def _arun(self, proc: Procedure, plotter, print_summary: bool, save_plot: bool,
-                    given: dict | None = None) -> Path:
+    async def _arun(self, proc: Procedure, publisher, print_summary: bool, given: dict | None = None) -> Path:
         record = given is not None               # runner.record: one point, no progress bar, one line at the end
         try:
             from tqdm import tqdm
@@ -996,16 +937,7 @@ class ExperimentRunner:
                 yaml.safe_dump(described, sort_keys=False, allow_unicode=True)
             )
 
-        if plotter is not None:
-            if not getattr(plotter, '_prepared', False):
-                plotter.setup(proc)
-            plotter._prepared = False          # consume the flag
-            if hasattr(plotter, '_mark_start'):
-                plotter._mark_start()          # reset timer to actual experiment start
-            plotter.set_run_info(data_dir)
-            if hasattr(plotter, 'set_stop_callback'):
-                plotter.set_stop_callback(self.stop)
-        _begin(plotter)
+        _begin(publisher, proc, data_dir, self.stop)
 
         total_points = 1
         for s in proc.sweeps:
@@ -1022,7 +954,7 @@ class ExperimentRunner:
         await _acall_hook(proc.before_experiment)
 
         strategy_cls = _STRATEGY_MAP.get(proc.write_mode, PointwiseStrategy)
-        strategy = strategy_cls(proc, writer, pbar, plotter,
+        strategy = strategy_cls(proc, writer, pbar, publisher,
                                 stop_event=self._sweep_stop)
         strategy.given = given or {}
         if hasattr(self, "_run_state"):
@@ -1053,17 +985,12 @@ class ExperimentRunner:
             meta = _run_metadata(proc, status, start, strategy.points_done)
             writer.overwrite = True
             writer.write_metadata(meta=meta)
-        _end(plotter, status)
+        _end(publisher, status)
 
         await _acall_hook(proc.after_experiment)
 
         if not no_save:
             self._save_limit_log(proc, data_dir)
-
-        if plotter is not None:
-            plotter.finalize()
-            if not no_save and save_plot and hasattr(plotter, 'save'):
-                plotter.save(data_dir)
 
         verb = "stopped" if stopped_early else "completed"
         if record:
@@ -1077,7 +1004,7 @@ class ExperimentRunner:
     # ── Recording without a sweep ─────────────────────────────────────
 
     def record(self, bench, *readouts: str, values: dict | None = None, name: str = "record",
-               tags=(), meta: dict | None = None, plotter=None) -> Path | None:
+               tags=(), meta: dict | None = None) -> Path | None:
         """Save one reading of some readouts as a run of its own, without a sweep.
 
         Reads ``readouts`` now, and/or saves ``values`` you already have (``{readout: value}``,
@@ -1102,8 +1029,6 @@ class ExperimentRunner:
         meta : dict, optional
             Extra metadata written to ``metadata.yaml`` (after the bench's metadata and the
             controller snapshot, so its keys win).
-        plotter : optional
-            A plotter to show the record on; a serving bench shows it in the live viewer anyway.
 
         Returns
         -------
@@ -1124,18 +1049,18 @@ class ExperimentRunner:
             raise ValueError(f"unknown readout(s) {unknown}; the bench has {sorted(bench.readouts)}")
         metadata = {"controllers": _controller_snapshot(bench), **(meta or {})}
         proc = Procedure(name=name, bench=bench, sweeps=[], readouts=names, tags=list(tags), metadata=metadata)
-        self._run_state = {"writer": None, "pbar": None, "data_dir": None, "proc": proc, "plotter": plotter}
+        self._run_state = {"writer": None, "pbar": None, "data_dir": None, "proc": proc}
         try:
-            return _run_coro(self._arecord(proc, plotter, given))
+            return _run_coro(self._arecord(proc, given))
         except (KeyboardInterrupt, asyncio.CancelledError):
             return self._handle_interrupt()
 
-    async def _arecord(self, proc: Procedure, plotter, given: dict) -> Path:
-        plotter = _plotters(plotter, proc)
+    async def _arecord(self, proc: Procedure, given: dict) -> Path:
+        publisher = _publisher(proc)
         try:
-            return await self._arun(proc, plotter, False, True, given=given)
+            return await self._arun(proc, publisher, False, given=given)
         except BaseException as exc:
-            _end(plotter, _status_of(exc))
+            _end(publisher, _status_of(exc))
             raise
 
     def stop(self) -> None:
@@ -1144,9 +1069,8 @@ class ExperimentRunner:
         Safe to call from a separate thread or (in background-monitor mode)
         from the next notebook cell.  Data collected so far is saved in every
         write mode (in the buffered modes the row, plane or run in progress is
-        written with NaN at the points not measured yet) and the plotter is
-        finalized — identical to the experiment finishing naturally, but with
-        ``status: "stopped"`` in the metadata.
+        written with NaN at the points not measured yet), as if the experiment
+        had finished naturally, but with ``status: "stopped"`` in the metadata.
 
         Has no effect if no sweep is currently running.
         """
@@ -1154,18 +1078,14 @@ class ExperimentRunner:
 
     # ── Monitor mode ──────────────────────────────────────────────────
 
-    def run_monitor(self, procedure: MonitorProcedure, plotter=None,
-                     background: bool = False,
-                     print_summary: bool = False,
-                     save_plot: bool = True) -> Path | None:
+    def run_monitor(self, procedure: MonitorProcedure, *, background: bool = False,
+                    print_summary: bool = False) -> Path | None:
         """Run time-series monitoring.
 
         Parameters
         ----------
         procedure : MonitorProcedure
             The monitoring procedure to run.
-        plotter : LivePlotter, optional
-            Live plotter for real-time visualization.
         background : bool
             If True, run in a background thread and return immediately.
             Use ``bench["Vgt"] = 0.5`` in the next cell to change parameters
@@ -1173,10 +1093,6 @@ class ExperimentRunner:
         print_summary : bool
             If True, print the procedure summary table before running.
             Default is False.
-        save_plot : bool
-            If True (default), call ``plotter.save()`` at the end of the run
-            so the figure can be reloaded with ``DashPlotter.load()``.
-            Set to False to skip saving the figure.
 
         Returns
         -------
@@ -1187,34 +1103,31 @@ class ExperimentRunner:
             after stopping.
         """
         if background:
-            return self._run_monitor_background(procedure, plotter)
+            return self._run_monitor_background(procedure)
 
         self._monitor_stop.clear()
         self._run_state = {
             "writer": None, "pbar": None, "data_dir": None,
-            "proc": procedure, "plotter": plotter,
+            "proc": procedure,
         }
         try:
-            result = _run_coro(self.arun_monitor(procedure, plotter=plotter,
-                                                  print_summary=print_summary,
-                                                  save_plot=save_plot))
+            result = _run_coro(self.arun_monitor(procedure, print_summary=print_summary))
         except (KeyboardInterrupt, asyncio.CancelledError):
             result = self._handle_interrupt()
 
         return result
 
-    def _run_monitor_background(self, procedure, plotter) -> None:
+    def _run_monitor_background(self, procedure) -> None:
         """Start monitor in a background thread."""
         self._monitor_stop.clear()
         self._monitor_result = None
-        self._monitor_plotter = plotter
 
         def _target():
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             try:
                 result = loop.run_until_complete(
-                    self.arun_monitor(procedure, plotter=plotter)
+                    self.arun_monitor(procedure)
                 )
                 self._monitor_result = result
             except (KeyboardInterrupt, asyncio.CancelledError):
@@ -1243,26 +1156,21 @@ class ExperimentRunner:
         if self._monitor_thread is not None:
             self._monitor_thread.join(timeout=10)
             self._monitor_thread = None
-        if self._monitor_plotter is not None:
-            self._monitor_plotter.finalize()
-            self._monitor_plotter = None
         result = self._monitor_result
         if result:
             print(f"Monitor stopped. Data saved to: {result}")
         return result
 
-    async def arun_monitor(self, proc: MonitorProcedure, plotter=None,
-                           print_summary: bool = False,
-                           save_plot: bool = True) -> Path:
+    async def arun_monitor(self, proc: MonitorProcedure, *, print_summary: bool = False) -> Path:
         """Run time-series monitoring asynchronously."""
-        plotter = _plotters(plotter, proc)
+        publisher = _publisher(proc)
         try:
-            return await self._arun_monitor(proc, plotter, print_summary, save_plot)
+            return await self._arun_monitor(proc, publisher, print_summary)
         except BaseException as exc:
-            _end(plotter, _status_of(exc))    # a run that fails anywhere still tells its viewers
+            _end(publisher, _status_of(exc))    # a run that fails anywhere still tells its viewers
             raise
 
-    async def _arun_monitor(self, proc: MonitorProcedure, plotter, print_summary: bool, save_plot: bool) -> Path:
+    async def _arun_monitor(self, proc: MonitorProcedure, publisher, print_summary: bool) -> Path:
         if print_summary:
             proc.summary()
 
@@ -1285,17 +1193,7 @@ class ExperimentRunner:
             yaml.safe_dump({**proc.to_dict(), **_started_entries(proc.bench, start)}, sort_keys=False, allow_unicode=True)
         )
 
-        if plotter is not None:
-            if not getattr(plotter, '_prepared', False):
-                plotter.setup(proc)
-            plotter._prepared = False          # consume the flag
-            if hasattr(plotter, '_mark_start'):
-                plotter._mark_start()          # reset timer to actual experiment start
-            plotter.set_run_info(data_dir)
-            # Wire the Stop button in the browser to halt the monitor loop
-            if hasattr(plotter, 'set_stop_callback'):
-                plotter.set_stop_callback(lambda: self._monitor_stop.set())
-        _begin(plotter)
+        _begin(publisher, proc, data_dir, self._monitor_stop.set)
 
         # Populate run state so interrupt handler can print the data path
         if hasattr(self, "_run_state"):
@@ -1308,8 +1206,8 @@ class ExperimentRunner:
 
         # Register event callback — fires on every bench["param"] = value
         def _on_event(entry):
-            if plotter is not None:
-                plotter.notify_event(entry["time"], entry["param"], entry["value"])
+            if publisher is not None:
+                publisher.notify_event(entry["time"], entry["param"], entry["value"])
 
         proc.bench._start_event_log(on_event=_on_event)
 
@@ -1368,8 +1266,8 @@ class ExperimentRunner:
                 timestamp = time.time()
                 writer.append(data, timestamp=timestamp)
 
-                if plotter is not None:
-                    plotter.update_monitor(sample_idx, data, timestamp)
+                if publisher is not None:
+                    publisher.update_monitor(sample_idx, data, timestamp)
 
                 if proc.after_point is not None:
                     await _acall_hook(proc.after_point, sample_idx, data)
@@ -1407,7 +1305,7 @@ class ExperimentRunner:
                 yaml.safe_dump(event_log, sort_keys=True, allow_unicode=True)
             )
 
-        _end(plotter, status)
+        _end(publisher, status)
 
         if failure is not None:
             raise failure
@@ -1415,11 +1313,6 @@ class ExperimentRunner:
         await _acall_hook(proc.after_experiment)
 
         self._save_limit_log(proc, data_dir)
-
-        if plotter is not None:
-            plotter.finalize()
-            if save_plot and hasattr(plotter, 'save'):
-                plotter.save(data_dir)
 
         if interrupted or stopped:
             print(f"\nMonitor '{proc.name}' stopped by user after {sample_idx} samples. Data saved to: {data_dir}")

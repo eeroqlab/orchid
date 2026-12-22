@@ -8,7 +8,7 @@ import webbrowser
 
 from ..endpoint.client import LiveClient
 from ..endpoint.server import default_port
-from ..plotting._themes import THEMES
+from ..themes import THEMES
 from .app import create_app
 
 DEFAULT_WEB_PORT = 8054

@@ -281,7 +281,7 @@ def run_one(name: str, args, bench, sim) -> str:
         threading.Timer(args.stop_after, runner.stop_monitor if monitoring else runner.stop).start()
     print(f"\n── {name}: {SCENARIOS[name][1]}")
     try:
-        path = (runner.run_monitor if monitoring else runner.run)(proc, save_plot=False)
+        path = (runner.run_monitor if monitoring else runner.run)(proc)
     except Exception as exc:
         print(f"the run raised: {exc}")
         return "error"

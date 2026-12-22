@@ -11,7 +11,7 @@ import plotly.io as pio
 import pytest
 
 from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
-from orchid.plotting._themes import THEMES, plotly_template
+from orchid.themes import THEMES, plotly_template
 from orchid.viewer.app import BIG_FIGURE_BYTES, BIG_FIGURE_INTERVAL, refresh_plan
 from orchid.viewer.figures import _default_template, _Figure, payload_estimate
 from orchid.viewer.model import TIME, PanelSpec, data_key

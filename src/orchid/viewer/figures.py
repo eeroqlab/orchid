@@ -19,7 +19,7 @@ import plotly.io as pio
 from _plotly_utils.utils import to_typed_array_spec
 
 from ..endpoint.state import LiveRun
-from ..plotting._themes import plotly_template
+from ..themes import plotly_template
 from .events import EventsView, chip_layout, event_origin, event_records, fmt_t, fmt_value, palette_for
 from dataclasses import replace
 

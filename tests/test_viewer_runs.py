@@ -12,7 +12,7 @@ import pytest
 
 from orchid.endpoint.client import LiveClient
 from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo
-from orchid.plotting._themes import THEMES
+from orchid.themes import THEMES
 from orchid.viewer.app import _runs_list, _view_state, _viewed, create_app
 from orchid.viewer.figures import figure_for
 from orchid.viewer.layout import LayoutStore

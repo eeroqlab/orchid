@@ -1,8 +1,8 @@
-"""A real run, fed through the runner's plotter interface into a LiveRun and streamed to a
+"""A real run, fed by the runner into a LiveRun and streamed to a
 viewer copy, must end up identical to the vault the runner saved.
 
 ``Recorder`` is the experiment-side glue (what the publisher will do): it turns the runner's
-plotter calls into LiveRun writes, and sends updates to a viewer copy through the real codec.
+runner's calls into LiveRun writes, and sends updates to a viewer copy through the real codec.
 """
 
 import numpy as np
@@ -46,7 +46,7 @@ def live_run_from(proc) -> LiveRun:
 
 
 class Recorder:
-    """The plotter interface the runner calls; ``every`` = send an update every N calls (0: only at the end)."""
+    """What the runner calls, like a bench's Publisher; ``every`` = send an update every N calls (0: only at the end)."""
 
     def __init__(self, every=1):
         self.every, self.calls = every, 0
@@ -59,6 +59,7 @@ class Recorder:
 
     def set_run_info(self, data_dir): ...
     def set_stop_callback(self, fn): ...
+    def begin(self): ...
 
     def _tick(self):
         self.calls += 1
@@ -85,7 +86,9 @@ class Recorder:
         self.run.add_event(timestamp, param, value)
         self._tick()
 
-    def finalize(self, status="completed"):
+    def end(self, status):
+        if self.run.status is not None:
+            return
         self.run.finish(status)
         messages, self.cursor = self.run.finish_messages(self.cursor)
         for message in messages:
@@ -114,7 +117,8 @@ def go(tmp_path, sweeps, every=1, runner=None, **options):
     bench = make_bench(tmp_path)
     proc = Procedure(name="p", bench=bench, sweeps=sweeps, readouts=["s", "tr", "img"], **options)
     recorder = Recorder(every)
-    (runner or ExperimentRunner(use_experiment_id=False)).run(proc, plotter=recorder, save_plot=False)
+    bench._publisher = recorder
+    (runner or ExperimentRunner(use_experiment_id=False)).run(proc)
     return recorder, open_run(tmp_path / "p")
 
 
@@ -203,7 +207,8 @@ def test_monitor_run_with_controller_changes(tmp_path, every):
     proc = MonitorProcedure(name="p", bench=bench, readouts=["s", "tr"], interval=0.005, duration=0.12,
                             chunk_size=4, after_point=change)
     recorder = Recorder(every)
-    runner.run_monitor(proc, plotter=recorder, save_plot=False)
+    bench._publisher = recorder
+    runner.run_monitor(proc)
     vault = open_run(tmp_path / "p")
 
     live, viewer = recorder.run, recorder.viewer
@@ -224,8 +229,9 @@ def test_the_run_without_saving_still_streams(tmp_path):
     proc = Procedure(name="p", bench=bench, sweeps=[Sweep("x", [1.0, 2.0]), Sweep("y", [10.0, 20.0, 30.0])],
                      readouts=["s", "tr"], write_mode=WriteMode.NONE)
     recorder = Recorder(2)
+    bench._publisher = recorder
 
-    ExperimentRunner(use_experiment_id=False).run(proc, plotter=recorder, save_plot=False)
+    ExperimentRunner(use_experiment_id=False).run(proc)
 
     assert recorder.run.done == 6 and recorder.viewer.done == 6
     np.testing.assert_array_equal(recorder.viewer.data("s"), recorder.run.data("s"))

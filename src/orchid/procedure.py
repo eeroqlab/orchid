@@ -85,7 +85,7 @@ class WriteMode(StrEnum):
 
     NONE : run the sweep without writing any data to disk.
         Useful for dry runs and live visualisation without recording.
-        The plotter still receives all updates.
+        The live viewer still receives all updates.
     """
     POINTWISE = "pointwise"
     SWEEPWISE = "sweepwise"
@@ -183,7 +183,7 @@ class MultiSweep:
 
     @property
     def controller(self):
-        """First controller — used for naming and plotter axis labels."""
+        """First controller — used for naming and axis labels."""
         return self.controllers[0]
 
     @property

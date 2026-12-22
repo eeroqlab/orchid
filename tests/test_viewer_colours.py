@@ -8,7 +8,7 @@ import plotly.colors
 import pytest
 
 from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo
-from orchid.plotting._themes import THEMES
+from orchid.themes import THEMES
 from orchid.viewer import builder
 from orchid.viewer.figures import figure_for
 from orchid.viewer.layout import Layout, LayoutStore

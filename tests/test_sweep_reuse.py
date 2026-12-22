@@ -27,7 +27,7 @@ def test_reused_sweeps_drive_the_bench_they_are_run_on(tmp_path, sweeps, expecte
     for bench in (first, second):
         proc = Procedure(name="p", bench=bench, sweeps=sweeps, readouts=["s"])
         first_state.update(x=-1.0, y=-1.0)
-        path = ExperimentRunner().run(proc, plotter=None, save_plot=False)
+        path = ExperimentRunner().run(proc)
         assert np.allclose(open_run(path).values("s"), expected)
     assert first_state == {"x": -1.0, "y": -1.0}                       # the second run left the first bench alone
 

@@ -1,16 +1,16 @@
-"""Theme definitions for the DashPlotter.
+"""Theme definitions for the live viewer.
 
 Each theme is a flat dict consumed by two layers kept in lock-step:
 
 1. DOM chrome — ``#lp-root`` carries a ``theme-<key>`` className.  The
-   matching block in ``assets/style.css`` sets CSS custom properties
+   matching block in ``assets/liveplot.css`` sets CSS custom properties
    (``--surface``, ``--panel``, ``--accent``, ``--trace-*``, …).
 
 2. Plotly figures — ``plotly_template(theme)`` returns a layout dict
    merged into each figure when it is built or re-themed.
 
 To add a new theme: add an entry here **and** a matching
-``.theme-<key> { … }`` block in ``assets/style.css``.
+``.theme-<key> { … }`` block in ``assets/liveplot.css``.
 """
 
 from __future__ import annotations
@@ -216,8 +216,7 @@ THEMES: dict[str, dict] = {
 def build_theme_picker(theme_name: str) -> tuple[list[dict], list]:
     """Build the theme-radio ``options`` and the current-theme summary swatches.
 
-    Shared by the DashPlotter and BrowseApp header bars, which both offer
-    the same theme picker. Returns ``(options, summary_swatches)`` — the
+    For the viewer's Appearance menu. Returns ``(options, summary_swatches)`` — the
     former is a ``dcc.RadioItems``-style options list, the latter a list
     of ``dash.html.Span`` elements for the collapsed-summary preview.
     """

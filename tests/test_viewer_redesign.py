@@ -164,7 +164,7 @@ def test_negative_numbers_use_the_real_minus_sign():
 def test_every_theme_has_its_css_block_with_the_same_base_colours():
     import re
     from pathlib import Path
-    from orchid.plotting._themes import THEMES
+    from orchid.themes import THEMES
 
     css = (Path(__file__).resolve().parent.parent / "src" / "orchid" / "assets" / "liveplot.css").read_text()
     for key, theme in THEMES.items():
@@ -177,7 +177,7 @@ def test_every_theme_has_its_css_block_with_the_same_base_colours():
 
 
 def test_dark_orchid_is_the_palette_on_black_with_a_gold_accent():
-    from orchid.plotting._themes import THEMES
+    from orchid.themes import THEMES
 
     dark = THEMES["orchid-dark"]
     assert (dark["surface"], dark["ink"], dark["accent"], dark["live"], dark["mode"]) == ("#0B0B0B", "#EEECE6", "#F3D27F", "#6FB08F", "dark")
