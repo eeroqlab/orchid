@@ -1242,3 +1242,7 @@ Layouts saved before are translated when loaded.
     copies of the sweeps and leaves the given ones as they were; controllers given as objects are kept. Changing a
     sweep's values after making the procedure no longer reaches it: change proc.sweeps[i]. src/orchid/procedure.py,
     tests/test_sweep_reuse.py (new), docs/orchid.md.
+98. Merged main (v0.1.2, changes of July and August 2026): host= on DashPlotter, DashPlotter.load(), DashPlotter.browse()
+    and ControlPanel (default 127.0.0.1; "0.0.0.0" accepts other machines on the network), their servers answer
+    several requests at once, and a 2D plot of a readout that returns a list or tuple. The version still comes from git
+    tags, not main's fixed 0.1.2. pyproject.toml, src/orchid/control_panel.py, plotting/_base.py, _browse.py, _dash.py.
