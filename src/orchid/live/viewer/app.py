@@ -618,7 +618,8 @@ def _scale_menu(label: str, field: dict):
         **{"aria-checked": "true" if o["value"] == field["chosen"] else "false"},
         children=[_icon("check"), html.Span(o["label"]), *([html.Span(o["hint"], className="lp-scale-hint")] if "hint" in o else [])],
     ) for o in field["options"]]
-    return html.Details(id={"type": "lp-scale-menu", "axis": field["axis"]}, className="lp-menu lp-scale-menu", children=[
+    short = "" if field["checks"] or field["options"][0]["value"] == "auto" else " lp-scale-short"      # just Linear or Log
+    return html.Details(id={"type": "lp-scale-menu", "axis": field["axis"]}, className="lp-menu lp-scale-menu" + short, children=[
         html.Summary(className="lp-scale-btn", title=title, **{"aria-label": title}, children=[
             html.Span(field["scale"], className="lp-scale-name"),
             *([html.Span("auto", className="lp-scale-auto")] if field["auto"] else []),

@@ -336,6 +336,13 @@ class TestScaleMenu:
         assert [k for k, p in picks.items() if getattr(p, "aria-checked") == "true"] == [("x", "auto"), ("y", "auto"), ("z", "linear")]
         assert [k for k, p in picks.items() if p.disabled] == [("x", "auto"), ("x", "linear"), ("x", "log")]
 
+    def test_only_a_button_that_is_never_auto_is_narrower(self):
+        run, _ = scan()
+        def menus(kind):
+            return [p.className for p in walk(_builder_children(run, builder.new_draft(run, kind))) if "lp-scale-menu" in (getattr(p, "className", None) or "")]
+        assert menus("heatmap") == ["lp-menu lp-scale-menu"] * 3
+        assert menus("line") == ["lp-menu lp-scale-menu lp-scale-short", "lp-menu lp-scale-menu"]
+
     def test_a_multilines_reverse_stays_beside_its_colours(self):
         run, _ = scan()
         parts = list(walk(_builder_children(run, builder.new_draft(run, "multiline"))))
