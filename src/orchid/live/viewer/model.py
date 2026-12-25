@@ -15,7 +15,7 @@ import numpy as np
 from ..state import LiveRun
 
 __all__ = [
-    "COLORMAPS", "DIRECTIONS", "KIND_LABELS", "SCALES", "MAX_DEFAULT_PANELS", "MAX_TIME_ROWS", "TIME", "TWO_DIM_KINDS", "Dim", "PanelSpec", "PlotData", "Summary", "axis_title",
+    "COLORMAPS", "DIRECTED", "DIRECTIONS", "KIND_LABELS", "SCALES", "MAX_DEFAULT_PANELS", "MAX_TIME_ROWS", "TIME", "TWO_DIM_KINDS", "Dim", "PanelSpec", "PlotData", "Summary", "axis_title",
     "STACK_MARK", "axis_dims", "axis_direction", "axis_scale", "component_dim", "coords", "data_dir_parts", "data_key", "default_panels", "default_xy", "dim_name", "dims_for", "display_time",
     "elapsed_text", "grid_axes", "index_axes_for", "is_time_series", "is_versus", "kinds_for", "legacy_panel", "log_spaced", "make_spec", "own_dims",
     "panel_summary", "panel_title", "plot_data", "plot_title", "plot_titles", "readout_dims", "readouts_for", "resolve_own", "shown_elapsed", "shows_time", "slice_notes",
@@ -151,9 +151,10 @@ class PanelSpec:
     on y) and a heatmap's colours (``"z"``). What is not in it is automatic: log for coordinates that are evenly
     spaced in log (:func:`log_spaced`), linear for measured values (see :func:`axis_scale`).
 
-    ``directions``: ``"forward"`` or ``"backward"`` for a heatmap's ``"x"`` and ``"y"`` that shows only one half of a sweep
-    that goes there and back (:func:`there_and_back`); without it both are drawn, side by side. It has no effect on
-    an axis that doesn't come back (a layout is used again for other runs)."""
+    ``directions``: ``"forward"``, ``"backward"`` or ``"difference"`` (forward − backward) for the axes (a line's ``"x"``, a
+    heatmap's ``"x"`` and ``"y"``) that show only that of a sweep that goes there and back (:func:`there_and_back`); without
+    it both are drawn, side by side in a heatmap, in two colours in a line. It has no effect on an axis that doesn't
+    come back (a layout is used again for other runs)."""
 
     id: str
     kind: str
@@ -175,7 +176,8 @@ class PanelSpec:
 
 
 SCALES = ("linear", "log")
-DIRECTIONS = ("forward", "backward")
+DIRECTIONS = ("forward", "backward", "difference")
+DIRECTED = {"line": ("x",), "heatmap": ("x", "y")}      # plot type -> its axes with a direction to choose
 
 COLORMAPS = {                    # name (plotly's) -> kind, for the form; None in a panel is the theme's own scale
     "Viridis": "sequential", "Cividis": "sequential", "Inferno": "sequential", "Magma": "sequential",
@@ -449,9 +451,11 @@ def validate(run: LiveRun, panel: PanelSpec) -> str | None:
         return "a log colour scale has no zero to centre on"
     for name, direction in panel.directions.items():
         if name not in ("x", "y") or direction not in DIRECTIONS:
-            return f"unknown direction {direction!r} for {name!r} (choose forward or backward for x or y)"
-        if panel.kind != "heatmap":
-            return "a direction only applies to heatmaps"
+            return f"unknown direction {direction!r} for {name!r} (choose forward, backward or difference for x or y)"
+        if name not in DIRECTED.get(panel.kind, ()):
+            return "a direction only applies to the axes of a heatmap and to a line's x"
+    if "difference" in panel.directions.values() and panel.scales.get("y" if panel.kind == "line" else "z") == "log":
+        return "a difference has both signs, which a log scale cannot show"
     if panel.spacing is not None and (not panel.waterfall or not panel.spacing > 0 or not math.isfinite(panel.spacing)):
         return "a waterfall's spacing is a positive number"
     return None
@@ -487,7 +491,7 @@ def slice_notes(run: LiveRun, panel: PanelSpec) -> list[tuple[Dim, int, bool]]:
 class PlotData:
     """What a panel draws: ``values`` (``(nx,)`` for a line, ``(ny, nx)`` for a heatmap; None before a monitor's
     first sample when time is on a slider), the axes' coordinates (a monitor's absolute times for time), the slider
-    positions, and the sample times of a monitor. Of a heatmap's axis that shows one direction, only that half."""
+    positions, and the sample times of a monitor. Of an axis that shows one direction (or the difference), only the way there."""
 
     values: np.ndarray | None
     x: Dim
@@ -547,9 +551,9 @@ def there_and_back(values) -> tuple[slice, slice] | None:
 
 
 def axis_direction(panel: PanelSpec, axis: str, dim: Dim | None) -> str | None:
-    """What a heatmap draws of the sweep on ``axis`` (``"x"`` or ``"y"``): ``"both"``, ``"forward"`` or ``"backward"``; None
+    """What a line or a heatmap draws of the sweep on ``axis`` (``"x"`` or ``"y"``): ``"both"`` or one of :data:`DIRECTIONS`; None
     when the sweep doesn't come back, or is drawn against its index (which already keeps the halves apart)."""
-    if panel.kind != "heatmap" or dim is None or dim.source != "axis" or axis in panel.index_axes \
+    if axis not in DIRECTED.get(panel.kind, ()) or dim is None or dim.source != "axis" or axis in panel.index_axes \
             or there_and_back(dim.values) is None:
         return None
     return panel.directions.get(axis, "both")
@@ -625,17 +629,19 @@ def plot_data(run: LiveRun, panel: PanelSpec, dtype=np.float64) -> PlotData:
         values = values.transpose([kept.index(a) for a in order])
         values = values.reshape((y.size, x.size) if y is not None else (x.size,))   # joins a stacked axis
     y_coords = None if y is None else coords(y, "y" in panel.index_axes, times)
-    for axis, dim in (("x", x), ("y", y)):                   # one direction: only that half, in the order of the forward one
+    for axis, dim in (("x", x), ("y", y)):                   # one direction, or the difference: in the forward one's order
         direction = axis_direction(panel, axis, dim)
         if direction in DIRECTIONS:
-            forward, backward = there_and_back(dim.values)
-            half = np.arange(dim.size)[forward if direction == "forward" else backward]
-            half = half if direction == "forward" else half[::-1]
-            values = None if values is None else np.take(values, half, axis=1 if axis == "x" else 0)
+            forward, _ = there_and_back(dim.values)
+            if values is not None:
+                along = -1 if axis == "x" else 0
+                there = np.take(values, np.arange(forward.stop), axis=along)
+                back = np.take(values, dim.size - 1 - np.arange(forward.stop), axis=along)
+                values = there if direction == "forward" else back if direction == "backward" else there - back
             if axis == "x":
-                x_coords = x_coords[half]
+                x_coords = x_coords[forward]
             else:
-                y_coords = y_coords[half]
+                y_coords = y_coords[forward]
     return PlotData(values, x, y, x_coords, y_coords, notes, times)
 
 
@@ -663,9 +669,10 @@ def _capital(text: str) -> str:
 
 
 def _directions_text(run: LiveRun | None, panel: PanelSpec) -> str:
-    """``forward`` (with a direction chosen for both axes ``Vgt forward, B backward``); empty when all is drawn."""
+    """``forward``, ``forward − backward`` (with a direction chosen for both axes ``Vgt forward, B backward``); empty when all
+    is drawn."""
     axes = {f"axis:{name}": axis.values for name, axis in run.axes.items()} if run is not None else {}
-    chosen = [(dim_name(getattr(panel, a)), d) for a, d in sorted(panel.directions.items())
+    chosen = [(dim_name(getattr(panel, a)), "forward \u2212 backward" if d == "difference" else d) for a, d in sorted(panel.directions.items())
               if a not in panel.index_axes and there_and_back(axes.get(getattr(panel, a))) is not None]
     return chosen[0][1] if len(chosen) == 1 else ", ".join(f"{name} {direction}" for name, direction in chosen)
 
@@ -677,9 +684,10 @@ def plot_title(run: LiveRun | None, panel: PanelSpec) -> tuple[str, str]:
     subtitle names the readout (and component) and the axes; where the sliders are is added by the page."""
     what = panel.readout + (f" · {panel.component}" if panel.component else "")
     x, y = dim_name(panel.x), dim_name(panel.y)
+    shown = _directions_text(run, panel)
+    shown = f", {shown}" if shown else ""
     if panel.kind == "heatmap":
-        shown = _directions_text(run, panel)
-        return f"{_capital(what)} map" + (f", {shown}" if shown else ""), f"{what} · {x} × {y}"
+        return f"{_capital(what)} map{shown}", f"{what} · {x} × {y}"
     if panel.kind == "multiline":
         title = f"{x} sweeps" if (panel.x or "").startswith("axis:") else f"{_capital(what)} by {y}"
         return title, f"{what} vs {x}, one line per {y}" + (", waterfall" if panel.waterfall else "")
@@ -693,7 +701,7 @@ def plot_title(run: LiveRun | None, panel: PanelSpec) -> tuple[str, str]:
         return f"{_capital(what)} vs {x}", f"{what} vs {x}, colored by time{last}"
     cut = run is not None and panel.readout in run.readouts and any(
         d.source in ("axis", "time") for d in slider_dims(run, panel))
-    return ("Line cut" if cut else f"{_capital(what)} vs {x}"), f"{what} vs {x}"
+    return ("Line cut" if cut else f"{_capital(what)} vs {x}") + shown, f"{what} vs {x}"
 
 
 def plot_titles(run: LiveRun | None, panels) -> dict[str, tuple[str, str]]:

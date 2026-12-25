@@ -19,19 +19,19 @@ import plotly.io as pio
 from _plotly_utils.utils import to_typed_array_spec
 
 from ..state import LiveRun
-from .themes import plotly_template
+from .themes import THEMES, plotly_template
 from .events import EventsView, chip_layout, event_origin, event_records, fmt_t, fmt_value, palette_for
 from dataclasses import replace
 
 from .model import (
-    DIRECTIONS, MAX_TIME_ROWS, Dim, PanelSpec, PlotData, axis_dims, axis_direction, axis_scale, axis_title, coords, data_dir_parts, dims_for, is_time_series, is_versus, log_spaced,
+    MAX_TIME_ROWS, Dim, PanelSpec, PlotData, axis_dims, axis_direction, axis_scale, axis_title, coords, data_dir_parts, dims_for, is_time_series, is_versus, log_spaced,
     plot_data, slider_dims, there_and_back, validate, value_label,
 )
 from .rail import format_value
 
 __all__ = [
     "CANNOT_SHOW_HINT", "HIDDEN_MARK", "MAX_CELLS", "cut_max", "cut_value", "empty_figure", "failed_figure", "figure_and_note", "figure_for", "figure_parts",
-    "drawn_references", "num", "payload_estimate", "reference_colour", "reference_data", "run_tag", "sweep_legend",
+    "drawn_references", "line_legend", "num", "payload_estimate", "reference_colour", "reference_data", "run_tag", "sweep_legend",
 ]
 
 MAX_CELLS = 250_000          # cells a heatmap sends; above this the axis that is not stacked (or time) is binned
@@ -212,8 +212,10 @@ def _missing_note(run: LiveRun, panel: PanelSpec, data: PlotData) -> str | None:
         return "Waiting for the first sample"
     if not run.done:
         return "Waiting for the first point"
-    one_way = panel.directions and any(axis_direction(panel, a, d) in DIRECTIONS for a, d in (("x", data.x), ("y", data.y)))
-    return "Not measured yet in this direction" if one_way else "Not measured yet at this slice"
+    shown = [axis_direction(panel, a, d) for a, d in (("x", data.x), ("y", data.y))]
+    if "backward" in shown or "difference" in shown:
+        return "The way back is not measured yet"
+    return "Not measured yet in this direction" if "forward" in shown else "Not measured yet at this slice"
 
 
 def _note(fig: "_Figure", text: str, theme: dict, y: float = 0.5) -> None:
@@ -419,12 +421,30 @@ def _signed(panel: PanelSpec, theme: dict, z) -> bool:
     return bool(finite.size and finite.min() < 0 < finite.max())
 
 
-def _colorscale(panel: PanelSpec, theme: dict) -> list:
-    """The heatmap's colour scale: the chosen map, else the theme's, reversed if asked."""
+def _colorscale(panel: PanelSpec, theme: dict, difference: bool = False) -> list:
+    """The heatmap's colour scale: the chosen map, else the theme's, reversed if asked. A ``difference`` gets a
+    diverging one."""
     scale = plotly.colors.get_colorscale(panel.colormap) if panel.colormap else theme["colorscale"]
+    if difference and not panel.colormap and not theme.get("centre_signed"):
+        # the theme's map runs one way, which does not show where a difference changes sign: Orchid's does
+        scale = THEMES["orchid-dark" if theme.get("mode") == "dark" else "orchid"]["colorscale"]
     if panel.reverse:
         scale = [[round(1 - float(p), 6), c] for p, c in reversed(scale)]
     return scale
+
+
+BACKWARD_COLOURS = {"light": "#2563EB", "dark": "#3B9EFF"}   # apart from every theme's line, live colour and kept runs
+
+
+def line_legend(run: LiveRun, panel: PanelSpec, theme: dict) -> list[tuple[str, str]]:
+    """``(what, colour)`` of the two directions a line plot draws of a sweep that goes there and back; empty for any
+    other plot."""
+    if panel.kind != "line" or validate(run, panel):
+        return []
+    x = {d.id: d for d in dims_for(run, run.readouts[panel.readout])}.get(panel.x)
+    if axis_direction(panel, "x", x) != "both":
+        return []
+    return [("forward", theme["traces"][0]), ("backward", BACKWARD_COLOURS["dark" if theme.get("mode") == "dark" else "light"])]
 
 
 def _line(run: LiveRun, panel: PanelSpec, theme: dict, data: PlotData, refs=()) -> _Figure:
@@ -441,12 +461,18 @@ def _line(run: LiveRun, panel: PanelSpec, theme: dict, data: PlotData, refs=()) 
         _sweep_traces(fig, run, data, x, y, theme)
     else:
         _reference_traces(fig, run, panel, data, refs, theme)
-        points = data.x.source == "axis"
-        fig.add_scatter(x=x, y=y, mode="lines+markers" if points else "lines", connectgaps=False,
-                        name=run_tag(run), line=dict(color=theme["traces"][0], width=1.5), marker=dict(size=4))
-        _newest_point(fig, run, data, x, y, theme)
+        look = dict(mode="lines+markers" if data.x.source == "axis" else "lines", connectgaps=False, marker=dict(size=4))
+        ways = line_legend(run, panel, theme) if data.values is not None else []
+        for (way, colour), half in zip(ways, there_and_back(data.x.values) if ways else ()):
+            fig.add_scatter(x=x[half], y=y[half], name=way, line=dict(color=colour, width=1.5), **look)
+        if not ways:
+            fig.add_scatter(x=x, y=y, name=run_tag(run), line=dict(color=theme["traces"][0], width=1.5), **look)
+        _newest_point(fig, run, panel, data, x, y, theme)
+    difference = axis_direction(panel, "x", data.x) == "difference"
+    if difference:
+        fig.layout["uirevision"] += ":difference"                 # its values have another range: a zoom is not kept
     fig.update_xaxes(title_text=axis_title(data.x, as_index), range=_range(x, log_x) if data.x.source == "axis" else None)
-    fig.update_yaxes(title_text=value_label(info, panel.component))
+    fig.update_yaxes(title_text=("Δ " if difference else "") + value_label(info, panel.component))
     return _titled(fig, _slice_title(run, data), theme)
 
 
@@ -498,6 +524,11 @@ def reference_data(run: LiveRun, panel: PanelSpec, data: PlotData, ref: LiveRun)
     if value_label(info, panel.component) != value_label(theirs, panel.component):
         return None
     dims = {d.id: d for d in dims_for(ref, theirs)}
+    direction = axis_direction(panel, "x", data.x)
+    if direction in (None, "both"):
+        panel = replace(panel, directions={})
+    elif axis_direction(panel, "x", dims[panel.x]) != direction:         # it doesn't come back: nothing to compare
+        return None
     if dims[panel.x].label != data.x.label or dims[panel.x].source != data.x.source:
         return None
     sliders = {d.id: d for d in slider_dims(ref, panel)}
@@ -538,13 +569,15 @@ def drawn_references(figure: dict) -> list[tuple[str, str]]:
     return [(t["name"], t["line"]["color"]) for t in figure.get("data", ()) if t.get("meta") == "reference"]
 
 
-def _newest_point(fig: _Figure, run: LiveRun, data: PlotData, x, y, theme: dict) -> None:
+def _newest_point(fig: _Figure, run: LiveRun, panel: PanelSpec, data: PlotData, x, y, theme: dict) -> None:
     """While a sweep runs and the line follows the latest row, a dot in the live colour on the point measured last."""
     if run.status is not None or run.last_index is None or data.x.source != "axis" or data.values is None:
         return
     if not all(follows for dim, _, follows in data.notes if dim.source == "axis"):
         return
     k = int(run.last_index[data.x.position])
+    if axis_direction(panel, "x", data.x) in ("backward", "difference"):
+        k = data.x.size - 1 - k                                  # where the way back is on the way there's coordinates
     if 0 <= k < len(y) and np.isfinite(y[k]):
         fig.add_scatter(x=[x[k]], y=[float(y[k])], mode="markers", name="newest", hoverinfo="skip",
                         marker=dict(color=_live(theme), size=9, line=dict(width=2, color=theme["panel"])))
@@ -821,9 +854,10 @@ def _heatmap(run: LiveRun, panel: PanelSpec, theme: dict, data: PlotData) -> _Fi
     _set_log(fig, xaxis=log_x, yaxis=log_y)
     columns, rows = _halves(panel, "x", data.x, len(x)), _halves(panel, "y", data.y, len(y))
     x_name, y_name = axis_title(data.x, "x" in panel.index_axes), axis_title(data.y, "y" in panel.index_axes)
-    value_name = value_label(info, panel.component)
-    colours = dict(colorbar=_colorbar(value_name, theme), colorscale=_colorscale(panel, theme))
-    if not log_z and (panel.centre or _signed(panel, theme, z)):
+    difference = "difference" in (axis_direction(panel, "x", data.x), axis_direction(panel, "y", data.y))
+    value_name = ("Δ " if difference else "") + value_label(info, panel.component)
+    colours = dict(colorbar=_colorbar(value_name, theme), colorscale=_colorscale(panel, theme, difference))
+    if not log_z and (panel.centre or difference or _signed(panel, theme, z)):
         colours["zmid"] = 0
     traces, logs = [], []
     fig.hidden = _positive_only(z, x, y, log_x, log_y)[3]

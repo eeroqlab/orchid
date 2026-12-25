@@ -1,5 +1,5 @@
-"""Heatmaps of a sweep that goes there and back (``reverse=True``): which half belongs to which direction, both drawn next
-to each other or one of them, the Direction field of the plot form, the zoom, and saved layouts."""
+"""Heatmaps and lines of a sweep that goes there and back (``reverse=True``): which half belongs to which direction, both
+drawn (next to each other, or in two colours), one of them or their difference, the Direction field of the plot form, the zoom, and saved layouts."""
 
 import json
 
@@ -8,8 +8,8 @@ import pytest
 
 from orchid.live.state import AxisInfo, LiveRun, ReadoutInfo
 from orchid.live.viewer import builder
-from orchid.live.viewer.app import _builder_children, with_zoom
-from orchid.live.viewer.figures import MAX_CELLS, figure_parts
+from orchid.live.viewer.app import _builder_children, _panel_chip, with_zoom
+from orchid.live.viewer.figures import MAX_CELLS, figure_parts, line_legend
 from orchid.live.viewer.layout import Layout, LayoutStore
 from orchid.live.viewer.model import PanelSpec, make_spec, plot_titles, there_and_back, validate
 from orchid.live.viewer.themes import THEMES
@@ -163,7 +163,7 @@ class TestOneDirection:
     def test_the_way_back_before_it_is_measured(self):
         run, _ = scan(points=3)
         layout = draw(run, heat(run, directions={"x": "backward"}))[0]["layout"]
-        assert [a["text"] for a in layout["annotations"] if a["name"] == "empty-note"] == ["Not measured yet in this direction"]
+        assert [a["text"] for a in layout["annotations"] if a["name"] == "empty-note"] == ["The way back is not measured yet"]
 
     def test_the_title_names_it(self):
         run, _ = scan(outer=back(T))
@@ -179,11 +179,127 @@ class TestOneDirection:
         assert panel.title == "S map"
 
 
+class TestDifference:
+    def test_forward_minus_backward_at_each_coordinate(self):
+        run, grid = scan()
+        (trace,), layout = (draw(run, heat(run, directions={"x": "difference"}))[0][k] for k in ("data", "layout"))
+        np.testing.assert_array_equal(arr(trace["x"]), UP)
+        np.testing.assert_array_equal(arr(trace["z"]), grid[:, :4] - grid[:, :3:-1])
+        assert trace["zmid"] == 0 and trace["colorbar"]["title"]["text"] == "Δ s (V)" and "xaxis2" not in layout
+        assert heat(run, directions={"x": "difference"}).title == "S map, forward − backward"
+
+    def test_on_y_and_next_to_a_both_axis(self):
+        run, grid = scan(outer=back(T))
+        first, second = draw(run, heat(run, directions={"y": "difference"}))[0]["data"]
+        expected = grid[:3] - grid[:2:-1]
+        np.testing.assert_array_equal(arr(first["z"]), expected[:, :4])
+        np.testing.assert_array_equal(arr(second["z"]), expected[:, :3:-1])
+
+    def test_a_turning_point_measured_once_has_no_difference(self):
+        run, grid = scan(np.array([0.0, 1.0, 2.0, 1.0, 0.0]))
+        (trace,) = draw(run, heat(run, directions={"x": "difference"}))[0]["data"]
+        np.testing.assert_array_equal(arr(trace["z"]), np.column_stack([grid[:, 0] - grid[:, 4], grid[:, 1] - grid[:, 3], np.zeros(3)]))
+
+    def test_it_fills_in_as_the_sweep_comes_back(self):
+        run, _ = scan(points=6)                                              # up, and two points of the way back
+        (trace,) = draw(run, heat(run, directions={"x": "difference"}))[0]["data"]
+        np.testing.assert_array_equal(np.isfinite(arr(trace["z"])[0]), [False, False, True, True])
+        early, _ = scan(points=3)
+        layout = draw(early, heat(early, directions={"x": "difference"}))[0]["layout"]
+        assert [a["text"] for a in layout["annotations"] if a["name"] == "empty-note"] == ["The way back is not measured yet"]
+
+    @pytest.mark.parametrize("name", list(THEMES))
+    def test_its_colours_show_the_sign_on_every_theme(self, name):
+        run, _ = scan()
+        theme, panel = THEMES[name], heat(run, directions={"x": "difference"})
+        scale = figure_parts(run, panel, theme)[0]["data"][0]["colorscale"]
+        assert scale == THEMES["orchid-dark" if theme["mode"] == "dark" else "orchid"]["colorscale"]
+        chosen = heat(run, directions={"x": "difference"}, colormap="RdBu")
+        assert figure_parts(run, chosen, theme)[0]["data"][0]["colorscale"][0][1] == "rgb(103,0,31)"
+
+
+class TestLines:
+    def line(self, run, **kwargs):
+        return make_spec(run, "line", "s", "axis:B", **kwargs)
+
+    def test_two_colours(self):
+        run, grid = scan()
+        run.finish("completed")
+        figure, _ = draw(run, self.line(run))
+        first, second = figure["data"]
+        assert (first["name"], second["name"]) == ("forward", "backward")
+        np.testing.assert_array_equal(arr(first["x"]), UP)
+        np.testing.assert_array_equal(arr(second["x"]), UP[::-1])
+        np.testing.assert_array_equal(np.concatenate([arr(first["y"]), arr(second["y"])]), grid[-1])
+        assert [(name, colour) for name, colour in line_legend(run, self.line(run), THEME)] == [
+            ("forward", first["line"]["color"]), ("backward", second["line"]["color"])]
+        assert first["line"]["color"] == THEME["traces"][0] != second["line"]["color"]
+
+    def test_one_direction_and_the_difference(self):
+        run, grid = scan()
+        run.finish("completed")
+        row = grid[-1]
+        for direction, expected in (("forward", row[:4]), ("backward", row[:3:-1]), ("difference", row[:4] - row[:3:-1])):
+            panel = self.line(run, directions={"x": direction})
+            (trace,) = draw(run, panel)[0]["data"]
+            np.testing.assert_array_equal(arr(trace["x"]), UP)
+            np.testing.assert_array_equal(arr(trace["y"]), expected)
+            assert line_legend(run, panel, THEME) == []
+        assert draw(run, panel)[0]["layout"]["yaxis"]["title"]["text"] == "Δ s (V)"
+        assert panel.title == "Line cut, forward − backward"
+
+    @pytest.mark.parametrize("points, direction, at", [
+        (3, None, 2.0), (6, None, 2.0), (3, "forward", 2.0), (6, "forward", None), (3, "backward", None), (6, "backward", 2.0),
+        (6, "difference", 2.0), (3, "difference", None),
+    ])
+    def test_the_newest_point(self, points, direction, at):
+        run, grid = scan(points=points)
+        newest = [t for t in draw(run, self.line(run, directions={"x": direction} if direction else {}))[0]["data"] if t["name"] == "newest"]
+        assert [t["x"][0] for t in newest] == ([] if at is None else [at])
+        if direction == "backward" and at is not None:
+            assert newest[0]["y"] == [grid[0, 5]]
+
+    def test_the_legend(self):
+        run, _ = scan()
+        page = json.dumps(_panel_chip(run, self.line(run), THEME), default=lambda c: c.to_plotly_json())
+        assert '"forward"' in page and '"backward"' in page
+        page = json.dumps(_panel_chip(run, self.line(run), THEME, refs=[("0126", "#5B7FA6")]), default=lambda c: c.to_plotly_json())
+        assert "loop forward" in page and "loop backward" in page and "0126" in page
+        assert _panel_chip(run, self.line(run, directions={"x": "forward"}), THEME) is None
+        assert _panel_chip(scan(inner=UP)[0], self.line(run), THEME) is None
+
+    def test_a_kept_run_behind_it(self):
+        run, grid = scan()
+        same, one_way = scan(value=grid + 100)[0], scan(inner=UP)[0]
+
+        def behind(live, ref, **kwargs):
+            figure = figure_parts(live, self.line(run, **kwargs), THEME, None, [(ref, 0)])[0]
+            return [arr(t["y"]).tolist() for t in figure["data"] if t.get("meta") == "reference"]
+
+        assert behind(run, same) == [(grid[-1] + 100).tolist()]
+        assert behind(run, same, directions={"x": "backward"}) == [(grid[-1, :3:-1] + 100).tolist()]
+        assert behind(run, one_way) == [[9.0, 10.0, 11.0, 12.0]]
+        assert behind(run, one_way, directions={"x": "difference"}) == []    # its values are no difference
+        assert behind(one_way, same, directions={"x": "difference"}) == [(grid[-1] + 100).tolist()]
+
+    def test_other_line_plots_are_as_before(self):
+        run, grid = scan()
+        run.finish("completed")
+        (indexed,) = draw(run, self.line(run, index_axes=("x",)))[0]["data"]
+        np.testing.assert_array_equal(arr(indexed["y"]), grid[-1])
+        assert len(draw(run, make_spec(run, "multiline", "s", "axis:B", "axis:T"))[0]["data"]) == 3
+        assert line_legend(run, make_spec(run, "line", "s", "stack:T,B"), THEME) == []
+
+
 def test_what_cannot_be_chosen():
     run, _ = scan()
     assert "unknown direction" in validate(run, PanelSpec("p", "heatmap", "", "s", "axis:B", "axis:T", directions={"x": "sideways"}))
     assert "unknown direction" in validate(run, PanelSpec("p", "heatmap", "", "s", "axis:B", "axis:T", directions={"z": "forward"}))
-    assert "only applies to heatmaps" in validate(run, PanelSpec("p", "line", "", "s", "axis:B", directions={"x": "forward"}))
+    assert "only applies to the axes" in validate(run, PanelSpec("p", "multiline", "", "s", "axis:B", "axis:T", directions={"x": "forward"}))
+    assert "only applies to the axes" in validate(run, PanelSpec("p", "line", "", "s", "axis:B", directions={"y": "forward"}))
+    for panel in (PanelSpec("p", "heatmap", "", "s", "axis:B", "axis:T", directions={"x": "difference"}, scales={"z": "log"}),
+                  PanelSpec("p", "line", "", "s", "axis:B", directions={"x": "difference"}, scales={"y": "log"})):
+        assert "both signs" in validate(run, panel)
 
 
 class TestForm:
@@ -193,10 +309,11 @@ class TestForm:
         assert builder.form_fields(run, draft) == ["kind", "readout", "x", "direction_x", "y", "colormap"]
         swapped = builder.change_field(run, draft, "x", "axis:T")
         assert builder.form_fields(run, swapped) == ["kind", "readout", "x", "y", "direction_y", "colormap"]
-        for other in (builder.change_field(run, draft, "index_x", ["on"]), builder.change_field(run, draft, "kind", "line"),
-                      builder.new_draft(scan(inner=UP)[0], "heatmap")):
-            assert not [f for f in builder.form_fields(run if other["kind"] == "line" or other["index"] else scan(inner=UP)[0], other)
-                        if f.startswith("direction")]
+        assert builder.form_fields(run, builder.new_draft(run, "line")) == ["kind", "readout", "x", "direction_x"]
+        one_way = scan(inner=UP)[0]
+        for r, other in ((run, builder.change_field(run, draft, "index_x", ["on"])), (run, builder.new_draft(run, "multiline")),
+                         (one_way, builder.new_draft(one_way, "heatmap"))):
+            assert not [f for f in builder.form_fields(r, other) if f.startswith("direction")]
 
     def test_choosing(self):
         run, _ = scan()
@@ -204,14 +321,26 @@ class TestForm:
         chosen = builder.change_field(run, draft, "direction_x", "backward")
         assert chosen["directions"] == {"x": "backward"} and builder.draft_args(chosen)["directions"] == {"x": "backward"}
         assert builder.draft_for(run, heat(run, directions={"x": "backward"}))["directions"] == {"x": "backward"}
-        for name, value in (("direction_x", "both"), ("x", "axis:T"), ("index_x", ["on"]), ("kind", "line")):
+        for name, value in (("direction_x", "both"), ("x", "axis:T"), ("index_x", ["on"]), ("kind", "multiline")):
             assert builder.change_field(run, chosen, name, value)["directions"] == {}
         assert builder.change_field(run, chosen, "direction_x", "sideways")["directions"] == {"x": "backward"}
+        assert builder.change_field(run, chosen, "kind", "line")["directions"] == {"x": "backward"}           # the same x
+
+    def test_a_difference_is_always_linear_and_centred(self):
+        run, _ = scan()
+        logged = builder.change_field(run, builder.new_draft(run, "heatmap"), "scale_z", "log")
+        draft = builder.change_field(run, logged, "direction_x", "difference")
+        assert draft["scales"] == {} and builder.change_field(run, draft, "scale_z", "log")["scales"] == {}
+        button = builder.scale_field(run, draft, "colormap")
+        assert button["scale"] == "Linear" and not button["options"] and [name for name, _, _ in button["checks"]] == ["reverse"]
+        assert make_spec(run, **builder.draft_args(draft)).directions == {"x": "difference"}
+        line = builder.change_field(run, builder.new_draft(run, "line"), "direction_x", "difference")
+        assert builder.scale_field(run, line, "readout") is None
 
     def test_the_page(self):
         run, _ = scan()
         page = json.dumps(_builder_children(run, builder.new_draft(run, "heatmap")), default=lambda c: c.to_plotly_json())
-        assert "direction_x" in page and all(f'"{label}"' in page for label in ("Direction", "Both", "Forward", "Backward"))
+        assert "direction_x" in page and all(f'"{label}"' in page for label in ("Direction", "Both", "Forward", "Backward", "Difference"))
 
 
 def test_the_kept_zoom_goes_to_both_halves():

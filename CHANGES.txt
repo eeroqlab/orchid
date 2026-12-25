@@ -1298,3 +1298,8 @@ Layouts saved before are translated when loaded.
     layout. PanelSpec has directions={"x": "forward"}. Lines and multi-line plots are as before.
     New example: python examples/live_viewer_scenarios.py hysteresis. New: tests/test_viewer_directions.py.
     src/orchid/live/viewer: model, figures, builder, app, state, layout, assets/viewer.js. docs/orchid.md.
+105. Live viewer, sweeps there and back (reverse=True): Direction in the plot form has a fourth choice, Difference:
+    forward - backward at each value, centred on 0, always linear. On themes whose colour scale runs one way it uses
+    Orchid's, which shows the sign. A line against such a sweep draws the way back in a second colour (blue), with a
+    legend, and has the Direction field too; kept runs behind it follow the choice. Multi-line plots are as before.
+    src/orchid/live/viewer: model, figures, builder, layout, app. docs/orchid.md, tests/test_viewer_directions.py.

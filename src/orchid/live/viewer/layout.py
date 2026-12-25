@@ -15,7 +15,7 @@ from pathlib import Path
 
 from ..server import orchid_home
 from .arrangements import DEFAULT, LAYOUTS
-from .model import COLORMAPS, DIRECTIONS, SCALES, PanelSpec, legacy_panel
+from .model import COLORMAPS, DIRECTED, DIRECTIONS, SCALES, PanelSpec, legacy_panel
 
 __all__ = ["Layout", "LayoutStore"]
 
@@ -77,8 +77,8 @@ def _panel_from_dict(entry) -> PanelSpec | None:
     scales = entry.get("scales")                              # not in files from before the log scales: automatic
     scales = {k: v for k, v in scales.items() if k in ("x", "y", "z") and v in SCALES} if isinstance(scales, dict) else {}
     directions = entry.get("directions")                      # not in files from before: both
-    directions = ({k: v for k, v in directions.items() if k in ("x", "y") and v in DIRECTIONS}
-                  if kind == "heatmap" and isinstance(directions, dict) else {})
+    directions = ({k: v for k, v in directions.items() if k in DIRECTED.get(kind, ()) and v in DIRECTIONS}
+                  if isinstance(directions, dict) else {})
     return PanelSpec(ident, kind, "", readout, x, y, component, tuple(index_axes), dict(slices),
                      None if window is None else float(window), colormap if colormap in COLORMAPS else None,
                      reverse, centre, waterfall, None if spacing is None else float(spacing), scales, directions)

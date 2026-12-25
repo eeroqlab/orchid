@@ -27,7 +27,7 @@ from .events import (
 )
 from .arrangements import DEFAULT as DEFAULT_LAYOUT, LAYOUTS, ORDER as LAYOUT_ORDER, UNITS, arrange
 from .figures import (
-    HIDDEN_MARK, cut_max, cut_value, drawn_references, empty_figure, failed_figure, figure_parts, payload_estimate, run_tag,
+    HIDDEN_MARK, cut_max, cut_value, drawn_references, empty_figure, failed_figure, figure_parts, line_legend, payload_estimate, run_tag,
     sweep_legend,
 )
 from .model import (
@@ -869,14 +869,16 @@ def _title_tooltip(title: str, sub: str, note: str | None) -> str:
     return f"{title} — {sub}" + (f" at {note}" if note else "") + "\nClick to show it in the Plots list"
 
 
-def _reference_legend(run, theme: dict, refs):
-    """A line plot's legend while kept runs are drawn behind it: the shown run in its colour, then each reference."""
+def _line_legend(run, theme: dict, refs, ways):
+    """A line plot's legend while it draws both directions of a sweep (``ways``) or kept runs behind it (``refs``): the
+    shown run in its colour (or colours), then each reference."""
     from dash import html
 
     def item(colour, text, cls=""):
         return html.Span([html.Span(className="ov-ref-line" + cls, style={"background": colour}), text])
 
-    return html.Div([item(theme["traces"][0], run_tag(run), " is-main")] + [item(colour, tag) for tag, colour in refs],
+    shown = [(f"{run_tag(run)} {way}" if refs else way, colour) for way, colour in ways] or [(run_tag(run), theme["traces"][0])]
+    return html.Div([item(colour, text, " is-main") for text, colour in shown] + [item(colour, tag) for tag, colour in refs],
                     className="ov-sweep-legend ov-ref-legend")
 
 
@@ -884,8 +886,8 @@ def _panel_chip(run, panel, theme: dict, binned: str | None = None, refs=()):
     """What sits next to (a chip) or under (a legend) a card's title: "freq binned ×3" when a heatmap was binned to
     keep it small, "every 4th Vgt" when a multi-line plot draws only some of its lines (nothing else on the card says
     so), a plot's legend when it draws one line per value (the values measured so far on the ramp, and the live
-    row in the live colour), and a line plot's legend while kept runs are drawn behind it (``refs``: their tags and
-    colours). Nothing for other plots."""
+    row in the live colour), and a line plot's legend while it draws both directions of a sweep or kept runs behind it
+    (``refs``: their tags and colours). Nothing for other plots."""
     from dash import html
 
     chip = None
@@ -898,8 +900,9 @@ def _panel_chip(run, panel, theme: dict, binned: str | None = None, refs=()):
         if binned.endswith(HIDDEN_MARK):
             why.append("A log scale cannot show zero or negative values")
         chip = html.Span(binned, className="ov-chip", title=". ".join(why))
-    if refs:
-        legend_div = _reference_legend(run, theme, refs)
+    ways = line_legend(run, panel, theme) if run is not None else []
+    if refs or ways:
+        legend_div = _line_legend(run, theme, refs, ways)
         return [chip, legend_div] if chip is not None else legend_div
     legend = sweep_legend(run, panel, theme)
     if legend is None:
