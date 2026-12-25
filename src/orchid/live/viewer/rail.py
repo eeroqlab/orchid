@@ -313,8 +313,12 @@ def run_summary(run: LiveRun | None) -> str:
 def scan_direction(run: LiveRun | None) -> str | None:
     """Which way the fastest axis is going in a snake scan ("forward" or "reverse"), None otherwise. In snake order
     an axis runs backwards while the one outside it is at an odd index (see ExperimentRunner), so the position of the
-    fastest axis is a grid index, not progress along the row."""
+    fastest axis is a grid index, not progress along the row. An axis swept there and back (``reverse=True``) is not
+    turned around, so it has no direction here."""
     if run is None or run.kind != "sweep" or not run.snake or run.last_index is None or len(run.shape) < 2:
+        return None
+    fastest = [a.values for a in run.axes.values() if a.dim == len(run.shape) - 1]
+    if all(np.array_equal(v, v[::-1]) for v in fastest):
         return None
     return "reverse" if run.last_index[-2] % 2 == 1 else "forward"
 

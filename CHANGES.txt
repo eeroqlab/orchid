@@ -1282,3 +1282,12 @@ Layouts saved before are translated when loaded.
     plots shows each value of a log sweep in its own unit (1.000 kHz ... 10.00 MHz, was 0.001000 MHz).
     tests/test_viewer_care.py no longer saves a layout named scan into ~/.orchid/viewer.
     src/orchid/live/viewer: builder, app, rail, assets/viewer.css, assets/viewer.js. docs/orchid.md, tests.
+103. A snake scan no longer turns around a sweep that comes back by itself (reverse=True, or values made that way by
+    hand). The instruments move exactly as before; what changes is where the points are stored. On every second row
+    the way there and the way back were swapped, so the first half of the row held the way back. Now every row has the
+    way there first. New runs record vault_layout: 3; orchid.vault.open_run() puts existing runs (layout 2) right as it
+    reads them, their files stay as they are. Analysis code that reads vault.zarr directly and swaps those rows itself
+    should do so only for vault_layout: 2. The manifest's scan is "raster" when no axis is turned around, and the
+    viewer's strip shows no forward / reverse chip for such a sweep. procedure.yaml (and the summary) give the start and
+    the turning point of a reverse=True sweep as min and max; both were the start value.
+    src/orchid: runner.py, vault.py, procedure.py, live/viewer/rail.py. docs/orchid.md, tests/test_snake_scan.py.

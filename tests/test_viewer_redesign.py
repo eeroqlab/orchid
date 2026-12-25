@@ -122,6 +122,10 @@ class TestNowStrip:
         assert scan_direction(sweep(snake=True, points=((0, 0), (0, 1)))) == "forward"
         assert scan_direction(sweep(snake=True, points=((0, 0), (1, 3), (1, 2)))) == "reverse"     # odd row: backwards
         assert scan_direction(sweep(snake=False)) is None
+        back = LiveRun(run_id="r", kind="sweep", name="s", readouts=[S], snake=True,
+                       axes=[AxisInfo("x", 0, "V", np.arange(3.0)), AxisInfo("y", 1, "V", np.array([0.0, 1.0, 1.0, 0.0]))])
+        back.set_point((1, 0), {"s": 1.0})
+        assert scan_direction(back) is None                                                      # there and back: never turned around
 
     def test_recent_values_come_in_the_order_they_were_measured(self):
         run = sweep(points=((0, 0), (0, 1), (1, 3), (1, 2), (1, 1)))

@@ -1302,7 +1302,17 @@ Outer index 2: fac sweeps  0 → 199   (forward)
 
 The vault is always aligned with the coordinate arrays: `vault["lockin_X"][i, j]` was measured at `Vgt[i]`, `fac[j]`, whichever way the row was swept. The live plot is aligned the same way. Hooks still receive the loop counters, i.e. the order in which points are visited, so on a backward row the `index` a hook sees and the stored position differ.
 
-Runs saved by older versions stored snake scans in visiting order, so their odd rows are reversed. New runs record `vault_layout: 2` in `procedure.yaml`; analysis code that flips odd rows by hand should only do so when that key is missing. `orchid.vault.open_run()` handles both. The vault itself also records the visiting order (`"scan": "snake"` or `"raster"` in its zarro manifest), so `zarro.open_vault(path).scan` and `.scan_order()` give it without orchid.
+A sweep with `reverse=True` (or any sweep that comes back the way it went) is not turned around: it already ends where the next row starts, so every row goes there first and then back, and the first half of the stored row is always the way there.
+
+Runs saved by older versions store snake scans differently; `vault_layout` in `procedure.yaml` says how, and `orchid.vault.open_run()` handles all of them, so analysis code only needs this when it reads `vault.zarr` directly:
+
+| `vault_layout` | Odd rows of a snake scan |
+|----------------|--------------------------|
+| missing        | In visiting order, so reversed |
+| `2`            | At their coordinates, but in a sweep with `reverse=True` the way there and the way back are swapped |
+| `3` (now)      | At their coordinates, the way there first |
+
+The vault itself also records the visiting order (`"scan": "snake"` or `"raster"` in its zarro manifest), so `zarro.open_vault(path).scan` and `.scan_order()` give it without orchid. A snake scan whose inner sweeps all come back by themselves is `"raster"`. In a 3D snake scan with one inner sweep that comes back and one that doesn't, `.scan_order()` is wrong for the one that does; `open_run()` knows better.
 
 ### Hysteresis (Forward + Backward)
 
@@ -2674,7 +2684,7 @@ Experiment procedure for sweep-based measurements.
 | `readouts`         | `list[str]`                 | `[]`                 | Readout names to record                     |
 | `settle_time`      | `float`                     | `0.0`                | Seconds to wait after set, before read      |
 | `readout_time`     | `float`                     | `0.0`                | Expected seconds per point for the instrument queries; only used by the duration estimate |
-| `snake`            | `bool`                      | `False`              | Alternate inner sweep direction             |
+| `snake`            | `bool`                      | `False`              | Alternate inner sweep direction (not for a sweep with `reverse=True`, which comes back by itself) |
 | `write_mode`       | `WriteMode`                 | `POINTWISE`          | When to flush data to disk                  |
 | `error_policy`     | `ErrorPolicy`               | `STOP_AND_SAVE`      | How to handle measurement errors            |
 | `max_retries`      | `int`                       | `3`                  | Retries for `RETRY_AND_SKIP` policy         |
@@ -2989,7 +2999,7 @@ All strategies inherit from `WriteStrategy`, which provides shared helpers:
 
 | Method               | Description                                           |
 |----------------------|-------------------------------------------------------|
-| `_maybe_snake()`     | Reverse sweep values on odd parent index (snake scan) |
+| `_maybe_snake()`     | Reverse sweep values on odd parent index (snake scan), unless they come back by themselves |
 | `_safe_read()`       | Read with error policy (retry/skip/ignore)            |
 | `_nan_value()`       | NaN placeholder matching readout shape                |
 | `_allocate_buffers()` | Pre-allocate numpy arrays for all readouts           |
@@ -3076,7 +3086,7 @@ d["settings"]["settle_time"]     # in seconds
 d["estimated_duration_s"]        # lower-bound estimate
 d["sweeps"][0]["controller"]      # first sweep's controller name
 d["sweeps"][0]["min"]            # sweep start value
-d["sweeps"][0]["max"]            # sweep end value
+d["sweeps"][0]["max"]            # sweep end value (the turning point with reverse=True)
 d["hooks"]["after_point"]        # None, or dict with "name", "doc", "source"
 ```
 
@@ -3171,7 +3181,7 @@ ds = xr.open_zarr("data/0001/vault.zarr")
 
 Readout and axis units are the variables' `units` attribute. A readout's per-component units (`data_units`) are not visible there yet. orchid's own reader keeps the short names: `open_run(path).to_xarray("S21")` gives `freq`, `component`, `time`.
 
-Older vaults need `zarro.upgrade_vault(path)` first (it adds the names and units and leaves the data and its `0.0` fill alone). Do not run it on snake scans written by orchid versions without `vault_layout: 2` in `procedure.yaml`: those store every other row reversed, which `open_run` corrects on the fly but plain xarray would not.
+Older vaults need `zarro.upgrade_vault(path)` first (it adds the names and units and leaves the data and its `0.0` fill alone). Do not run it on snake scans written by orchid versions without `vault_layout` in `procedure.yaml`: those store every other row reversed, which `open_run` corrects on the fly but plain xarray would not.
 
 ---
 

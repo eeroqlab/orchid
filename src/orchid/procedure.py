@@ -13,6 +13,7 @@ import numpy as np
 
 from .bench import Bench
 from .controller import ControllerBase, Controller
+from .vault import comes_back
 
 
 def _describe_hook(fn) -> dict | None:
@@ -92,6 +93,11 @@ class WriteMode(StrEnum):
     PLANEWISE = "planewise"
     ALL = "all"
     NONE = "none"
+
+
+def _sweep_end(values) -> float:
+    """Where a sweep goes: its last value, or where it turns when it comes back the way it went (``reverse=True``)."""
+    return float(values[(len(values) - 1) // 2 if comes_back(values) else -1])
 
 
 @dataclass
@@ -220,7 +226,8 @@ class Procedure:
     readout_time: float
         Instrument query time after the readout command was sent (in seconds). Defined by user.
     snake : bool
-        If True, reverse inner sweep direction on alternating outer iterations.
+        If True, reverse inner sweep direction on alternating outer iterations. A sweep that comes back by itself
+        (``reverse=True``) is not turned around: every row goes there first, then back.
     write_mode : WriteMode
         Controls when data is written to disk:
         - POINTWISE (default): write after every measurement point.
@@ -318,7 +325,7 @@ class Procedure:
                     {
                         "name": p.name,
                         "min": float(vals[0]),
-                        "max": float(vals[-1]),
+                        "max": _sweep_end(vals),
                         "unit": p.unit,
                     }
                     for p, vals in zip(s.controllers, s.all_values)
@@ -336,7 +343,7 @@ class Procedure:
                     "type": "single",
                     "controller": s.controller.name,
                     "min": float(s.values[0]),
-                    "max": float(s.values[-1]),
+                    "max": _sweep_end(s.values),
                     "n": s.length,
                     "unit": s.controller.unit,
                     "reverse": s.reverse,
