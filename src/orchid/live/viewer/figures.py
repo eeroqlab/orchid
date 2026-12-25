@@ -1,5 +1,5 @@
 """Plotly figures for the viewer's panels, built from a :class:`LiveRun`: a line or a heatmap of what
-:func:`~orchid.viewer.model.plot_data` cuts out of the readout (the sweep's stored positions already line up
+:func:`~orchid.live.viewer.model.plot_data` cuts out of the readout (the sweep's stored positions already line up
 with the axis coordinates, so there is no scan-order logic here). A line against time is drawn with the
 events strip above it.
 
@@ -18,24 +18,25 @@ import plotly.colors
 import plotly.io as pio
 from _plotly_utils.utils import to_typed_array_spec
 
-from ..endpoint.state import LiveRun
-from ..themes import plotly_template
+from ..state import LiveRun
+from .themes import plotly_template
 from .events import EventsView, chip_layout, event_origin, event_records, fmt_t, fmt_value, palette_for
 from dataclasses import replace
 
 from .model import (
-    MAX_TIME_ROWS, Dim, PanelSpec, PlotData, axis_title, coords, data_dir_parts, dims_for, is_time_series, plot_data,
-    slider_dims, validate, value_label,
+    MAX_TIME_ROWS, Dim, PanelSpec, PlotData, axis_dims, axis_scale, axis_title, coords, data_dir_parts, dims_for, is_time_series, is_versus, log_spaced,
+    plot_data, slider_dims, validate, value_label,
 )
 from .rail import format_value
 
 __all__ = [
-    "CANNOT_SHOW_HINT", "MAX_CELLS", "cut_max", "cut_value", "empty_figure", "failed_figure", "figure_and_note", "figure_for", "figure_parts",
+    "CANNOT_SHOW_HINT", "HIDDEN_MARK", "MAX_CELLS", "cut_max", "cut_value", "empty_figure", "failed_figure", "figure_and_note", "figure_for", "figure_parts",
     "drawn_references", "num", "payload_estimate", "reference_colour", "reference_data", "run_tag", "sweep_legend",
 ]
 
 MAX_CELLS = 250_000          # cells a heatmap sends; above this the axis that is not stacked (or time) is binned
 MAX_BLOCK_TICKS = 20         # labelled blocks along a stacked axis
+MAX_SAMPLES = 5_000          # points a plot of one readout against another draws; longer monitors: every k-th
 MAX_SEPARATORS = 60          # blocks of a stacked axis beyond which no separator lines are drawn
 
 
@@ -53,6 +54,7 @@ class _Figure:
         self.layout: dict = layout if layout is not None else {}
         self.notes: str | None = None          # where the sliders are (figure_parts); not part of the figure
         self.binned: str | None = None         # what was binned to keep it small ("freq binned ×3"), for the card's chip
+        self.hidden: int = 0                   # points (or a heatmap's rows and columns) a log scale cannot show
 
     @staticmethod
     def _props(kwargs: dict) -> dict:
@@ -200,11 +202,12 @@ def failed_figure(error: Exception, theme: dict) -> dict:
     return empty_figure(f"Could not draw this plot: {type(error).__name__}: {error}", theme, CANNOT_SHOW_HINT)
 
 
-def _missing_note(run: LiveRun, data: PlotData) -> str | None:
+def _missing_note(run: LiveRun, panel: PanelSpec, data: PlotData) -> str | None:
     """Why a plot that can show this run has nothing on it yet (None when it has data)."""
     values = data.values
     if values is not None and np.size(values) and not np.all(np.isnan(values)):
-        return None
+        log = axis_scale(panel, "z" if panel.kind == "heatmap" else "y") == "log"
+        return "No values above 0 to show on a log scale" if log and not (values > 0).any() else None
     if run.kind == "monitor":
         return "Waiting for the first sample"
     return "Waiting for the first point" if not run.done else "Not measured yet at this slice"
@@ -215,11 +218,79 @@ def _note(fig: "_Figure", text: str, theme: dict, y: float = 0.5) -> None:
                        font=dict(color=theme["ink_faint"], size=12))
 
 
-def _range(values) -> list | None:
+def _range(values, log: bool = False) -> list | None:
+    """An axis's range over its coordinates, as Plotly takes it: a log axis's in powers of ten, of the positive ones."""
     if isinstance(values, list) or values is None or not len(values):      # labels: plotly places them itself
         return None
+    if log:
+        values = np.asarray(values, dtype=np.float64)
+        values = np.log10(values[values > 0])
+        if not values.size:
+            return None
     lo, hi = float(np.nanmin(values)), float(np.nanmax(values))
     return [lo, hi] if hi > lo else None
+
+
+# ── log scales ────────────────────────────────────────────────────────
+
+LOG_TICKS = 8                # labels on a log colour bar, at most
+
+
+def _set_log(fig: _Figure, **axes) -> None:
+    """Make ``xaxis`` / ``yaxis`` / ``yaxis2`` log where asked. The plot's zoom is kept under its uirevision, and a log axis's
+    range is in powers of ten, so another scale is another uirevision: a zoom made on the other scale is not used."""
+    for name, log in axes.items():
+        if log:
+            fig.update_layout(**{name: dict(type="log")}, uirevision=f"{fig.layout['uirevision']}:log-{name}")
+
+
+def _not_positive(x, y, log_x: bool, log_y: bool) -> int:
+    """How many measured points of a line a log scale cannot show."""
+    y = np.asarray(y, dtype=np.float64)
+    bad = np.zeros(y.shape, bool)
+    if log_x and not isinstance(x, list):
+        bad |= np.asarray(x, dtype=np.float64) <= 0
+    if log_y:
+        bad |= y <= 0
+    return int((bad & np.isfinite(y)).sum())
+
+
+def _positive_only(z, x, y, log_x: bool, log_y: bool):
+    """A heatmap without the columns and rows whose coordinate a log axis cannot show, and how many were left out."""
+    hidden = 0
+    if log_x:
+        keep = np.asarray(x, dtype=np.float64) > 0
+        z, x, hidden = z[:, keep], np.asarray(x)[keep], int((~keep).sum())
+    if log_y:
+        keep = np.asarray(y, dtype=np.float64) > 0
+        z, y, hidden = z[keep], np.asarray(y)[keep], hidden + int((~keep).sum())
+    return z, x, y, hidden
+
+
+def _tick_text(value: float) -> str:
+    """A colour bar's label, written as Plotly writes the axes' (0.01, 100µ, 2M)."""
+    if 0.9999e-3 <= value < 1e4:
+        return f"{value:.3g}"
+    for scale, prefix in _SI:
+        if value >= scale * 0.9999:
+            return f"{value / scale:.3g}{prefix}"
+    return f"{value:.0e}"
+
+
+_SI = [(1e12, "T"), (1e9, "G"), (1e6, "M"), (1e3, "k"), (1.0, ""), (1e-3, "m"), (1e-6, "µ"), (1e-9, "n"), (1e-12, "p"), (1e-15, "f")]
+
+
+def _log_ticks(lo: float, hi: float) -> dict:
+    """The labels of a colour bar that shows log10 of the values from ``lo`` to ``hi``: the decades (every k-th over
+    many), 1, 2, 5, 10, … over less than two of them, else both ends."""
+    first, last = math.ceil(lo - 1e-9), math.floor(hi + 1e-9)
+    ticks = [float(k) for k in range(first, last + 1, max(1, math.ceil((last - first + 1) / LOG_TICKS)))]
+    if last - first < 1:
+        steps = [k + math.log10(m) for k in range(math.floor(lo), math.ceil(hi) + 1) for m in (1, 2, 5)]
+        ticks = [t for t in steps if lo - 1e-9 <= t <= hi + 1e-9]
+    if len(ticks) < 2:
+        ticks = [lo, hi] if hi > lo else [lo]
+    return dict(tickmode="array", tickvals=ticks, ticktext=[_tick_text(10.0 ** t) for t in ticks])
 
 
 MINUS = "\u2212"
@@ -313,9 +384,10 @@ def _bin(values: np.ndarray, axis: int, factor: int) -> np.ndarray:
         return np.nanmean(padded.reshape(shape), axis=axis + 1).astype(values.dtype)
 
 
-def _budget(z: np.ndarray, x, y, data: PlotData):
+def _budget(z: np.ndarray, x, y, data: PlotData, log_x: bool = False, log_y: bool = False):
     """Keep a heatmap within MAX_CELLS by binning the longer axis that is neither stacked nor time; returns the new
-    values and coordinates and a note for the title (None when nothing was binned)."""
+    values and coordinates (on a log axis the middle of a bin in log) and a note for the title (None when nothing was
+    binned)."""
     if z.size <= MAX_CELLS:
         return z, x, y, None
     choices = [(z.shape[a], a, dim) for a, dim in ((1, data.x), (0, data.y)) if dim.source not in ("stack", "time")]
@@ -324,7 +396,12 @@ def _budget(z: np.ndarray, x, y, data: PlotData):
     _, axis, dim = max(choices, key=lambda c: c[0])
     factor = math.ceil(z.size / MAX_CELLS)
     old = x if axis == 1 else y
-    new = old[::factor] if isinstance(old, list) else _bin(np.asarray(old, dtype=np.float64), 0, factor)
+    if isinstance(old, list):
+        new = old[::factor]
+    elif log_x if axis == 1 else log_y:
+        new = 10.0 ** _bin(np.log10(np.asarray(old, dtype=np.float64)), 0, factor)
+    else:
+        new = _bin(np.asarray(old, dtype=np.float64), 0, factor)
     x, y = (new, y) if axis == 1 else (x, new)
     return _bin(z, axis, factor), x, y, f"{dim.name} binned ×{factor}"
 
@@ -354,6 +431,9 @@ def _line(run: LiveRun, panel: PanelSpec, theme: dict, data: PlotData, refs=()) 
     x = _stacked(fig, "x", data.x) if data.x.source == "stack" else data.x_coords
     y = data.values if data.values is not None else np.array([])
     x = x if data.values is not None else []
+    log_x, log_y = axis_scale(panel, "x", data.x) == "log", axis_scale(panel, "y") == "log"
+    _set_log(fig, xaxis=log_x, yaxis=log_y)
+    fig.hidden = _not_positive(x, y, log_x, log_y)
     if data.x.source == "stack" and data.values is not None:
         _sweep_traces(fig, run, data, x, y, theme)
     else:
@@ -362,7 +442,7 @@ def _line(run: LiveRun, panel: PanelSpec, theme: dict, data: PlotData, refs=()) 
         fig.add_scatter(x=x, y=y, mode="lines+markers" if points else "lines", connectgaps=False,
                         name=run_tag(run), line=dict(color=theme["traces"][0], width=1.5), marker=dict(size=4))
         _newest_point(fig, run, data, x, y, theme)
-    fig.update_xaxes(title_text=axis_title(data.x, as_index), range=_range(x) if data.x.source == "axis" else None)
+    fig.update_xaxes(title_text=axis_title(data.x, as_index), range=_range(x, log_x) if data.x.source == "axis" else None)
     fig.update_yaxes(title_text=value_label(info, panel.component))
     return _titled(fig, _slice_title(run, data), theme)
 
@@ -490,9 +570,11 @@ def _sweep_rows(run: LiveRun, data: PlotData):
 
 def _ramp_t(values, k: int) -> float:
     """Where an outer value sits on the colour ramp: its place in the whole axis (from the run's schema), so a row's
-    colour never changes as the run goes on."""
+    colour never changes as the run goes on. Values evenly spaced in log are evenly spaced on the ramp too."""
     if isinstance(values, list):
         return k / max(len(values) - 1, 1)
+    if log_spaced(values):
+        values = np.log(np.asarray(values, dtype=np.float64))
     lo, hi = float(np.nanmin(values)), float(np.nanmax(values))
     return 0.0 if hi == lo else (float(values[k]) - lo) / (hi - lo)
 
@@ -595,6 +677,9 @@ def _multiline(run: LiveRun, panel: PanelSpec, theme: dict, data: PlotData) -> _
     step = _spacing(panel, rows, drawn, stride) if panel.waterfall else 0.0
     value = value_label(info, panel.component)
     x_name = axis_title(data.x, "x" in panel.index_axes)
+    log_x, log_y = axis_scale(panel, "x", data.x) == "log", axis_scale(panel, "y") == "log"
+    _set_log(fig, xaxis=log_x, yaxis=log_y)
+    fig.hidden = sum(_not_positive(x, rows[k], log_x, log_y) for k in drawn) if log_x or log_y else 0
     for k in drawn:
         here = k == live
         colour = _live(theme) if here else plotly.colors.sample_colorscale(ramp, [_ramp_t(y, k)])[0]
@@ -607,7 +692,7 @@ def _multiline(run: LiveRun, panel: PanelSpec, theme: dict, data: PlotData) -> _
         if 0 <= j < rows.shape[1] and np.isfinite(rows[live, j]):
             fig.add_scatter(x=[x[j]], y=[float(rows[live, j]) + live * step], mode="markers", name="newest",
                             hoverinfo="skip", marker=dict(color=_live(theme), size=9, line=dict(width=2, color=theme["panel"])))
-    fig.update_xaxes(title_text=x_name, range=_range(x) if data.x.source == "axis" else None)
+    fig.update_xaxes(title_text=x_name, range=_range(x, log_x) if data.x.source == "axis" else None)
     if panel.waterfall:
         unit = info.unit if isinstance(info.unit, str) else ""
         fig.update_yaxes(title_text=f"{value} · +{format_value(step, unit)} per {data.y.name} step", showticklabels=False)
@@ -622,7 +707,16 @@ def _multiline(run: LiveRun, panel: PanelSpec, theme: dict, data: PlotData) -> _
 def sweep_legend(run: LiveRun, panel: PanelSpec, theme: dict) -> dict | None:
     """The legend of a plot with one line per value (a multi-line plot, a line along a stacked axis), for the card's
     header: the values measured so far (first and latest completed row) with the ramp between them as a CSS gradient,
-    and the row being measured. None for any other plot."""
+    and the row being measured. For one readout against another, the times of the first and the newest point. None for any
+    other plot."""
+    if is_versus(panel) and validate(run, panel) is None:
+        data = plot_data(run, panel)
+        keep, _ = _versus_samples(run, panel, data)
+        if keep.size < 2:
+            return None
+        first, last = (fmt_t(float(data.times[k]) - event_origin(run)) for k in (keep[0], keep[-1]))
+        stops = plotly.colors.sample_colorscale(_sweep_ramp(theme), [i / 4 for i in range(5)])
+        return {"name": "t", "first": first, "last": last, "gradient": f"linear-gradient(90deg, {', '.join(stops)})", "live": None}
     stacked = panel.kind == "line" and panel.x is not None and panel.x.startswith("stack:")
     if not (stacked or panel.kind == "multiline") or validate(run, panel):
         return None
@@ -688,13 +782,69 @@ def _heatmap(run: LiveRun, panel: PanelSpec, theme: dict, data: PlotData) -> _Fi
         x, y = (t, y) if data.x.source == "time" else (x, t)
     if z is None:
         z = np.full((len(y), len(x)), np.nan, np.float32)
-    z, x, y, binned = _budget(z, x, y, data)
-    signed = _signed(panel, theme, z)
-    fig.add_heatmap(x=x, y=y, z=z, colorscale=_colorscale(panel, theme), colorbar=_colorbar(value_label(info, panel.component), theme),
-                    hoverongaps=False, **({"zmid": 0} if panel.centre or signed else {}))
-    fig.update_xaxes(title_text=axis_title(data.x, "x" in panel.index_axes), range=_range(x) if data.x.source == "axis" else None)
-    fig.update_yaxes(title_text=axis_title(data.y, "y" in panel.index_axes), range=_range(y) if data.y.source == "axis" else None)
+    log_x, log_y, log_z = (axis_scale(panel, "x", data.x) == "log", axis_scale(panel, "y", data.y) == "log",
+                           axis_scale(panel, "z") == "log")
+    _set_log(fig, xaxis=log_x, yaxis=log_y)
+    z, x, y, fig.hidden = _positive_only(z, x, y, log_x, log_y)
+    z, x, y, binned = _budget(z, x, y, data, log_x, log_y)
+    x_name, y_name = axis_title(data.x, "x" in panel.index_axes), axis_title(data.y, "y" in panel.index_axes)
+    colours = dict(z=z, colorbar=_colorbar(value_label(info, panel.component), theme))
+    if log_z:
+        # Plotly has no log colours: they show log10 of the values, with the colour bar's labels and the hover text
+        # giving the values themselves
+        with np.errstate(divide="ignore", invalid="ignore"):
+            shown = np.where(z > 0, np.log10(z), np.nan).astype(z.dtype)
+        fig.hidden += int((z <= 0).sum())
+        finite = shown[np.isfinite(shown)]
+        colours["colorbar"].update(_log_ticks(float(finite.min()), float(finite.max())) if finite.size else {})
+        colours.update(z=shown, customdata=z, hovertemplate=(
+            f"{x_name}: %{{x}}<br>{y_name}: %{{y}}<br>{value_label(info, panel.component)}: %{{customdata:.4~g}}<extra></extra>"))
+    elif panel.centre or _signed(panel, theme, z):
+        colours["zmid"] = 0
+    fig.add_heatmap(x=x, y=y, colorscale=_colorscale(panel, theme), hoverongaps=False, **colours)
+    fig.update_xaxes(title_text=x_name, range=_range(x, log_x) if data.x.source == "axis" else None)
+    fig.update_yaxes(title_text=y_name, range=_range(y, log_y) if data.y.source == "axis" else None)
     fig.binned = binned
+    return _titled(fig, _slice_title(run, data), theme)
+
+
+def _versus_samples(run: LiveRun, panel: PanelSpec, data: PlotData):
+    """The samples a plot of one readout against another draws, as positions, and the stride: those in the window,
+    above MAX_SAMPLES every k-th (by position, so a point stays drawn as the run goes on) and the latest."""
+    t = data.times
+    keep = np.arange(t.size)
+    if t.size and panel.window is not None:
+        keep = keep[t >= t[-1] - panel.window]
+    stride = max(1, math.ceil(keep.size / MAX_SAMPLES))
+    if stride > 1:
+        keep = keep[(keep % stride == 0) | (keep == t.size - 1)]
+    return keep, stride
+
+
+def _versus(run: LiveRun, panel: PanelSpec, theme: dict, data: PlotData) -> _Figure:
+    """One readout of a monitor against another: a point per sample, coloured by its time along the ramp (the card's
+    legend says from when to when), a thin line joining them in the order they were measured, and the newest in the
+    live colour."""
+    info = run.readouts[panel.readout]
+    fig = _base(theme, panel.id, run.run_id)
+    keep, stride = _versus_samples(run, panel, data)
+    x, y, t = data.x_coords[keep], data.values[keep], data.times[keep] - event_origin(run) if keep.size else data.times
+    log_x, log_y = axis_scale(panel, "x", data.x) == "log", axis_scale(panel, "y") == "log"
+    _set_log(fig, xaxis=log_x, yaxis=log_y)
+    fig.hidden = _not_positive(x, y, log_x, log_y)
+    fig.update_layout(hovermode="closest")
+    x_name, y_name = axis_title(data.x, False), value_label(info, panel.component)
+    fig.add_scatter(x=x, y=y, customdata=t, mode="lines+markers", connectgaps=False, name=run_tag(run),
+                    line=dict(color=theme["ink_faint"], width=0.6),
+                    marker=dict(size=5, color=t, colorscale=_sweep_ramp(theme), showscale=False),
+                    hovertemplate=f"{x_name}: %{{x:.4~g}}<br>{y_name}: %{{y:.4~g}}<br>t: %{{customdata:.1f}} s<extra></extra>")
+    if keep.size and np.isfinite(x[-1]) and np.isfinite(y[-1]):
+        fig.add_scatter(x=x[-1:], y=y[-1:], mode="markers", name="newest", hoverinfo="skip",
+                        marker=dict(color=_live(theme), size=9, line=dict(width=2, color=theme["panel"])))
+    fig.update_xaxes(title_text=x_name)
+    fig.update_yaxes(title_text=y_name)
+    if stride > 1:
+        fig.binned = f"every {_ordinal(stride)} sample"
     return _titled(fig, _slice_title(run, data), theme)
 
 
@@ -735,6 +885,9 @@ def _monitor(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsView | Non
     fig.update_layout(uirevision=f"{run.run_id}:{panel.id}", showlegend=False, hovermode="closest", clickmode="event",
                       dragmode=False, margin=dict(MARGIN, t=28 + rows * CHIP_ROW + (6 if hidden else 0)))
 
+    log_y = axis_scale(panel, "y") == "log"
+    _set_log(fig, yaxis2=log_y)
+    fig.hidden = _not_positive(t[keep], y[keep], False, log_y) if t.size else 0
     fig.add_scatter(x=t[keep], y=y[keep], mode="lines", name="reading", line=dict(color=theme["traces"][0], width=1.5),
                     row=2, col=1)
     fig.add_scatter(
@@ -778,6 +931,14 @@ def _monitor(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsView | Non
     return _titled(fig, _slice_title(run, data), theme)
 
 
+HIDDEN_MARK = "≤ 0 hidden"
+
+
+def _chip(fig: _Figure) -> str | None:
+    """What the card's chip says about the drawn data: what was binned, how much a log scale leaves out."""
+    return " · ".join(t for t in (fig.binned, f"{fig.hidden} {HIDDEN_MARK}" if fig.hidden else None) if t) or None
+
+
 def _titled(fig: _Figure, notes: str | None, theme: dict) -> _Figure:
     """Keep where the figure's sliders are for the card (its title's tooltip), not in the plot."""
     fig.notes = notes
@@ -786,11 +947,11 @@ def _titled(fig: _Figure, notes: str | None, theme: dict) -> _Figure:
 
 def payload_estimate(run: LiveRun, panel: PanelSpec) -> int:
     """Roughly how many bytes the panel's figure sends: heatmap cells (after the cell budget and time thinning) at
-    4 bytes, line points at 16 (x and y). Used to refresh big figures less often while a run is going."""
+    4 bytes (8 with log colours, which send the values for the hover text too), line points at 16 (x and y). Used to refresh big figures less often while a run is going."""
     info = run.readouts.get(panel.readout)
     if info is None:
         return 0
-    dims = {d.id: d for d in dims_for(run, info)}
+    dims = {d.id: d for d in axis_dims(run, info, panel.kind, panel.component)}
     x, y = dims.get(panel.x), dims.get(panel.y)
     if x is None:
         return 0
@@ -799,8 +960,8 @@ def payload_estimate(run: LiveRun, panel: PanelSpec) -> int:
         return min(dim.size, MAX_TIME_ROWS) if dim.source == "time" and panel.kind == "heatmap" else dim.size
 
     if panel.kind == "heatmap" and y is not None:
-        return min(size(x) * size(y), MAX_CELLS) * 4
-    return size(x) * 16
+        return min(size(x) * size(y), MAX_CELLS) * (8 if axis_scale(panel, "z") == "log" else 4)
+    return min(size(x), MAX_SAMPLES) * 32 if is_versus(panel) else size(x) * 16
 
 
 def figure_for(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsView | None = None) -> dict:
@@ -818,7 +979,8 @@ def figure_and_note(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsVie
 
 def figure_parts(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsView | None = None, refs=()) -> tuple[dict, str | None, str | None]:
     """:func:`figure_for`, where its sliders are (``B = 0.5 T (latest)``, for the card title's tooltip) and what was
-    binned to keep it small (``freq binned ×3``, the card's chip); each None when there is nothing to say. ``refs``:
+    binned to keep it small or a log scale cannot show (``freq binned ×3 · 12 ≤ 0 hidden``, the card's chip); each None
+    when there is nothing to say. ``refs``:
     kept runs as ``(run, colour slot)`` to draw behind a line plot where they fit (see :func:`reference_data` and
     :func:`drawn_references`)."""
     problem = validate(run, panel)
@@ -827,15 +989,17 @@ def figure_parts(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsView |
     data = plot_data(run, panel, np.float32 if panel.kind == "heatmap" else np.float64)
     if is_time_series(panel):
         fig = _monitor(run, panel, theme, view, data)
-        missing = _missing_note(run, data)
+        missing = _missing_note(run, panel, data)
         if missing:
             _note(fig, missing, theme, y=0.45)              # the middle of the reading, below the event strip
-        return fig.to_dict(), fig.notes, fig.binned
-    if panel.kind == "line":
+        return fig.to_dict(), fig.notes, _chip(fig)
+    if is_versus(panel):
+        fig = _versus(run, panel, theme, data)
+    elif panel.kind == "line":
         fig = _line(run, panel, theme, data, refs)
     else:
         fig = {"heatmap": _heatmap, "multiline": _multiline}[panel.kind](run, panel, theme, data)
-    missing = _missing_note(run, data)
+    missing = _missing_note(run, panel, data)
     if missing:
         _note(fig, missing, theme)
-    return fig.to_dict(), fig.notes, fig.binned
+    return fig.to_dict(), fig.notes, _chip(fig)

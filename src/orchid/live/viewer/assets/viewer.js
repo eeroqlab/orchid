@@ -172,6 +172,47 @@
     if (panel.getBoundingClientRect().bottom > bottom - 4) menu.classList.add('lp-menu-up');
   }
 
+  // ── the scale menus of the plot form ──
+  // Every change rebuilds the form, and its menus with it. After a scale is picked the menu's button gets the focus
+  // back; after a checkbox is ticked the menu opens again with the focus where it was, unless it was closed meanwhile.
+  function keepFormMenu(e) {
+    var menu = e.target.closest && e.target.closest('details.lp-scale-menu'), form = document.getElementById('lp-builder');
+    if (!menu || !form) return;
+    var pick = e.type === 'click' && e.target.closest('.lp-scale-pick'), box = e.type === 'change' && e.target.closest('.lp-index');
+    if (!pick && !box) return;
+    if (pick) menu.querySelector('summary').focus();
+    var id = menu.id, boxId = box ? box.id : null;
+    var observer = new MutationObserver(function () {
+      var again = document.getElementById(id);
+      if (!again || again === menu) return;
+      observer.disconnect();
+      if (document.activeElement && document.activeElement !== document.body) return;        // the user is elsewhere
+      if (pick) { again.querySelector('summary').focus({preventScroll: true}); return; }
+      if (!menu.open) return;
+      again.open = true;
+      placeMenu({target: again});
+      var input = document.getElementById(boxId);
+      input = input && input.querySelector('input');
+      if (input) input.focus({preventScroll: true});
+    });
+    observer.observe(form, {childList: true, subtree: true});
+    setTimeout(function () { observer.disconnect(); }, 4000);
+  }
+
+  // the arrow keys move through an open scale menu, from its chosen scale; nothing is chosen until Enter or Space
+  function moveInMenu(e) {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    var menu = e.target.closest && e.target.closest('details.lp-scale-menu[open]');
+    if (!menu) return;
+    var items = Array.prototype.slice.call(menu.querySelectorAll('.lp-scale-pick:not(:disabled), .lp-index input'));
+    if (!items.length) return;
+    e.preventDefault();
+    var at = items.indexOf(document.activeElement), step = e.key === 'ArrowDown' ? 1 : -1;
+    var next = at < 0 ? menu.querySelector('.lp-scale-pick[aria-checked="true"]:not(:disabled)') || items[0]
+      : items[(at + step + items.length) % items.length];
+    next.focus();
+  }
+
   function reduceMotion() {
     return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
@@ -311,6 +352,9 @@
       document.addEventListener('pointerdown', function (e) { closeMenus(e.target); }, true);
       document.addEventListener('focusin', function (e) { closeMenus(e.target); });
       document.addEventListener('click', keepRunFocus, true);
+      document.addEventListener('click', keepFormMenu);
+      document.addEventListener('change', keepFormMenu);
+      document.addEventListener('keydown', moveInMenu);
       // a click on empty plot area clears the selection: Plotly only reports clicks on points, so a click
       // inside a plot that has an event strip and did not hit a point (no plotly_click just before) is one
       document.addEventListener('click', function (e) {

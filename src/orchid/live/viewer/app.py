@@ -20,18 +20,18 @@ import time
 import weakref
 from dataclasses import replace
 
-from ..themes import THEMES, build_theme_picker
+from .themes import THEMES, build_theme_picker
 from . import builder, events_ui
 from .events import (
     EventsView, Selection, compare_rows, event_records, palette_for, select, selected_ids, visible_ids,
 )
 from .arrangements import DEFAULT as DEFAULT_LAYOUT, LAYOUTS, ORDER as LAYOUT_ORDER, UNITS, arrange
 from .figures import (
-    cut_max, cut_value, drawn_references, empty_figure, failed_figure, figure_parts, payload_estimate, run_tag,
+    HIDDEN_MARK, cut_max, cut_value, drawn_references, empty_figure, failed_figure, figure_parts, payload_estimate, run_tag,
     sweep_legend,
 )
 from .model import (
-    _FINISHED, TIME, data_dir_parts, data_key, display_time, elapsed_clock, index_axes_for, is_time_series, panel_summary,
+    _FINISHED, data_dir_parts, data_key, display_time, elapsed_clock, is_time_series, is_versus, panel_summary,
     plot_data,
     plot_titles, slice_notes, summarize,
 )
@@ -53,7 +53,7 @@ def refresh_plan(run, panels: list, seen, page: list, now: float) -> tuple[set, 
 
     ``page`` is what changes every figure at once (the run object, the structure, the theme, slider pins, the event
     selection, the plot width): when it differs from the last time, every panel is redrawn. Otherwise a panel is
-    redrawn when its :func:`~orchid.viewer.model.data_key` changed, except that while the run is going a figure of
+    redrawn when its :func:`~orchid.live.viewer.model.data_key` changed, except that while the run is going a figure of
     more than BIG_FIGURE_BYTES waits until BIG_FIGURE_INTERVAL seconds after its last redraw (it stays due until then).
     ``seen`` is what this returned last time (``{"page": ..., "panels": {id: {"key": ..., "at": ...}}}``).
     """
@@ -295,7 +295,7 @@ def _status_detail(client, summary) -> str:
 
 
 def _assets_dir() -> str:
-    return os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets")
+    return os.path.join(os.path.dirname(__file__), "assets")
 
 
 def _signature(run, state: ViewerState) -> str:
@@ -577,8 +577,7 @@ def _waterfall_control(run, draft):
     readout's unit, empty for automatic (typed, applied on Enter or when the field is left)."""
     from dash import dcc, html
 
-    toggle = dcc.Checklist(id={"type": "lp-field", "name": "waterfall"}, options=[{"label": "waterfall", "value": "on"}],
-                           value=["on"] if draft["waterfall"] else [], className="lp-index", inputClassName="lp-index-box")
+    toggle = _checkbox("waterfall", "waterfall", draft["waterfall"])
     if not draft["waterfall"]:
         return html.Div(className="lp-axis-row", children=[toggle])
     info = run.readouts.get(draft.get("readout")) if run is not None else None
@@ -592,6 +591,43 @@ def _waterfall_control(run, draft):
         html.Label(className="lp-spacing-field", title="From one line to the next; empty: chosen from the data", children=[
             html.Span("spacing", className="lp-spacing-label"), field,
             *([html.Span(unit, className="lp-spacing-unit")] if unit else []),
+        ]),
+    ])
+
+
+def _checkbox(name: str, label: str, ticked: bool):
+    """A checkbox of the plot form."""
+    from dash import dcc
+
+    return dcc.Checklist(id={"type": "lp-field", "name": name}, options=[{"label": label, "value": "on"}],
+                         value=["on"] if ticked else [], className="lp-index", inputClassName="lp-index-box")
+
+
+def _scale_menu(label: str, field: dict):
+    """The button at the end of a form field that shows its scale (``Log auto``) and opens a menu: the scales, then the
+    field's checkboxes. The scales are buttons, not radio buttons, which would choose as soon as an arrow key moves; the
+    page script (assets/viewer.js) moves between them and keeps the menu over the form's rebuild."""
+    from dash import html
+
+    ticked = [text for name, text, on in field["checks"] if on and not name.startswith("index_")]
+    title = f"{label} scale: {field['scale']}" + (" (auto)" if field["auto"] else "") + "".join(f", {t}" for t in ticked)
+    scales = [html.Button(
+        id={"type": "lp-scale-pick", "axis": field["axis"], "value": o["value"]}, n_clicks=0, disabled=field["indexed"],
+        className="lp-menu-item lp-scale-pick", role="menuitemradio",
+        title="Log when the values are evenly spaced in log, else linear" if o["value"] == "auto" else None,
+        **{"aria-checked": "true" if o["value"] == field["chosen"] else "false"},
+        children=[_icon("check"), html.Span(o["label"]), *([html.Span(o["hint"], className="lp-scale-hint")] if "hint" in o else [])],
+    ) for o in field["options"]]
+    return html.Details(id={"type": "lp-scale-menu", "axis": field["axis"]}, className="lp-menu lp-scale-menu", children=[
+        html.Summary(className="lp-scale-btn", title=title, **{"aria-label": title}, children=[
+            html.Span(field["scale"], className="lp-scale-name"),
+            *([html.Span("auto", className="lp-scale-auto")] if field["auto"] else []),
+            *([html.Span(className="lp-scale-dot")] if ticked else []),
+            _icon("chevron"),
+        ]),
+        html.Div(className="lp-menu-panel", children=[
+            *([html.Div(scales, className="lp-scale-list", role="menu", **{"aria-label": f"{label} scale"})] if scales else []),
+            *([html.Div([_checkbox(*check) for check in field["checks"]], className="lp-scale-checks")] if field["checks"] else []),
         ]),
     ])
 
@@ -613,26 +649,19 @@ def _builder_children(run, draft):
     for name in builder.form_fields(run, draft):
         if name == "kind":
             control = dcc.RadioItems(id={"type": "lp-field", "name": "kind"}, options=choices["kind"], value=draft["kind"],
-                                     inline=True, className="lp-columns lp-kind", labelClassName="lp-columns-label",
+                                     inline=True, className="lp-kind", labelClassName="lp-kind-label",
                                      inputClassName="lp-sr-radio")
         elif name == "waterfall":
             control = _waterfall_control(run, draft)
         else:
             control = dcc.Dropdown(id={"type": "lp-field", "name": name}, options=choices[name], value=draft[name],
                                    clearable=False, searchable=False)
-        if name in ("x", "y") and name in index_axes_for(draft["kind"]):      # a multi-line plot's y has no index
-            control = html.Div(className="lp-axis-row", children=[control, dcc.Checklist(
-                id={"type": "lp-field", "name": f"index_{name}"}, options=[{"label": "index", "value": "on",
-                                                                            "disabled": draft[name] == TIME or str(draft[name]).startswith("stack:")}],
-                value=["on"] if name in draft["index"] else [], className="lp-index", inputClassName="lp-index-box",
-            )])
-        if name == "colormap":
-            flags = (("reverse", "reverse"), ("centre", "centre on 0")) if draft["kind"] == "heatmap" else (("reverse", "reverse"),)
-            toggles = [dcc.Checklist(id={"type": "lp-field", "name": flag}, options=[{"label": text, "value": "on"}],
-                                     value=["on"] if draft[flag] else [], className="lp-index", inputClassName="lp-index-box")
-                       for flag, text in flags]
-            control = html.Div(className="lp-axis-row lp-colour-row", children=[control, *toggles])
         label = "One line per" if name == "y" and draft["kind"] == "multiline" else _FIELD_LABELS[name]
+        scale = builder.scale_field(run, draft, name)
+        if scale is not None:
+            control = html.Div(className="lp-joined", children=[control, _scale_menu(label, scale)])
+        elif name == "colormap":                                # a multi-line plot's colours
+            control = html.Div(className="lp-axis-row", children=[control, _checkbox("reverse", "reverse", draft["reverse"])])
         fields.append(html.Div(className="lp-builder-field", children=[html.Div(label, className="lp-label"), control]))
     editing = draft["target"] != "new"
     return [html.Div(className="lp-builder-card", children=[
@@ -858,9 +887,14 @@ def _panel_chip(run, panel, theme: dict, binned: str | None = None, refs=()):
 
     chip = None
     if binned:
-        chip = html.Span(binned, className="ov-chip", title=(
-            "Only these lines are drawn, to keep the plot light (and the latest and live ones)" if panel.kind == "multiline"
-            else "Neighbouring points are averaged to keep the plot small"))
+        why = []
+        if not binned.endswith(HIDDEN_MARK) or " · " in binned:
+            why.append("Only these lines are drawn, to keep the plot light (and the latest and live ones)" if panel.kind == "multiline"
+                       else "Only these samples are drawn, to keep the plot light (and the newest one)" if is_versus(panel)
+                       else "Neighbouring points are averaged to keep the plot small")
+        if binned.endswith(HIDDEN_MARK):
+            why.append("A log scale cannot show zero or negative values")
+        chip = html.Span(binned, className="ov-chip", title=". ".join(why))
     if refs:
         legend_div = _reference_legend(run, theme, refs)
         return [chip, legend_div] if chip is not None else legend_div
@@ -894,7 +928,7 @@ def with_zoom(figure: dict, zoom: dict | None) -> dict:
 
 
 def create_app(client, theme: str = "orchid", *, state: ViewerState | None = None):
-    """The Dash app for ``client`` (a started :class:`~orchid.endpoint.client.LiveClient`).
+    """The Dash app for ``client`` (a started :class:`~orchid.live.client.LiveClient`).
 
     ``state`` holds the panels and layouts; by default a new :class:`ViewerState` saving under the orchid home.
     It is available afterwards as ``app.orchid_state``.
@@ -1162,7 +1196,7 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
                     refs[panel.id] = drawn_references(figure)
                     figures.append(with_zoom(figure, (zoom or {}).get(figure["layout"].get("uirevision"))))
                 except Exception as exc:                   # one plot failing never stops the others
-                    logging.getLogger("orchid.viewer").warning("could not draw %s: %s", panel.id, exc, exc_info=True)
+                    logging.getLogger("orchid.live.viewer").warning("could not draw %s: %s", panel.id, exc, exc_info=True)
                     figures.append(failed_figure(exc, colours))
         sub_out, chip_out = [], []
         for item in subs:
@@ -1271,10 +1305,11 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
         Input({"type": "lp-remove", "index": ALL}, "n_clicks"), Input({"type": "lp-dup", "index": ALL}, "n_clicks"),
         Input({"type": "lp-field", "name": ALL}, "value"), Input({"type": "lp-bbtn", "name": ALL}, "n_clicks"),
         Input("lp-reset", "n_clicks"), Input({"type": "lp-slot-add", "index": ALL}, "n_clicks"),
+        Input({"type": "lp-scale-pick", "axis": ALL, "value": ALL}, "n_clicks"),
         State("lp-draft", "data"), State("lp-tick", "data"), State("lp-view", "data"),
         prevent_initial_call=True,
     )
-    def edit_layout(_add, _edits, _removes, _dups, _fields, _buttons, _reset, _slots, draft, tick, view=None):
+    def edit_layout(_add, _edits, _removes, _dups, _fields, _buttons, _reset, _slots, _scales, draft, tick, view=None):
         """The plot list's actions: Add plot (the Plots card, an empty slot), the ⋯ menu's Edit…, Duplicate
         and Remove (at once: the toast at the bottom offers Undo), the form, and Reset layout."""
         trigger = ctx.triggered_id
@@ -1311,10 +1346,13 @@ def create_app(client, theme: str = "orchid", *, state: ViewerState | None = Non
                     return (no_update, no_update)
                 state.remove(trigger["index"], run=run)
                 return no_update, tick
-            if kind == "lp-field":
+            if kind in ("lp-field", "lp-scale-pick"):
+                name = trigger["name"] if kind == "lp-field" else f"scale_{trigger['axis']}"
+                if kind == "lp-scale-pick":                   # a menu's button; a rebuilt form sends its 0 clicks
+                    value = trigger["value"] if value else None
                 if draft is None or draft.get("kind") is None or value is None:
                     return (no_update, no_update)
-                new = builder.change_field(run, draft, trigger["name"], value)
+                new = builder.change_field(run, draft, name, value)
                 same = {k: v for k, v in draft.items() if k not in ("error", "applied")}
                 return (no_update if new == same and draft.get("applied") else new), no_update   # a rebuilt form re-sends its values
             if kind == "lp-bbtn":

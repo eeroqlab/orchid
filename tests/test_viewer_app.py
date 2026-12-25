@@ -6,8 +6,8 @@ import json
 import numpy as np
 import pytest
 
-from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo
-from orchid.viewer.app import create_app
+from orchid.live.state import AxisInfo, LiveRun, ReadoutInfo
+from orchid.live.viewer.app import create_app
 
 
 @pytest.fixture(autouse=True)
@@ -58,7 +58,7 @@ def post(app, key, outputs, inputs, state=(), view=None):
 
 def figure_outputs(app, panel_ids, run=None):
     """Every output of refresh_figures for these panels: figures, lp-seen, title tooltips, chips and the line-cut controls."""
-    from orchid.viewer.model import slice_notes
+    from orchid.live.viewer.model import slice_notes
 
     state = app.orchid_state
     run = run if run is not None else state.client.run
@@ -192,17 +192,19 @@ def act(app, trigger, draft=None, tick=0, values=None, panels=(), full=False):
         return [{"id": {"type": kind, "index": i}, "property": prop, "value": value} for i in ids]
     fields = []
     if draft and draft.get("kind"):
-        from orchid.viewer.builder import form_fields
+        from orchid.live.viewer.builder import form_fields
         names = form_fields(state.client.run, draft) if state.client.run is not None else ["kind"]
         fields = [{"id": {"type": "lp-field", "name": n}, "property": "value", "value": draft.get(n)} for n in names]
         fields += [{"id": {"type": "lp-field", "name": f"index_{n}"}, "property": "value",
                     "value": ["on"] if n in (draft.get("index") or []) else []} for n in ("x", "y") if n in names]
     buttons = [{"id": {"type": "lp-bbtn", "name": n}, "property": "n_clicks", "value": 0} for n in ("apply", "cancel")]
     slots = [{"id": {"type": "lp-slot-add", "index": n}, "property": "n_clicks", "value": 0} for n in range(2)]
+    scales = [{"id": {"type": "lp-scale-pick", "axis": a, "value": v}, "property": "n_clicks", "value": 0}
+              for a in ("x", "y") for v in ("auto", "linear", "log")] if fields else []
     inputs = [
         {"id": "lp-add", "property": "n_clicks", "value": 0}, pattern("lp-edit", "n_clicks"), pattern("lp-remove", "n_clicks"),
         pattern("lp-dup", "n_clicks"), fields, buttons, {"id": "lp-reset", "property": "n_clicks", "value": 0},
-        slots,
+        slots, scales,
     ]
     component = json.dumps(trigger[0], sort_keys=True, separators=(",", ":")) if isinstance(trigger[0], dict) else trigger[0]
     changed = f"{component}.{trigger[1]}"
@@ -274,7 +276,7 @@ def test_edit_opens_the_draft_of_that_panel_and_apply_updates_it_in_place():
 
 
 def test_after_apply_the_edit_form_stays_open_for_the_next_change():
-    from orchid.viewer.app import _builder_children
+    from orchid.live.viewer.app import _builder_children
 
     app, client = app_with_run()
     state = app.orchid_state
@@ -321,6 +323,15 @@ def test_changing_a_field_updates_the_draft():
     draft, _ = act(app, ("lp-add", "n_clicks"), values=1)
     changed, _ = act(app, ({"type": "lp-field", "name": "kind"}, "value"), draft=draft, values="heatmap")
     assert changed["kind"] == "heatmap" and changed["y"] is not None
+
+
+def test_picking_a_scale_in_a_menu_updates_the_draft():
+    app, _ = app_with_run()
+    draft, _ = act(app, ("lp-add", "n_clicks"), values=1)
+    pick = {"type": "lp-scale-pick", "axis": "y", "value": "log"}
+    changed, tick = act(app, (pick, "n_clicks"), draft=draft, values=1)
+    assert changed["scales"] == {"y": "log"} and tick == "unchanged"
+    assert act(app, (pick, "n_clicks"), draft=draft, values=0) == ("unchanged", "unchanged")      # only rebuilt, not clicked
 
 
 def test_remove_while_the_run_goes_is_immediate_with_undo_and_asks_nothing():
@@ -459,7 +470,7 @@ def test_stop_is_never_in_the_accent_colour():
     response = call(create_app(FakeClient("connected", make_run())), "lp-run-name", [("lp-poll", "n_intervals", 1)])
     assert "lp-btn-primary" not in response["lp-stop-btn"]["className"]
     from pathlib import Path
-    css = (Path(create_app.__code__.co_filename).resolve().parent.parent / "assets" / "viewer.css").read_text()
+    css = (Path(create_app.__code__.co_filename).resolve().parent / "assets" / "viewer.css").read_text()
     rule = css[css.index(".lp-btn.lp-btn-stop {"):]
     rule = rule[:rule.index("}")]
     assert "--danger" in rule and "--accent" not in rule
@@ -544,8 +555,8 @@ def two_readout_app():
 
 
 def test_the_sparkline_sits_after_its_readout_and_a_click_on_another_value_moves_it():
-    from orchid.viewer.app import _rail_live
-    from orchid.viewer.layout import LayoutStore
+    from orchid.live.viewer.app import _rail_live
+    from orchid.live.viewer.layout import LayoutStore
 
     app = two_readout_app()
     state = app.orchid_state
@@ -688,7 +699,7 @@ def test_a_stopped_run_shows_a_check_and_the_glyph_buttons_are_icons_with_names(
     app, _ = app_with_run()
     layout = json.dumps(app.server.test_client().get("/_dash-layout").get_json(), ensure_ascii=False)
     assert "lp-icon lp-icon-plus" in layout                                             # + Add plot
-    from orchid.viewer.app import _panel_divs, _plot_list
+    from orchid.live.viewer.app import _panel_divs, _plot_list
     parts = json.dumps([_plot_list(app.orchid_state.client.run, app.orchid_state),
                         _panel_divs(app.orchid_state.client.run, app.orchid_state)],
                        default=lambda o: o.to_plotly_json(), ensure_ascii=False)
@@ -825,8 +836,8 @@ def test_the_page_is_the_sidebar_then_the_now_strip_the_toolbar_and_the_plots_wi
 # ── readings ──────────────────────────────────────────────────────────
 
 def test_a_reading_is_one_span_per_part_so_its_digits_stay_put():
-    from orchid.viewer.app import _reading_spans
-    from orchid.viewer.rail import Reading
+    from orchid.live.viewer.app import _reading_spans
+    from orchid.live.viewer.rail import Reading
 
     spans = [c.to_plotly_json()["props"] for c in _reading_spans(Reading("\u2007\u22123.50", "mV", "\u20077/41"))]
     assert [s["className"] for s in spans] == ["lp-reading-num", "lp-reading-unit", "lp-reading-count"]
@@ -838,7 +849,7 @@ def test_a_reading_is_one_span_per_part_so_its_digits_stay_put():
 def test_the_appearance_menu_closes_when_you_turn_elsewhere():
     from pathlib import Path
 
-    script = (Path(create_app.__code__.co_filename).resolve().parent.parent / "assets" / "viewer.js").read_text()
+    script = (Path(create_app.__code__.co_filename).resolve().parent / "assets" / "viewer.js").read_text()
     assert "details.lp-appearance[open]" in script
     assert "addEventListener('pointerdown', function (e) { closeMenus(e.target); }, true)" in script
     assert "addEventListener('focusin', function (e) { closeMenus(e.target); })" in script
@@ -858,8 +869,8 @@ def test_the_plot_list_names_each_plot_and_says_what_it_is():
 
 
 def test_a_card_is_its_title_subtitle_and_plot_with_no_menu_and_no_colour_map_chip():
-    from orchid.viewer.app import _panel_chip, _panel_divs
-    from orchid.themes import THEMES
+    from orchid.live.viewer.app import _panel_chip, _panel_divs
+    from orchid.live.viewer.themes import THEMES
 
     app, client = app_with_run()
     state = app.orchid_state
@@ -943,7 +954,7 @@ def test_the_first_page_has_the_cards_in_their_places_already():
 
 
 def test_a_slider_row_is_one_short_line_with_latest_explained_on_hover():
-    from orchid.viewer.app import _control_bar
+    from orchid.live.viewer.app import _control_bar
 
     app, client = app_with_run()
     panel = app.orchid_state.add("line", "s", "axis:x")
@@ -955,7 +966,7 @@ def test_a_slider_row_is_one_short_line_with_latest_explained_on_hover():
 
 
 def test_the_sparkline_has_no_label_and_says_what_it_is_on_hover():
-    from orchid.viewer.app import _rail_live
+    from orchid.live.viewer.app import _rail_live
 
     app, client = app_with_run()
     for i in range(3):
@@ -986,7 +997,7 @@ def test_the_now_card_and_the_layout_tile_share_one_row():
 
 
 def test_the_closed_theme_menu_shows_the_chosen_themes_swatches():
-    from orchid.themes import THEMES
+    from orchid.live.viewer.themes import THEMES
 
     app = create_app(FakeClient("disconnected"))
     reply = call(app, "lp-root", [("lp-theme-radio", "value", "orchid-dark")])

@@ -9,11 +9,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
-from orchid.themes import THEMES
-from orchid.viewer.figures import REFERENCE_COLOURS, drawn_references, figure_parts, reference_colour
-from orchid.viewer.model import PanelSpec
-from orchid.viewer.app import _panel_chip
+from orchid.live.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
+from orchid.live.viewer.themes import THEMES
+from orchid.live.viewer.figures import REFERENCE_COLOURS, drawn_references, figure_parts, reference_colour
+from orchid.live.viewer.model import PanelSpec
+from orchid.live.viewer.app import _panel_chip
 from test_viewer_app import pattern_key
 from test_viewer_multiline import ys
 from test_viewer_runs import _runs_list, _viewed, card, figures_request, finish, page, send, start, texts
@@ -80,7 +80,7 @@ class TestFigure:
         assert not live_greens & {c.lower() for c in REFERENCE_COLOURS["light"] + REFERENCE_COLOURS["dark"]}
 
     def test_the_css_swatches_match_the_plot_colours(self):
-        css = (Path(__file__).parents[1] / "src/orchid/assets/viewer.css").read_text()
+        css = (Path(__file__).parents[1] / "src/orchid/live/viewer/assets/viewer.css").read_text()
         for mode in ("light", "dark"):
             for slot, colour in enumerate(REFERENCE_COLOURS[mode]):
                 assert re.search(rf"--ref-{slot}: {colour};", css), (mode, slot)

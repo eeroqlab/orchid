@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from orchid.endpoint.client import LiveClient
-from orchid.viewer.figures import figure_and_note, figure_for
-from orchid.viewer.model import default_panels, validate
-from orchid.themes import THEMES
+from orchid.live.client import LiveClient
+from orchid.live.viewer.figures import figure_and_note, figure_for
+from orchid.live.viewer.model import default_panels, validate
+from orchid.live.viewer.themes import THEMES
 
 PATH = Path(__file__).resolve().parent.parent / "examples" / "live_viewer_scenarios.py"
 spec = importlib.util.spec_from_file_location("live_viewer_scenarios", PATH)
@@ -74,7 +74,7 @@ OPENING_PLOTS = {          # the scenarios with images and components open with 
 
 def test_the_vna_scan_saves_the_whole_image_and_plots_a_layer_against_the_gate(tmp_path):
     from orchid.vault import open_run
-    from orchid.viewer.model import make_spec
+    from orchid.live.viewer.model import make_spec
 
     bench, sim, client = serve(tmp_path)
     try:

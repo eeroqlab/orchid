@@ -7,10 +7,10 @@ import os
 import numpy as np
 import pytest
 
-from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo
-from orchid.viewer.layout import Layout, LayoutStore
-from orchid.viewer.model import TIME, PanelSpec, default_panels, validate
-from orchid.viewer.state import ViewerState
+from orchid.live.state import AxisInfo, LiveRun, ReadoutInfo
+from orchid.live.viewer.layout import Layout, LayoutStore
+from orchid.live.viewer.model import TIME, PanelSpec, default_panels, validate
+from orchid.live.viewer.state import ViewerState
 
 Z = AxisInfo("z", 0, "T", np.arange(3.0))
 X = AxisInfo("x", 1, "V", np.arange(4.0))

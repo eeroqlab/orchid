@@ -60,6 +60,13 @@ html[data-theme="light"] {
 }
 
 /* ── Reset / globals ──────────────────────────────────────── */
+* {
+    box-sizing: border-box;
+}
+body {
+    font-size: 13px;
+    -moz-osx-font-smoothing: grayscale;
+}
 html,
 body {
     margin: 0;

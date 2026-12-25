@@ -9,12 +9,12 @@ import json
 import numpy as np
 import pytest
 
-from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
-from orchid.themes import THEMES
-from orchid.viewer import builder
-from orchid.viewer.figures import MAX_CELLS, figure_and_note, figure_for, sweep_legend
-from orchid.viewer.layout import Layout, LayoutStore
-from orchid.viewer.model import PanelSpec, dims_for, make_spec, panel_summary, plot_data, slider_dims, validate
+from orchid.live.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
+from orchid.live.viewer.themes import THEMES
+from orchid.live.viewer import builder
+from orchid.live.viewer.figures import MAX_CELLS, figure_and_note, figure_for, sweep_legend
+from orchid.live.viewer.layout import Layout, LayoutStore
+from orchid.live.viewer.model import PanelSpec, dims_for, make_spec, panel_summary, plot_data, slider_dims, validate
 
 THEME = THEMES["orchid"]
 Z = AxisInfo("z", 0, "T", np.array([10.0, 20.0, 30.0]))
@@ -178,8 +178,8 @@ class TestTheCellBudget:
         assert note == "freq binned ×3"
 
     def test_the_binning_is_also_given_on_its_own_for_the_cards_chip(self):
-        from orchid.viewer.app import _panel_chip
-        from orchid.viewer.figures import figure_parts
+        from orchid.live.viewer.app import _panel_chip
+        from orchid.live.viewer.figures import figure_parts
 
         run, _ = self.scan()
         panel = spec("heatmap", "s21", "dim:freq", "stack:Vsd,Vgt")
@@ -212,12 +212,13 @@ class TestFormAndLayouts:
         draft = builder.change_field(run, draft, "y", "axis:y")                  # inside the stack: x takes the old y
         assert (draft["x"], draft["y"]) == ("dim:freq", "axis:y")
 
-    def test_the_form_disables_the_index_box_of_a_stacked_axis(self):
-        from orchid.viewer.app import _builder_children
+    def test_a_stacked_axis_has_no_scale_button(self):
+        from orchid.live.viewer.app import _builder_children
         run = cube()
         draft = builder.change_field(run, builder.new_draft(run, "line"), "x", "stack:z,x")
         text = json.dumps(_builder_children(run, draft), default=lambda o: o.to_plotly_json(), ensure_ascii=False)
-        assert '"disabled": true' in text and "z ▸ x" in text
+        assert builder.scale_field(run, draft, "x") is None
+        assert "index_x" not in text and "z ▸ x" in text
 
     def test_a_stacked_axis_is_saved_and_survives_the_next_run(self, tmp_path):
         store = LayoutStore(tmp_path)

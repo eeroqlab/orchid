@@ -8,18 +8,24 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo
-from orchid.themes import THEMES
-from orchid.viewer import app as viewer_app
-from orchid.viewer.app import create_app
-from orchid.viewer.figures import figure_for
-from orchid.viewer.layout import LayoutStore
-from orchid.viewer.model import TIME, PanelSpec
-from orchid.viewer.state import ViewerState
+from orchid.live.state import AxisInfo, LiveRun, ReadoutInfo
+from orchid.live.viewer.themes import THEMES
+from orchid.live.viewer import app as viewer_app
+from orchid.live.viewer.app import create_app
+from orchid.live.viewer.figures import figure_for
+from orchid.live.viewer.layout import LayoutStore
+from orchid.live.viewer.model import TIME, PanelSpec
+from orchid.live.viewer.state import ViewerState
 from test_viewer_app import figures_request, pattern_key, send
 
 THEME = THEMES["orchid"]
-CSS = (Path(viewer_app.__file__).resolve().parent.parent / "assets" / "viewer.css").read_text()
+CSS = (Path(viewer_app.__file__).resolve().parent / "assets" / "viewer.css").read_text()
+
+
+@pytest.fixture(autouse=True)
+def orchid_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORCHID_HOME", str(tmp_path / "home"))           # never the user's own saved layouts
+
 S = ReadoutInfo("s", "scalar", unit="A")
 
 

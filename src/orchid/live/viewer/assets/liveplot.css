@@ -10,7 +10,7 @@
 /* ───────────────────── Theme tokens ────────────────────────────── */
 /* Orchid, the default: the warm palette (docs/orchid_theme/orchid-theme-warm.md). Six brand colours: near-black
    #0B0B0B, warm grey #52514E, white, deep green #1F4D3A, gold #F3D27F (attention only), cream #EEECE6; the other
-   roles (viewer.css, #lp-root.theme-orchid) are derived from them. Keep in step with plotting/_themes.py. */
+   roles (viewer.css, #lp-root.theme-orchid) are derived from them. Keep in step with themes.py. */
 .theme-orchid {
   --surface: #EEECE6;               /* bg: brand cream */
   --panel: #FFFFFF;                 /* brand white: cards, header, menus */
@@ -153,7 +153,7 @@
 
 /* Dark Orchid: the same palette on black. Near-black #0B0B0B is the page, cream the text, gold the accent (active,
    selected: 13:1 on black), a lighter green #6FB08F the live colour (the brand's deep green is 2:1 on black); attention
-   is amber (viewer.css #lp-root.theme-orchid-dark has the derived roles). Keep in step with plotting/_themes.py. */
+   is amber (viewer.css #lp-root.theme-orchid-dark has the derived roles). Keep in step with themes.py. */
 .theme-orchid-dark {
   --surface: #0B0B0B;               /* bg: brand near-black */
   --panel: #171715;                 /* cards, header, menus: a warm lift off black */
@@ -186,14 +186,17 @@
 html, body { margin: 0; padding: 0; height: 100%; }
 * { box-sizing: border-box; }
 
+/* the themes set their tokens on #lp-root, not here: this is the page while it loads and past its edges */
 body {
-  background: var(--surface);
-  color: var(--ink);
-  font-family: var(--font);
+  background: #EEECE6;
+  color: #0B0B0B;
+  font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
   font-size: 13px;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
+body:has(.theme-orchid-dark) { background: #0B0B0B; }
+body:has(.theme-console) { background: #16140f; }
 
 #lp-root {
   min-height: 100vh;

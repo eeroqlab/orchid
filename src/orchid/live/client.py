@@ -1,7 +1,7 @@
 """The viewer side of the endpoint: follows a bench's runs over a WebSocket.
 
 ``LiveClient`` connects in a background thread, keeps the current run in a
-:class:`~orchid.endpoint.state.LiveRun` (``client.run``), and reconnects by itself. The last run
+:class:`~orchid.live.state.LiveRun` (``client.run``), and reconnects by itself. The last run
 stays in ``client.run`` while disconnected and until the next run starts. Read the run under
 ``client.run.lock`` if you need a consistent view of arrays that are still being filled.
 

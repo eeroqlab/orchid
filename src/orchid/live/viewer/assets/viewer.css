@@ -92,11 +92,34 @@
 .lp-builder-field .lp-label { margin-bottom: 4px; }
 .lp-axis-row { display: flex; align-items: center; gap: 10px; }
 .lp-axis-row > :first-child { flex: 1 1 auto; min-width: 0; }
-.lp-colour-row { flex-wrap: wrap; row-gap: 6px; }
-.lp-colour-row > :first-child { flex-basis: 100%; }      /* the map on its own line, the two toggles under it */
 .lp-index { display: flex; gap: 14px; font-size: 12px; color: var(--ink); flex: 0 0 auto; }
 .lp-index label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
 .lp-index-box { accent-color: var(--accent); margin: 0; }
+/* a field with its scale: the dropdown and a button ("Log auto") in one border; the button opens the ⋯ menu's panel */
+.lp-joined { display: flex; align-items: stretch; border: 1px solid var(--Dash-Stroke-Strong); border-radius: var(--radius); background: var(--panel); }     /* as a dropdown alone */
+.lp-joined > .dash-dropdown-wrapper { flex: 1 1 0; min-width: 0; }
+#lp-root .lp-joined .dash-dropdown { width: 100%; border: 0; border-radius: calc(var(--radius) - 1px) 0 0 calc(var(--radius) - 1px); }
+.lp-scale-menu { display: flex; border-left: 1px solid var(--hairline); }
+.lp-scale-btn {
+  display: flex; align-items: center; gap: 4px; padding: 0 8px; white-space: nowrap; cursor: pointer; user-select: none;
+  font-size: 12px; color: var(--ink-mute); background: var(--chip-soft); border-radius: 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0;
+  transition: background-color 150ms ease-out;
+}
+.lp-scale-btn:hover, .lp-scale-menu[open] > .lp-scale-btn { background: var(--chip); }
+.lp-scale-name { color: var(--accent); }
+.lp-scale-btn > .lp-icon { width: 10px; height: 10px; margin-left: 2px; }
+.lp-scale-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }        /* reverse or centre on 0 is on */
+.lp-scale-menu > .lp-menu-panel { min-width: 168px; }
+.lp-scale-list { display: flex; flex-direction: column; }
+.lp-scale-pick { display: flex; align-items: center; gap: 8px; }
+.lp-scale-pick > .lp-icon { visibility: hidden; color: var(--accent); }
+.lp-scale-pick[aria-checked="true"] > .lp-icon { visibility: visible; }
+.lp-scale-hint { margin-left: auto; color: var(--ink-mute); }
+.lp-scale-pick:disabled { opacity: .45; cursor: default; background: none; }
+.lp-scale-checks { display: flex; flex-direction: column; gap: 2px; }
+.lp-scale-list + .lp-scale-checks { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--hairline); }
+.lp-scale-checks .lp-index label { flex: 1; gap: 8px; padding: 6px 8px; border-radius: var(--lp-btn-sm-radius); }
+.lp-scale-checks .lp-index label:hover { background: var(--chip); }
 /* a multi-line plot's waterfall: the toggle, then "spacing [auto] nA" (empty: chosen from the data) */
 .lp-waterfall-row { gap: 8px; flex-wrap: wrap; row-gap: 6px; }      /* "spacing" goes under the toggle when short of room */
 .lp-waterfall-row > :first-child { flex: none; }
@@ -433,12 +456,16 @@
 .lp-left .lp-builder-field { min-width: 0; flex: 0 0 auto; }
 .lp-left .lp-builder-buttons { margin-top: 10px; }
 .lp-left .lp-columns { align-self: flex-start; }
-/* the plot type switch: three equal parts across the form (with Dash's gap between them, made smaller), so the
-   types fit the sidebar on one line each and never widen the form past its card */
-.lp-left .lp-kind { align-self: stretch; }
-.lp-kind > .dash-options-list-option { flex: 1 1 0; min-width: 0; margin-right: 6px; }
-.lp-kind > .dash-options-list-option:last-child { margin-right: 0; }
-.lp-kind .lp-columns-label { width: 100%; box-sizing: border-box; padding-inline: 6px; text-align: center; overflow: hidden; text-overflow: ellipsis; }
+/* the plot type switch: one track with equal parts across the form, the chosen type raised on it */
+.lp-kind { display: flex; align-self: stretch; padding: 3px; border-radius: var(--radius); background: var(--chip-soft); }
+#lp-root .lp-kind > .dash-options-list-option { flex: 1 1 0; min-width: 0; margin: 0; padding: 0; }
+.lp-kind-label {
+  display: block; width: 100%; box-sizing: border-box; padding: 5px 4px; border: 1px solid transparent; border-radius: calc(var(--radius) - 2px);
+  font-size: 12px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-mute);
+  cursor: pointer; user-select: none;
+}
+.lp-kind-label:hover { color: var(--ink); }
+.lp-kind .dash-options-list-option.selected .lp-kind-label { background: var(--panel); border-color: var(--border-strong); color: var(--accent); font-weight: 600; }
 .lp-builder-field { max-width: 100%; }
 
 /* notes that wrap: no one-word last lines */
@@ -467,6 +494,9 @@
   outline: 2px solid var(--accent); outline-offset: 2px;
 }
 #lp-root .dash-options-list-option:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; position: relative; z-index: 1; }
+
+#lp-root .lp-scale-checks input.lp-index-box:focus-visible { outline: none; }                    /* in the scale menu one ring, */
+#lp-root .lp-scale-menu .lp-menu-panel :is(button, .dash-options-list-option):is(:focus-visible, :has(input:focus-visible)) { outline-offset: -2px; border-radius: var(--lp-btn-sm-radius); }     /* inside the row */
 
 /* touch screens: 44 px targets for the small buttons (the plot-list rows are 47 px apart) */
 @media (pointer: coarse) {
@@ -781,7 +811,7 @@
 #lp-root.theme-orchid, #lp-root.theme-orchid-dark, #lp-root.theme-modern { --card-radius: 10px; }        /* the square themes (t1000, vitsoe, console) keep theirs */
 /* on the dark theme a 3-5 % tint vanishes: chips and the slider bar need more to stand off the card */
 #lp-root.theme-console { --chip: color-mix(in srgb, var(--ink) 10%, var(--panel)); --chip-soft: color-mix(in srgb, var(--ink) 6%, var(--panel)); }
-/* --sweep-0…3: the stops of each theme's sweep_colorscale (plotting/_themes.py) */
+/* --sweep-0…3: the stops of each theme's sweep_colorscale (themes.py) */
 .theme-t1000 { --accent-ink: #a44805; --warn-ink: #8a4b00; --sweep-0: #1f2a33; --sweep-1: #46606f; --sweep-2: #7f9aa6; --sweep-3: #b2c4ca; }
 .theme-vitsoe { --accent-ink: var(--accent); --warn-ink: #8a5300; --sweep-0: #1f2b26; --sweep-1: #3f5a4c; --sweep-2: #7d9688; --sweep-3: #b3c4b8; }
 .theme-modern { --accent-ink: var(--accent); --warn-ink: #9a5a00; --sweep-0: #1d2b4f; --sweep-1: #3b5b92; --sweep-2: #7a96c8; --sweep-3: #bccbe6; }

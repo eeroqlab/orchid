@@ -4,8 +4,8 @@ panel (at the event and settled) and chip placement in pixels."""
 import numpy as np
 import pytest
 
-from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo
-from orchid.viewer.events import (
+from orchid.live.state import AxisInfo, LiveRun, ReadoutInfo
+from orchid.live.viewer.events import (
     DARK_PALETTE, LIGHT_PALETTE, Selection, chip_layout, clear_selection, compare_rows, event_records, fmt_t, fmt_value,
     kind_label, palette_for, select, selected_ids, visible_ids,
 )

@@ -12,14 +12,14 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from ..endpoint.state import LiveRun
+from ..state import LiveRun
 
 __all__ = [
-    "COLORMAPS", "KIND_LABELS", "MAX_DEFAULT_PANELS", "MAX_TIME_ROWS", "TIME", "TWO_DIM_KINDS", "Dim", "PanelSpec", "PlotData", "Summary", "axis_title",
-    "STACK_MARK", "component_dim", "coords", "data_dir_parts", "data_key", "default_panels", "default_xy", "dim_name", "dims_for", "display_time",
-    "elapsed_text", "grid_axes", "index_axes_for", "is_time_series", "kinds_for", "legacy_panel", "make_spec", "own_dims",
-    "panel_summary", "panel_title", "plot_data", "plot_title", "plot_titles", "readouts_for", "resolve_own", "shown_elapsed", "shows_time", "slice_notes",
-    "slider_dims", "stacked_dims", "summarize", "validate", "value_label",
+    "COLORMAPS", "KIND_LABELS", "SCALES", "MAX_DEFAULT_PANELS", "MAX_TIME_ROWS", "TIME", "TWO_DIM_KINDS", "Dim", "PanelSpec", "PlotData", "Summary", "axis_title",
+    "STACK_MARK", "axis_dims", "axis_scale", "component_dim", "coords", "data_dir_parts", "data_key", "default_panels", "default_xy", "dim_name", "dims_for", "display_time",
+    "elapsed_text", "grid_axes", "index_axes_for", "is_time_series", "is_versus", "kinds_for", "legacy_panel", "log_spaced", "make_spec", "own_dims",
+    "panel_summary", "panel_title", "plot_data", "plot_title", "plot_titles", "readout_dims", "readouts_for", "resolve_own", "shown_elapsed", "shows_time", "slice_notes",
+    "scale_choices", "slider_dims", "stacked_dims", "summarize", "validate", "value_label",
 ]
 
 MAX_DEFAULT_PANELS = 6
@@ -137,14 +137,19 @@ class PanelSpec:
     of ``y``, coloured along ``y``) or a ``heatmap`` (against ``x`` and ``y``).
 
     ``x`` and ``y`` are dimension ids: ``axis:<controller>`` (a sweep axis), ``dim:<name>`` (a dimension inside the
-    readout, e.g. ``dim:freq``; ``dim:#<position>`` when it has no name) or ``time`` (a monitor's samples).
+    readout, e.g. ``dim:freq``; ``dim:#<position>`` when it has no name) or ``time`` (a monitor's samples). In a monitor a
+    line's x can also be another number read at the same time: ``readout:<name>``, ``readout:<name>:<component>``.
     ``component`` picks one label of the readout's ``"component"`` dimension. ``index_axes`` (``"x"``, ``"y"``) are
     drawn against the point number instead of the coordinates. Every other dimension gets a slider: ``slices`` pins
     one by its id; a sweep axis or time without a pin follows the latest point. ``window``: seconds of time shown
-    when time is on an axis (None: all). A heatmap's colours: ``colormap`` (one of :data:`COLORMAPS`; None: the
+    when time is on an axis or the plot is one readout against another (None: all). A heatmap's colours: ``colormap`` (one of :data:`COLORMAPS`; None: the
     theme's own scale), ``reverse`` it, ``centre`` the range on zero (symmetric, zero at the middle colour); a
     multiline's ``colormap`` and ``reverse`` colour its lines. ``waterfall``: a multiline's lines are drawn apart, each
-    ``spacing`` (in the readout's unit; None: chosen from the data) above the one before."""
+    ``spacing`` (in the readout's unit; None: chosen from the data) above the one before.
+
+    ``scales``: ``"linear"`` or ``"log"`` for the drawn axes ``"x"`` and ``"y"`` (the values of a line and a multiline are
+    on y) and a heatmap's colours (``"z"``). What is not in it is automatic: log for coordinates that are evenly
+    spaced in log (:func:`log_spaced`), linear for measured values (see :func:`axis_scale`)."""
 
     id: str
     kind: str
@@ -161,7 +166,10 @@ class PanelSpec:
     centre: bool = False
     waterfall: bool = False
     spacing: float | None = None
+    scales: dict = field(default_factory=dict)
 
+
+SCALES = ("linear", "log")
 
 COLORMAPS = {                    # name (plotly's) -> kind, for the form; None in a panel is the theme's own scale
     "Viridis": "sequential", "Cividis": "sequential", "Inferno": "sequential", "Magma": "sequential",
@@ -171,9 +179,10 @@ COLORMAPS = {                    # name (plotly's) -> kind, for the form; None i
 
 @dataclass(frozen=True)
 class Dim:
-    """A dimension a plot can put on an axis or a slider. ``source``: axis | trailing | time | stack; ``position``: the
+    """A dimension a plot can put on an axis or a slider. ``source``: axis | trailing | time | stack | readout; ``position``: the
     sweep dimension (axis) or the place among the readout's trailing dimensions (trailing). A stacked dimension joins
-    two sweep axes (``parts``: outer, inner) into one of ``len(outer) * len(inner)`` points; it only goes on an axis."""
+    two sweep axes (``parts``: outer, inner) into one of ``len(outer) * len(inner)`` points; it only goes on an axis. A readout on x
+    (``pick``: its name and component) has one value per sample, so it moves with time."""
 
     id: str
     name: str
@@ -183,6 +192,7 @@ class Dim:
     source: str
     position: int
     parts: tuple = ()
+    pick: tuple = ()
 
     @property
     def label(self) -> str:
@@ -193,12 +203,14 @@ class Dim:
         """The groups it covers; dimensions of one group move together (controllers swept on one axis)."""
         if self.parts:
             return frozenset().union(*(p.groups for p in self.parts))
+        if self.pick:
+            return frozenset({("time", 0)})
         return frozenset({(self.source, self.position)})
 
     @property
     def can_index(self) -> bool:
-        """Whether its index toggle applies (not time, and a stacked axis is an index already)."""
-        return self.source not in ("time", "stack")
+        """Whether its index toggle applies (not time or a readout, and a stacked axis is an index already)."""
+        return self.source not in ("time", "stack", "readout")
 
     @property
     def can_follow(self) -> bool:
@@ -218,6 +230,8 @@ def dim_name(dim_id: str | None) -> str:
     if dim_id is None:
         return ""
     kind, _, name = dim_id.partition(":")
+    if kind == "readout":
+        return " · ".join(name.split(":", 1))
     return STACK_MARK.join(name.split(",")) if kind == "stack" else (name or kind)
 
 
@@ -283,6 +297,36 @@ def dims_for(run: LiveRun, info) -> list[Dim]:
     return lead + own_dims(info) + stacked_dims(run)
 
 
+def readout_dims(run: LiveRun, info, component: str | None) -> list[Dim]:
+    """What a line of this number (its ``component``) can be drawn against in a monitor besides time: every other number
+    read with it, each component on its own. Readouts with dimensions of their own (traces, images) are not offered."""
+    if run.kind != "monitor" or info is None or own_dims(info):
+        return []
+    dims = []
+    for other in run.readouts.values():
+        if own_dims(other):
+            continue
+        comp = component_dim(other)
+        for i, label in enumerate(comp[1] if comp is not None else [None]):
+            if (other.name, label) == (info.name, component):
+                continue
+            unit = comp[2][i] if comp is not None and comp[2] else other.unit
+            name = other.name if label is None else f"{other.name} · {label}"
+            ident = f"readout:{other.name}" + ("" if label is None else f":{label}")
+            dims.append(Dim(ident, name, unit if isinstance(unit, str) else None, None, int(run.time.size), "readout", 0,
+                            pick=(other.name, label)))
+    return dims
+
+
+def axis_dims(run: LiveRun, info, kind: str, component: str | None = None) -> list[Dim]:
+    """What can go on the axes of a plot of this type: :func:`dims_for`, and for a line the monitor's other readouts;
+    a multiline draws one line per value, never along a stacked axis."""
+    dims = dims_for(run, info)
+    if kind == "multiline":
+        return [d for d in dims if d.source != "stack"]
+    return dims + readout_dims(run, info, component) if kind == "line" else dims
+
+
 def _groups(run: LiveRun, info) -> int:
     return len(frozenset().union(*(d.groups for d in dims_for(run, info))))
 
@@ -325,6 +369,11 @@ def is_time_series(panel: PanelSpec) -> bool:
     return panel.kind == "line" and panel.x == TIME
 
 
+def is_versus(panel: PanelSpec) -> bool:
+    """A line of one readout against another (a monitor)."""
+    return (panel.x or "").startswith("readout:")
+
+
 def validate(run: LiveRun, panel: PanelSpec) -> str | None:
     """Why this panel cannot show this run, or None if it can."""
     if panel.kind not in KIND_LABELS:
@@ -341,6 +390,8 @@ def validate(run: LiveRun, panel: PanelSpec) -> str | None:
         if panel.component not in comp[1]:
             return f"component {panel.component!r} is not in {panel.readout!r} ({', '.join(comp[1])})"
     dims = {d.id: d for d in dims_for(run, info)}
+    if is_versus(panel):
+        dims.update({d.id: d for d in axis_dims(run, info, panel.kind, panel.component)})
     if panel.x is None:
         return "choose an x axis"
     for dim_id in (panel.x, panel.y):
@@ -363,11 +414,11 @@ def validate(run: LiveRun, panel: PanelSpec) -> str | None:
         if name not in index_axes_for(panel.kind):
             return f"a {KIND_LABELS[panel.kind].lower()} plot has no {name} axis to show as an index"
         dim = dims[panel.x if name == "x" else panel.y]
-        if dim.source == "time":
-            return "time cannot be shown as an index"
+        if dim.source in ("time", "readout"):
+            return "time cannot be shown as an index" if dim.source == "time" else "a readout cannot be shown as an index"
         if dim.source == "stack":
             return "a stacked axis is always an index"
-    if panel.window is not None and (not shows_time(panel) or not panel.window > 0):
+    if panel.window is not None and (not (shows_time(panel) or is_versus(panel)) or not panel.window > 0):
         return "a window (positive seconds) only applies when time is on an axis"
     if panel.colormap is not None and panel.colormap not in COLORMAPS:
         return f"unknown colour map {panel.colormap!r} (choose one of {', '.join(COLORMAPS)})"
@@ -377,6 +428,19 @@ def validate(run: LiveRun, panel: PanelSpec) -> str | None:
         return "centre on 0 only applies to heatmaps"
     if panel.kind != "multiline" and (panel.waterfall or panel.spacing is not None):
         return "a waterfall only applies to multi-line plots"
+    drawn = {"x": dims[panel.x], "y": dims.get(panel.y) if panel.kind == "heatmap" else None, "z": None}
+    for name, scale in panel.scales.items():
+        if name not in drawn or scale not in SCALES:
+            return f"unknown scale {scale!r} for {name!r} (choose linear or log for x, y or z)"
+        dim = drawn[name]
+        if scale == "log" and (name in panel.index_axes or (dim is not None and dim.source in ("time", "stack"))):
+            return "a log scale is for coordinates and measured values (not time, an index or a stacked axis)"
+        if name == "z" and panel.kind != "heatmap":
+            return "a colour scale only applies to heatmaps"
+    if panel.waterfall and panel.scales.get("y") == "log":
+        return "a waterfall's lines are drawn apart by a fixed step, which a log scale cannot show"
+    if panel.centre and panel.scales.get("z") == "log":
+        return "a log colour scale has no zero to centre on"
     if panel.spacing is not None and (not panel.waterfall or not panel.spacing > 0 or not math.isfinite(panel.spacing)):
         return "a waterfall's spacing is a positive number"
     return None
@@ -387,7 +451,7 @@ def slider_dims(run: LiveRun, panel: PanelSpec) -> list[Dim]:
     info = run.readouts.get(panel.readout)
     if info is None:
         return []
-    shown = frozenset().union(*(d.groups for d in dims_for(run, info) if d.id in (panel.x, panel.y)))
+    shown = frozenset().union(*(d.groups for d in axis_dims(run, info, panel.kind, panel.component) if d.id in (panel.x, panel.y)))
     pool = ([_time_dim(run)] if run.kind == "monitor" else [_axis_dim(a) for a in grid_axes(run)]) + own_dims(info)
     return [d for d in pool if not d.groups & shown]
 
@@ -432,6 +496,58 @@ def coords(dim: Dim, as_index: bool, times=None):
     return list(dim.values) if isinstance(dim.values, list) else np.asarray(dim.values)
 
 
+def log_spaced(values) -> bool:
+    """Whether coordinates are evenly spaced in log, like ``np.geomspace(1, 1e6, 50)`` or 1, 2, 5, 10, 20, 50: all
+    positive, at least four different ones over at least a factor of five, and on a straight line in log (much
+    straighter than as they are). Their order and repeats do not matter (falling, there and back)."""
+    if values is None or isinstance(values, list):
+        return False
+    v = np.asarray(values)
+    if v.ndim != 1 or v.size < 4 or v.dtype.kind not in "fiu":
+        return False
+    v = v.astype(np.float64)
+    if not (np.isfinite(v).all() and v.min() > 0 and v.max() >= 5 * v.min()):
+        return False
+    v = np.sort(v)
+    v = v[np.r_[True, np.diff(v) > 1e-6 * v[1:]]]                # rounding makes "the same" value slightly different
+    if v.size < 4:
+        return False
+
+    def bend(u):                                                 # the largest distance from the line between the ends
+        return float(np.abs(u - np.linspace(u[0], u[-1], u.size)).max() / (u[-1] - u[0]))
+
+    in_log = bend(np.log(v))
+    return in_log < 0.1 and in_log < bend(v) / 2
+
+
+def scale_choices(panel_kind: str, axis: str, dim: Dim | None, as_index: bool = False) -> tuple[str, ...]:
+    """The scales an axis of a plot can have: ``auto``, ``linear`` and ``log`` for coordinates, ``linear`` and ``log`` for
+    measured values (``dim`` None: the values of a line, a multiline or, on ``"z"``, a heatmap's colours); none for
+    time, an index, a stacked axis and labels, which are always linear."""
+    if axis == "z":
+        return SCALES if panel_kind == "heatmap" else ()
+    if dim is None or dim.source == "readout":
+        return SCALES
+    if as_index or dim.source in ("time", "stack") or dim.values is None or isinstance(dim.values, list) \
+            or len(dim.values) != dim.size:
+        return ()
+    return ("auto", *SCALES)
+
+
+def axis_scale(panel: PanelSpec, axis: str, dim: Dim | None = None) -> str:
+    """``"linear"`` or ``"log"``: the panel's choice, else automatic. Coordinates without a positive value are linear
+    whatever was chosen (a layout is used again for runs with other values)."""
+    choices = scale_choices(panel.kind, axis, dim, axis in panel.index_axes)
+    if not choices:
+        return "linear"
+    chosen = panel.scales.get(axis)
+    if "auto" not in choices:
+        return chosen or "linear"
+    if chosen == "log":
+        return "log" if (np.asarray(dim.values, dtype=np.float64) > 0).any() else "linear"
+    return chosen or ("log" if log_spaced(dim.values) else "linear")
+
+
 def axis_title(dim: Dim, as_index: bool) -> str:
     return f"{dim.name} index" if as_index and dim.values is not None else dim.label
 
@@ -444,14 +560,14 @@ def plot_data(run: LiveRun, panel: PanelSpec, dtype=np.float64) -> PlotData:
         data = run.data(panel.readout)
         monitor = run.kind == "monitor"
         times = np.array(run.time, dtype=np.float64) if monitor else None
-        dims = {d.id: d for d in dims_for(run, info)}
+        dims = {d.id: d for d in axis_dims(run, info, panel.kind, panel.component)}
         notes = slice_notes(run, panel)
         lead = 1 if monitor else len(run.shape)
 
         def array_axes(dim: Dim) -> list[int]:
             if dim.parts:
                 return [a for part in dim.parts for a in array_axes(part)]
-            return [dim.position if dim.source == "axis" else 0 if dim.source == "time" else lead + dim.position]
+            return [dim.position if dim.source == "axis" else 0 if dim.source in ("time", "readout") else lead + dim.position]
 
         index = [slice(None)] * data.ndim
         for dim, i, _ in notes:
@@ -461,12 +577,19 @@ def plot_data(run: LiveRun, panel: PanelSpec, dtype=np.float64) -> PlotData:
         x, y = dims[panel.x], dims.get(panel.y)
         empty = monitor and not len(data) and any(d.source == "time" for d, _, _ in notes)
         values = None if empty else np.array(data[tuple(index)], dtype=dtype)
+        x_coords = coords(x, "x" in panel.index_axes, times)
+        if x.pick:                                           # read under the same lock: the same samples
+            name, label = x.pick
+            other = run.data(name)
+            if label is not None:
+                other = other[:, component_dim(run.readouts[name])[1].index(label)]
+            x_coords = np.array(other, dtype=np.float64).reshape(-1)
     if values is not None:
         kept = [a for a in range(len(index)) if isinstance(index[a], slice)]      # the axes left, in array order
         order = (array_axes(y) if y is not None else []) + array_axes(x)          # rows (y) first, then x
         values = values.transpose([kept.index(a) for a in order])
         values = values.reshape((y.size, x.size) if y is not None else (x.size,))   # joins a stacked axis
-    return PlotData(values, x, y, coords(x, "x" in panel.index_axes, times),
+    return PlotData(values, x, y, x_coords,
                     None if y is None else coords(y, "y" in panel.index_axes, times), notes, times)
 
 
@@ -508,8 +631,11 @@ def plot_title(run: LiveRun | None, panel: PanelSpec) -> tuple[str, str]:
     if panel.x is not None and panel.x.startswith("stack:"):
         outer, _, inner = panel.x.partition(":")[2].partition(",")
         return f"{inner} sweeps", f"{what} vs {inner}, one trace per {outer}, colored by {outer}"
+    last = f" · last {_window_text(panel.window)}" if panel.window else ""
     if panel.x == TIME:
-        return f"{_capital(what)} vs time", what + (f" · last {_window_text(panel.window)}" if panel.window else "")
+        return f"{_capital(what)} vs time", what + last
+    if is_versus(panel):
+        return f"{_capital(what)} vs {x}", f"{what} vs {x}, colored by time{last}"
     cut = run is not None and panel.readout in run.readouts and any(
         d.source in ("axis", "time") for d in slider_dims(run, panel))
     return ("Line cut" if cut else f"{_capital(what)} vs {x}"), f"{what} vs {x}"
@@ -559,12 +685,15 @@ def panel_summary(panel: PanelSpec) -> str:
     if panel.colormap or panel.reverse or panel.centre:
         parts.append(" ".join(filter(None, [panel.colormap or "theme", "reversed" if panel.reverse else "",
                                             "centred" if panel.centre else ""])))
+    logs = [name for name in ("x", "y", "z") if panel.scales.get(name) == "log"]
+    if logs:
+        parts.append("log " + ", ".join("colours" if name == "z" else name for name in logs))
     return " · ".join(parts)
 
 
 def make_spec(
     run: LiveRun, kind: str, readout: str, x=None, y=None, *, component=None, index_axes=(), window=None,
-    colormap=None, reverse=False, centre=False, waterfall=False, spacing=None, slices=None, id: str | None = None,
+    colormap=None, reverse=False, centre=False, waterfall=False, spacing=None, scales=None, slices=None, id: str | None = None,
     existing_ids=(),
 ) -> PanelSpec:
     """A valid panel for the builder's fields; raises ``ValueError`` with the reason if it cannot be one."""
@@ -573,7 +702,7 @@ def make_spec(
         id = f"p{max(numbers, default=0) + 1}"
     panel = PanelSpec(id, kind, "", readout, x, y, component or None, tuple(sorted(set(index_axes))),
                       {}, None if window is None else float(window), colormap or None, bool(reverse), bool(centre),
-                      bool(waterfall), None if spacing is None else float(spacing))
+                      bool(waterfall), None if spacing is None else float(spacing), dict(scales or {}))
     problem = validate(run, panel)
     if problem:
         raise ValueError(problem)

@@ -9,8 +9,8 @@ import threading
 import numpy as np
 import pytest
 
-from orchid.endpoint.protocol import Message, decode, encode, encode_message
-from orchid.endpoint.state import AxisInfo, Cursor, LiveRun, ReadoutInfo, StateError, TrailingDim
+from orchid.live.protocol import Message, decode, encode, encode_message
+from orchid.live.state import AxisInfo, Cursor, LiveRun, ReadoutInfo, StateError, TrailingDim
 
 FREQ = np.linspace(4e9, 8e9, 5)
 

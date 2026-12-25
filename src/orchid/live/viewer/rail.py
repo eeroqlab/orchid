@@ -11,7 +11,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..endpoint.state import LiveRun
+from ..state import LiveRun
+from .model import log_spaced
 
 __all__ = [
     "Progress", "Reading", "activity_text", "run_summary", "scan_direction", "format_duration", "format_reading", "format_value", "position_rows", "progress", "readout_rows",
@@ -146,7 +147,15 @@ def format_reading(value, unit=None, ranges: dict | None = None, key=None) -> Re
 def _axis_reading(axis, index: int) -> Reading:
     """A sweep axis's value at ``index``, formatted for the whole axis at once (it is known before the run): the
     largest value picks the unit, and the decimals are the fewest that show every value of the axis exactly (at most
-    6), so every value has the same width and unit."""
+    6), so every value has the same width and unit. An axis evenly spaced in log spans decades, where one unit would
+    show its small values as 0.001000 MHz or as zero: there each value picks its own unit, with four significant digits
+    (1.000 kHz … 10.00 MHz) in the same width."""
+    total = len(axis.values)
+    count = str(index + 1).rjust(len(str(total)), FIGURE_SPACE) + f"/{total}"
+    if log_spaced(axis.values):
+        texts = [format_reading(v, axis.unit) for v in (axis.values[index], np.min(axis.values), np.max(axis.values))]
+        width = max(5, *(len(t.number.strip()) for t in texts))             # 5: "1.000", as every value in between
+        return Reading(texts[0].number.strip().rjust(width, FIGURE_SPACE), texts[0].unit, count)
     factor, base, prefixed = _split_unit(axis.unit)
     values = np.asarray(axis.values, dtype=float) * factor
     finite = values[np.isfinite(values)]
@@ -162,9 +171,7 @@ def _axis_reading(axis, index: int) -> Reading:
     digits = f"{abs(value) / scale:.{decimals}f}"
     signed = bool((finite < 0).any())
     sign = (MINUS if value < 0 and float(digits) != 0 else " ") if signed else ""
-    total = len(axis.values)
-    return Reading((sign + digits).rjust(width + signed, FIGURE_SPACE), prefix + base,
-                   str(index + 1).rjust(len(str(total)), FIGURE_SPACE) + f"/{total}")
+    return Reading((sign + digits).rjust(width + signed, FIGURE_SPACE), prefix + base, count)
 
 
 # ── progress ──────────────────────────────────────────────────────────

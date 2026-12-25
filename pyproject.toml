@@ -42,13 +42,14 @@ data = [
 ]
 
 [project.scripts]
-orchid-viewer = "orchid.viewer.cli:main"
+orchid-viewer = "orchid.live.viewer.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-orchid = ["assets/*.css", "assets/*.js", "assets/fonts/*"]
+orchid = ["assets/*.css", "assets/fonts/*"]
+"orchid.live.viewer" = ["assets/*.css", "assets/*.js"]
 
 [tool.setuptools_scm]
 version_file = "src/orchid/_version.py"

@@ -7,12 +7,12 @@ import numpy as np
 import plotly.colors
 import pytest
 
-from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo
-from orchid.themes import THEMES
-from orchid.viewer import builder
-from orchid.viewer.figures import figure_for
-from orchid.viewer.layout import Layout, LayoutStore
-from orchid.viewer.model import COLORMAPS, PanelSpec, make_spec, panel_summary, validate
+from orchid.live.state import AxisInfo, LiveRun, ReadoutInfo
+from orchid.live.viewer.themes import THEMES
+from orchid.live.viewer import builder
+from orchid.live.viewer.figures import figure_for
+from orchid.live.viewer.layout import Layout, LayoutStore
+from orchid.live.viewer.model import COLORMAPS, PanelSpec, make_spec, panel_summary, validate
 
 THEME = THEMES["orchid"]
 S = ReadoutInfo("s", "scalar", unit="A")
@@ -133,7 +133,7 @@ class TestForm:
         assert (draft["colormap"], draft["reverse"], draft["centre"]) == ("Cividis", True, False)
 
     def test_the_form_renders_the_dropdown_and_both_toggles(self):
-        from orchid.viewer.app import _builder_children
+        from orchid.live.viewer.app import _builder_children
         run = scan()
         text = json.dumps(_builder_children(run, builder.new_draft(run, "heatmap")), default=lambda o: o.to_plotly_json())
         assert '"name": "colormap"' in text and '"name": "reverse"' in text and '"name": "centre"' in text
@@ -159,7 +159,7 @@ class TestLayouts:
         assert store.load("scan").panels == []
 
     def test_the_state_adds_and_edits_colours(self, tmp_path):
-        from orchid.viewer.state import ViewerState
+        from orchid.live.viewer.state import ViewerState
 
         class Client:
             run = scan()

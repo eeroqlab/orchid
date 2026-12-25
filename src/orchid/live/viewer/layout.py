@@ -13,9 +13,9 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..endpoint.server import orchid_home
+from ..server import orchid_home
 from .arrangements import DEFAULT, LAYOUTS
-from .model import COLORMAPS, PanelSpec, legacy_panel
+from .model import COLORMAPS, SCALES, PanelSpec, legacy_panel
 
 __all__ = ["Layout", "LayoutStore"]
 
@@ -34,7 +34,7 @@ def _panel_to_dict(panel: PanelSpec) -> dict:
     return {"id": panel.id, "kind": panel.kind, "readout": panel.readout, "component": panel.component, "x": panel.x,
             "y": panel.y, "index_axes": list(panel.index_axes), "slices": dict(panel.slices), "window": panel.window,
             "colormap": panel.colormap, "reverse": panel.reverse, "centre": panel.centre, "waterfall": panel.waterfall,
-            "spacing": panel.spacing}
+            "spacing": panel.spacing, "scales": dict(panel.scales)}
 
 
 def _is_int(value) -> bool:
@@ -74,9 +74,11 @@ def _panel_from_dict(entry) -> PanelSpec | None:
     waterfall, spacing = entry.get("waterfall", False), entry.get("spacing")
     if not isinstance(waterfall, bool) or (spacing is not None and (isinstance(spacing, bool) or not isinstance(spacing, (int, float)))):
         return None
+    scales = entry.get("scales")                              # not in files from before the log scales: automatic
+    scales = {k: v for k, v in scales.items() if k in ("x", "y", "z") and v in SCALES} if isinstance(scales, dict) else {}
     return PanelSpec(ident, kind, "", readout, x, y, component, tuple(index_axes), dict(slices),
                      None if window is None else float(window), colormap if colormap in COLORMAPS else None,
-                     reverse, centre, waterfall, None if spacing is None else float(spacing))
+                     reverse, centre, waterfall, None if spacing is None else float(spacing), scales)
 
 
 class LayoutStore:

@@ -3,7 +3,7 @@ and go. One ``ViewerState`` per viewer process, shared by every open browser tab
 
 Panels belong to a procedure name (a *view*), as layouts are saved: when a new run appears, its name picks the
 saved layout (panels that do not fit are left out, with a note); with none saved, the default panels are used. An
-earlier run the client still holds (see :meth:`~orchid.endpoint.client.LiveClient.keep`) shows the view of its
+earlier run the client still holds (see :meth:`~orchid.live.client.LiveClient.keep`) shows the view of its
 name: the same panels as the live run when the names match. Every edit is saved at once. Methods that read or edit
 panels take ``run`` (default: the live run). Two version counters let a page tell what changed:
 ``structure_version`` for anything that needs the panels rebuilt (run, add, edit, remove), ``version`` for
@@ -177,12 +177,12 @@ class ViewerState:
             self.error = self.store.save(name, Layout(list(view.panels), list(view.hidden), view.arrangement, view.spark))
 
     def add(self, kind: str, readout: str, x=None, y=None, *, component=None, index_axes=(), window=None,
-            colormap=None, reverse=False, centre=False, waterfall=False, spacing=None, run=None) -> PanelSpec:
+            colormap=None, reverse=False, centre=False, waterfall=False, spacing=None, scales=None, run=None) -> PanelSpec:
         with self.lock:
             run = self._run(run)
             view = self._view(run)
             panel = make_spec(run, kind, readout, x, y, component=component, index_axes=index_axes, window=window,
-                              colormap=colormap, reverse=reverse, centre=centre, waterfall=waterfall, spacing=spacing,
+                              colormap=colormap, reverse=reverse, centre=centre, waterfall=waterfall, spacing=spacing, scales=scales,
                               existing_ids=[p.id for p in view.panels])
             view.panels.append(panel)
             self._bump(structure=True)
@@ -190,14 +190,14 @@ class ViewerState:
             return panel
 
     def update(self, panel_id: str, kind: str, readout: str, x=None, y=None, *, component=None, index_axes=(),
-               window=None, colormap=None, reverse=False, centre=False, waterfall=False, spacing=None, run=None) -> PanelSpec:
+               window=None, colormap=None, reverse=False, centre=False, waterfall=False, spacing=None, scales=None, run=None) -> PanelSpec:
         """Change a panel in place (same id and position); pins on axes that are still free are kept."""
         with self.lock:
             run = self._run(run)
             view = self._view(run)
             index, old = self._find(view, panel_id)
             panel = make_spec(run, kind, readout, x, y, component=component, index_axes=index_axes, window=window,
-                              colormap=colormap, reverse=reverse, centre=centre, waterfall=waterfall, spacing=spacing,
+                              colormap=colormap, reverse=reverse, centre=centre, waterfall=waterfall, spacing=spacing, scales=scales,
                               slices=old.slices, id=panel_id)
             view.panels[index] = panel
             self._bump(structure=True)

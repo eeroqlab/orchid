@@ -21,6 +21,7 @@ orchid-viewer                                         # in another terminal
 |----------|-----------------|
 | `line`, `spectra` | line plots; add a heatmap of the spectrum (`freq` × `Vgt`) |
 | `heatmap` | a snake scan filling row by row |
+| `logscan` | a 2D scan of power and frequency in decades (`np.geomspace`): both axes are log by themselves; in **Edit…**, *Log* under **Colours** shows the values over five decades |
 | `cube` | a 3D scan: sliders, *latest*, and the layout coming back on the next run |
 | `parametric` | two controllers moving together on one axis |
 | `images` | an image with components (VNA `mag`/`phase`) as a line against `freq` and a lock-in's `X`/`Y` as lines against `Vgt`; pick another *Component*, or tick *index*, in **Edit** |
@@ -29,6 +30,7 @@ orchid-viewer                                         # in another terminal
 | `camera` | a 2-D frame per point as a heatmap of its `x` and `y`, with sliders |
 | `layers` | an image's `mag` component plotted directly and through a virtual readout, and its minimum as a line (virtual readouts are for derived values) |
 | `monitor`, `events` | lines against time and the latest trace (add a heatmap of `freq` × `time`); the event strip, the Events tab, selecting and comparing |
+| `loop` | a monitor of a lock-in: in **Edit…** of *Lockin · Y vs time*, set **X axis** to `lockin · X` to see the loop, coloured by time |
 | `long` | progress and time left; **Stop**, or `--stop-after 5` |
 | `error` | a run that fails part-way and keeps its data |
 | `big` | 150 × 150 points as fast as possible |

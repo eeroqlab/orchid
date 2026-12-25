@@ -2,7 +2,7 @@
 
 The runner tells a bench's ``Publisher`` about every run (``setup``, ``begin``, ``update_point``,
 ``update_sweep``, ``update_plane``, ``update_monitor``, ``notify_event``, ``end(status)``), and it
-keeps the current run in a :class:`~orchid.endpoint.state.LiveRun`.
+keeps the current run in a :class:`~orchid.live.state.LiveRun`.
 
 Viewers use :meth:`Publisher.subscribe`: each subscription has its own cursor, so a viewer that
 joins mid-run is brought up to date and a slow one never holds the others back. The server
@@ -16,49 +16,23 @@ from __future__ import annotations
 
 import threading
 import time
-import uuid
 import warnings
 from collections.abc import Callable
 
-import numpy as np
-
-from ..procedure import MonitorProcedure, MultiSweep
 from .protocol import Message
-from .state import AxisInfo, Cursor, LiveRun, ReadoutInfo, TrailingDim
+from .state import Cursor, LiveRun
 
-__all__ = ["Publisher", "Subscription", "live_run_from_procedure"]
-
-
-def live_run_from_procedure(proc) -> LiveRun:
-    """Describe the run a procedure is about to perform."""
-    readouts = []
-    for name in proc.readouts:
-        rd = proc.bench.readouts[name]
-        dims = tuple(
-            TrailingDim(d.name, d.unit, d.data_units, d.values) for d in (rd.schema_trailing_dims(warn=False) or [])
-        )
-        readouts.append(ReadoutInfo(name, rd.kind.value, tuple(rd.shape or ()), rd.unit, dims))
-    common = dict(run_id=uuid.uuid4().hex[:12], name=proc.name, tags=list(proc.tags), readouts=readouts)
-    if isinstance(proc, MonitorProcedure):
-        return LiveRun(kind="monitor", estimated_duration=proc.duration, **common)
-
-    axes, in_use = [], []
-    for dim, sweep in enumerate(proc.sweeps):
-        if isinstance(sweep, MultiSweep):
-            axes += [AxisInfo(c.name, dim, c.unit, v) for c, v in zip(sweep.controllers, sweep.all_values)]
-            in_use += [c.name for c in sweep.controllers]
-        else:
-            axes.append(AxisInfo(sweep.controller.name, dim, sweep.controller.unit, sweep.values))
-            in_use.append(sweep.controller.name)
-    points = int(np.prod([s.length for s in proc.sweeps])) if proc.sweeps else 0
-    return LiveRun(
-        kind="sweep", axes=axes, write_mode=str(proc.write_mode), snake=proc.snake, controllers_in_use=in_use,
-        estimated_duration=round(points * (proc.settle_time + proc.readout_time), 2), **common,
-    )
+__all__ = ["Publisher", "Subscription"]
 
 
 class Publisher:
-    """Holds the current run of a bench and hands updates to any number of subscriptions."""
+    """Holds the current run of a bench and hands updates to any number of subscriptions.
+
+    It does not know what a run is made from: a subclass says so in :meth:`describe` (orchid's is
+    :class:`~orchid.bench_publisher.BenchPublisher`).
+    """
+
+    app_version = ""             # the version of the program that runs the experiment, for the viewers' greeting
 
     def __init__(self):
         self.lock = threading.RLock()
@@ -71,15 +45,18 @@ class Publisher:
         self._units: dict[str, str] = {}          # controller name -> unit, for the events of the run
         self._stop_callback: Callable[[], None] | None = None
 
+    def describe(self, proc) -> tuple[LiveRun, dict[str, str]]:
+        """The run that ``proc`` is about to perform, and the unit of each controller (for the run's events)."""
+        raise NotImplementedError
+
     # ── what the runner calls ─────────────────────────────────────────
 
     def setup(self, proc) -> None:
         self.error = None
         self._pending = None
-        self._units = {name: controller.unit for name, controller in proc.bench.controllers.items()
-                       if isinstance(getattr(controller, "unit", None), str)}
+        self._units = {}
         try:
-            self._pending = live_run_from_procedure(proc)
+            self._pending, self._units = self.describe(proc)
         except Exception as exc:
             self._fail("could not describe the run", exc)
 
@@ -135,8 +112,7 @@ class Publisher:
         return "idle" if run is None else run.state
 
     def hello_info(self) -> dict:
-        from .. import __version__
-        return {"orchid_version": __version__, "run_state": self.state}
+        return {"orchid_version": self.app_version, "run_state": self.state}
 
     def request_stop(self) -> bool:
         """Ask the running experiment to stop; False if there is nothing to stop."""

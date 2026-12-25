@@ -79,14 +79,14 @@ def test_the_runnable_snippets_run(tmp_path, monkeypatch):
 # ── the command and its options ───────────────────────────────────────
 
 def parser():
-    from orchid.viewer.cli import build_parser
+    from orchid.live.viewer.cli import build_parser
     return build_parser()
 
 
 def test_every_option_the_docs_show_exists_and_every_option_is_documented():
     options = {o for action in parser()._actions for o in action.option_strings if o.startswith("--")}
     text = section("Step 7: Following a Run in the Live Viewer") + section("Live Viewer (orchid-viewer)")
-    commands = re.findall(r"^(?:orchid-viewer|python -m orchid\.viewer)\b.*$", text, re.M)      # command lines in code blocks
+    commands = re.findall(r"^(?:orchid-viewer|python -m orchid\.live\.viewer)\b.*$", text, re.M)      # command lines in code blocks
     documented = set(re.findall(r"--[a-z][a-z-]*", "\n".join(commands))) | set(re.findall(r"^\| `(--[a-z-]+)`", text, re.M))
     assert documented - {"--help"} <= options, documented - options
     assert options - {"--help"} <= documented, options - documented
@@ -96,8 +96,8 @@ BOTH = ("Step 7: Following a Run in the Live Viewer", "Live Viewer (orchid-viewe
 
 
 def test_the_documented_defaults_are_the_real_ones():
-    from orchid.endpoint.server import DEFAULT_PORT
-    from orchid.viewer.cli import DEFAULT_WEB_PORT
+    from orchid.live.server import DEFAULT_PORT
+    from orchid.live.viewer.cli import DEFAULT_WEB_PORT
     assert DEFAULT_PORT == 8765
     for title in BOTH:
         text = section(title)
@@ -107,7 +107,7 @@ def test_the_documented_defaults_are_the_real_ones():
 
 
 def test_every_theme_is_listed_in_the_docs():
-    from orchid.themes import THEMES
+    from orchid.live.viewer.themes import THEMES
     choices = [a for a in parser()._actions if a.dest == "theme"][0].choices
     assert list(choices) == list(THEMES)
     for title in BOTH:
@@ -116,7 +116,7 @@ def test_every_theme_is_listed_in_the_docs():
 
 
 def test_the_environment_variables_do_what_the_docs_say(tmp_path, monkeypatch):
-    from orchid.endpoint.server import default_port, orchid_home, token_path
+    from orchid.live.server import default_port, orchid_home, token_path
     text = section("Live Viewer (orchid-viewer)")
     assert "ORCHID_PORT" in text and "ORCHID_HOME" in text
     monkeypatch.setenv("ORCHID_PORT", "9123")

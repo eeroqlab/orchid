@@ -6,11 +6,11 @@ import base64
 import numpy as np
 import pytest
 
-from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
-from orchid.themes import THEMES
-from orchid.viewer.events import DARK_PALETTE, EventsView
-from orchid.viewer.figures import figure_and_note
-from orchid.viewer.model import TIME, PanelSpec
+from orchid.live.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
+from orchid.live.viewer.themes import THEMES
+from orchid.live.viewer.events import DARK_PALETTE, EventsView
+from orchid.live.viewer.figures import figure_and_note
+from orchid.live.viewer.model import TIME, PanelSpec
 
 THEME = THEMES["orchid"]
 Z = AxisInfo("z", 0, "T", np.array([10.0, 20.0, 30.0]))

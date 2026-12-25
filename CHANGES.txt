@@ -1256,3 +1256,29 @@ Layouts saved before are translated when loaded.
     the guide. Guide: Step 7 is now the live viewer, with a table for old code; Data Browser in the contents.
     Removed: tests/test_plotting_scenarios.py, examples/demo_plot_scenarios.py, examples/demo_browse_history.ipynb;
     examples/demo_dummy.ipynb uses the live viewer. New: tests/test_old_plotters_removed.py.
+100. Everything the live viewer is made of is in one folder, src/orchid/live: the endpoint (was orchid.endpoint), the
+    viewer (was orchid.viewer, now orchid.live.viewer), its themes (was orchid.themes) and its styles and script (were
+    in orchid/assets). Nothing in it uses the rest of orchid, so it can become a package of its own later; describing a
+    procedure to the viewers moved out of it, to bench_publisher.py (BenchPublisher). The old import paths are gone:
+    LiveClient is orchid.live.client.LiveClient, and python -m orchid.viewer is python -m orchid.live.viewer. The
+    orchid-viewer command keeps its name but has to be installed again once: pip install -e . --no-deps.
+    The viewer and the control panel no longer load each other's styles. Both look as before; only behind the viewer's
+    page (while it loads, or scrolled past its edge) the control panel's near-black is now the viewer's own background.
+    New: tests/test_live_independent.py. docs/orchid.md, pyproject.toml.
+101. Live viewer: log scales, and one readout against another in a monitor. An axis whose values are evenly spaced in log
+    (np.geomspace, np.logspace, 1-2-5 steps; all positive, at least 4 values over a factor of 5) is drawn log by itself,
+    in plots of layouts saved before too; Auto / Linear / Log under each axis in the plot form overrules it. The
+    values of a line or a multi-line plot (Values) and a heatmap's colours (Colours) can be Linear or Log. What a log
+    scale cannot show (zero, negative) is left blank and counted in the plot's chip. In a monitor, the X axis of a line
+    also offers the other numbers and components (lock-in Y against X): points coloured by time, the newest marked,
+    with the same time window, at most about 5000 drawn. The choices are saved with the layout. examples: logscan and
+    loop in live_viewer_scenarios.py. New: tests/test_viewer_scales.py, tests/test_viewer_versus.py.
+    src/orchid/live/viewer: model, figures, builder, app, state, layout, assets/viewer.css. docs/orchid.md.
+102. Live viewer: the scales in the plot form are in a menu at the end of the field they belong to, instead of a row of
+    buttons under each (docs/design/briefs/live-plotter-form/scale-menu.md). The button shows the scale in use ("Log
+    auto", "Linear", "Index"); its menu has the scales and, for an axis, index, for a heatmap's colours, reverse and
+    centre on 0 (a dot on the button when one is on). The scale of a line's values is at the end of Readout; the Values
+    row is gone. Plot type is one joined switch. What the scales do and what is saved is unchanged. The strip above the
+    plots shows each value of a log sweep in its own unit (1.000 kHz ... 10.00 MHz, was 0.001000 MHz).
+    tests/test_viewer_care.py no longer saves a layout named scan into ~/.orchid/viewer.
+    src/orchid/live/viewer: builder, app, rail, assets/viewer.css, assets/viewer.js. docs/orchid.md, tests.

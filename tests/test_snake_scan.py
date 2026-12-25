@@ -12,7 +12,7 @@ import zarr
 from orchid import (
     Bench, ExperimentRunner, Procedure, Sweep, WriteMode,
 )
-from orchid.endpoint.publisher import Publisher
+from orchid.bench_publisher import BenchPublisher
 from orchid.vault import open_run
 
 MODES = [WriteMode.POINTWISE, WriteMode.SWEEPWISE, WriteMode.PLANEWISE, WriteMode.ALL]
@@ -86,7 +86,7 @@ def test_hooks_still_get_loop_counters(tmp_path):
 
 @pytest.mark.parametrize("mode", [*MODES, WriteMode.NONE])
 def test_live_data_is_aligned_with_coordinates(tmp_path, mode):
-    publisher = Publisher()
+    publisher = BenchPublisher()
     run(tmp_path, [Sweep("x", X3), Sweep("y", Y4)], publisher=publisher, write_mode=mode)
 
     np.testing.assert_array_equal(publisher.run.data("ry"), np.broadcast_to(Y4, (3, 4)))
@@ -95,7 +95,7 @@ def test_live_data_is_aligned_with_coordinates(tmp_path, mode):
 
 
 def test_live_data_keeps_a_whole_hysteresis_sweep(tmp_path):
-    publisher = Publisher()
+    publisher = BenchPublisher()
     run(tmp_path, [Sweep("x", X2), Sweep("y", Y4, reverse=True)], publisher=publisher, snake=False)
 
     there_and_back = np.concatenate([Y4, Y4[::-1]])

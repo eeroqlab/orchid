@@ -10,13 +10,13 @@ import weakref
 import numpy as np
 import pytest
 
-from orchid.endpoint.client import LiveClient
-from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo
-from orchid.themes import THEMES
-from orchid.viewer.app import _runs_list, _view_state, _viewed, create_app
-from orchid.viewer.figures import figure_for
-from orchid.viewer.layout import LayoutStore
-from orchid.viewer.state import ViewerState
+from orchid.live.client import LiveClient
+from orchid.live.state import AxisInfo, LiveRun, ReadoutInfo
+from orchid.live.viewer.themes import THEMES
+from orchid.live.viewer.app import _runs_list, _view_state, _viewed, create_app
+from orchid.live.viewer.figures import figure_for
+from orchid.live.viewer.layout import LayoutStore
+from orchid.live.viewer.state import ViewerState
 from test_viewer_app import call, figures_request, post, send
 
 S = ReadoutInfo("s", "scalar", unit="A")
@@ -295,7 +295,7 @@ def card(client, state, view=None):
 
 class TestRunsList:
     def names(self, client):
-        from orchid.viewer.app import _run_sections
+        from orchid.live.viewer.app import _run_sections
         return {section: [r.run_id for r in runs] for section, runs in _run_sections(client)}
 
     def test_live_then_kept_each_run_once_and_no_keep_button(self, tmp_path):
@@ -558,7 +558,7 @@ class TestKeepingFromThePage:
 
 
 def test_the_viewer_command_keeps_five_runs_by_default():
-    from orchid.viewer.cli import build_parser
+    from orchid.live.viewer.cli import build_parser
 
     assert build_parser().parse_args([]).keep_runs == 5
     assert build_parser().parse_args(["--keep-runs", "0"]).keep_runs == 0
