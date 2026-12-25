@@ -24,6 +24,7 @@ What to look at
     spectra      1D sweep with a trace readout            -> line + the trace against freq; add a heatmap freq x Vgt
     heatmap      2D snake scan (Coulomb diamonds)         -> heatmap fills row by row, direction alternating
     logscan      2D scan, power and frequency in decades  -> log axes by themselves; in Edit, set Colours to Log
+    hysteresis   field swept up and back at each temperature (reverse=True) -> both halves meet at the turn; Edit: Direction
     cube         3D scan, same name every run             -> sliders + "latest"; build plots, run again: layout is reused
     parametric   gate + back gate move together, B outer  -> 2 axes share one dimension (one slider, no clash)
     images       VNA image (mag/phase components) + lock-in -> mag against freq, X and Y against Vgt; "Edit": Component, index
@@ -68,7 +69,8 @@ class Sim:
     """The controllers and the readouts whose values depend on them. ``delay`` is the time one point takes."""
 
     def __init__(self, delay: float = 0.02):
-        self.v = {"Vgt": 0.0, "Vbg": 0.0, "B": 0.0, "Vsd": 0.0, "RF": False, "P": 1e-3, "f": 1e3}
+        self.v = {"Vgt": 0.0, "Vbg": 0.0, "B": 0.0, "Vsd": 0.0, "RF": False, "P": 1e-3, "f": 1e3, "T": 1.0}
+        self.magnet = -1.0             # the magnetisation of the hysteresis scenario's sample
         self.delay = delay
         self.speed = 1.0
         self.reads = 0
@@ -122,6 +124,16 @@ class Sim:
         time.sleep(self.delay)
         return float(np.sqrt(self.v["P"]) / (1 + (self.v["f"] / 1e5) ** 2) + abs(RNG.normal(0, 2e-6)))
 
+    def hall(self) -> float:
+        """The Hall signal (mV) of a magnet that switches at its coercive field, against the way B is swept, and
+        softens as T rises."""
+        time.sleep(self.delay)
+        b, t = self.v["B"], self.v["T"]
+        coercive, width = 0.7 * (1 - t / 12), 0.08 + 0.01 * t
+        up, down = np.tanh((b - coercive) / width), np.tanh((b + coercive) / width)      # the two branches of the loop
+        self.magnet = min(max(self.magnet, up), down)
+        return float((1 - t / 15) * self.magnet + 0.1 * b + RNG.normal(0, 0.015))
+
     def camera(self) -> np.ndarray:
         """A CAM_Y x CAM_X frame (counts): a spot that moves with Vgt and grows with B."""
         cx, cy, width = 20 * np.tanh(self.v["Vgt"]), 5 * np.sin(3 * self.v["Vgt"]), 6 + 6 * self.v["B"]
@@ -131,7 +143,7 @@ class Sim:
 
 def make_bench(root: Path, sim: Sim) -> Bench:
     bench = Bench(data_root=root)
-    units = {"Vgt": "V", "Vbg": "V", "B": "T", "Vsd": "mV", "P": "W", "f": "Hz"}
+    units = {"Vgt": "V", "Vbg": "V", "B": "T", "Vsd": "mV", "P": "W", "f": "Hz", "T": "K"}
     for name, unit in units.items():
         bench.add_controller(name, get_func=lambda n=name: sim.v[n], set_func=lambda value, n=name: sim.v.__setitem__(n, value), unit=unit)
     bench.add_controller("RF", get_func=lambda: sim.v["RF"], set_func=lambda value: sim.v.__setitem__("RF", bool(value)))   # on/off, no unit
@@ -148,6 +160,7 @@ def make_bench(root: Path, sim: Sim) -> Bench:
     bench.add_readout("lockin", kind="trace", shape=(2,), get_func=sim.lockin,
                       trailing_dims=[TrailingDim("component", values=["X", "Y"], data_units=["mV", "mV"])])
     bench.add_readout("response", kind="scalar", unit="V", get_func=sim.response)
+    bench.add_readout("hall", kind="scalar", unit="mV", get_func=sim.hall)
     bench.add_readout("camera", kind="image", shape=(CAM_Y.size, CAM_X.size), unit="counts", get_func=sim.camera,
                       trailing_dims=[TrailingDim("y", unit="um", values=CAM_Y), TrailingDim("x", unit="um", values=CAM_X)])
     # the viewer plots a component of an image directly; a virtual readout is the way to a derived value (the minimum)
@@ -179,6 +192,12 @@ def logscan(bench, sim, quick):
     n, m = (5, 9) if quick else (25, 61)
     return Procedure(name="logscan", bench=bench, readouts=["response"],
                      sweeps=[Sweep("P", np.geomspace(1e-6, 1e-2, n)), Sweep("f", np.geomspace(1e3, 1e7, m))])
+
+
+def hysteresis(bench, sim, quick):
+    n, m = (6, 21) if quick else (21, 81)
+    return Procedure(name="hysteresis", bench=bench, readouts=["hall"],
+                     sweeps=[Sweep("T", np.linspace(1.5, 9.5, n)), Sweep("B", np.linspace(-2, 2, m), reverse=True)])
 
 
 def cube(bench, sim, quick):
@@ -277,6 +296,7 @@ SCENARIOS = {
     "spectra": (spectra, "1D sweep with a trace readout"),
     "heatmap": (heatmap, "2D snake scan"),
     "logscan": (logscan, "2D scan over decades of power and frequency (log axes by themselves)"),
+    "hysteresis": (hysteresis, "2D scan with the field swept there and back (reverse=True)"),
     "cube": (cube, "3D scan, same name every run (sliders, saved layout)"),
     "parametric": (parametric, "two controllers on one axis, plus an outer axis"),
     "images": (images, "an image with components (VNA mag/phase) and a lock-in trace of components (X, Y)"),

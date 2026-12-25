@@ -22,6 +22,7 @@ orchid-viewer                                         # in another terminal
 | `line`, `spectra` | line plots; add a heatmap of the spectrum (`freq` × `Vgt`) |
 | `heatmap` | a snake scan filling row by row |
 | `logscan` | a 2D scan of power and frequency in decades (`np.geomspace`): both axes are log by themselves; in **Edit…**, *Log* under **Colours** shows the values over five decades |
+| `hysteresis` | the field is swept up and back at each temperature (`reverse=True`): one map, the way there and the way back meeting at the turn; in **Edit…**, *Direction* shows one of them |
 | `cube` | a 3D scan: sliders, *latest*, and the layout coming back on the next run |
 | `parametric` | two controllers moving together on one axis |
 | `images` | an image with components (VNA `mag`/`phase`) as a line against `freq` and a lock-in's `X`/`Y` as lines against `Vgt`; pick another *Component*, or tick *index*, in **Edit** |

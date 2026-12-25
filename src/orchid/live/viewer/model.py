@@ -15,11 +15,11 @@ import numpy as np
 from ..state import LiveRun
 
 __all__ = [
-    "COLORMAPS", "KIND_LABELS", "SCALES", "MAX_DEFAULT_PANELS", "MAX_TIME_ROWS", "TIME", "TWO_DIM_KINDS", "Dim", "PanelSpec", "PlotData", "Summary", "axis_title",
-    "STACK_MARK", "axis_dims", "axis_scale", "component_dim", "coords", "data_dir_parts", "data_key", "default_panels", "default_xy", "dim_name", "dims_for", "display_time",
+    "COLORMAPS", "DIRECTIONS", "KIND_LABELS", "SCALES", "MAX_DEFAULT_PANELS", "MAX_TIME_ROWS", "TIME", "TWO_DIM_KINDS", "Dim", "PanelSpec", "PlotData", "Summary", "axis_title",
+    "STACK_MARK", "axis_dims", "axis_direction", "axis_scale", "component_dim", "coords", "data_dir_parts", "data_key", "default_panels", "default_xy", "dim_name", "dims_for", "display_time",
     "elapsed_text", "grid_axes", "index_axes_for", "is_time_series", "is_versus", "kinds_for", "legacy_panel", "log_spaced", "make_spec", "own_dims",
     "panel_summary", "panel_title", "plot_data", "plot_title", "plot_titles", "readout_dims", "readouts_for", "resolve_own", "shown_elapsed", "shows_time", "slice_notes",
-    "scale_choices", "slider_dims", "stacked_dims", "summarize", "validate", "value_label",
+    "scale_choices", "slider_dims", "stacked_dims", "summarize", "there_and_back", "validate", "value_label",
 ]
 
 MAX_DEFAULT_PANELS = 6
@@ -149,7 +149,11 @@ class PanelSpec:
 
     ``scales``: ``"linear"`` or ``"log"`` for the drawn axes ``"x"`` and ``"y"`` (the values of a line and a multiline are
     on y) and a heatmap's colours (``"z"``). What is not in it is automatic: log for coordinates that are evenly
-    spaced in log (:func:`log_spaced`), linear for measured values (see :func:`axis_scale`)."""
+    spaced in log (:func:`log_spaced`), linear for measured values (see :func:`axis_scale`).
+
+    ``directions``: ``"forward"`` or ``"backward"`` for a heatmap's ``"x"`` and ``"y"`` that shows only one half of a sweep
+    that goes there and back (:func:`there_and_back`); without it both are drawn, side by side. It has no effect on
+    an axis that doesn't come back (a layout is used again for other runs)."""
 
     id: str
     kind: str
@@ -167,9 +171,11 @@ class PanelSpec:
     waterfall: bool = False
     spacing: float | None = None
     scales: dict = field(default_factory=dict)
+    directions: dict = field(default_factory=dict)
 
 
 SCALES = ("linear", "log")
+DIRECTIONS = ("forward", "backward")
 
 COLORMAPS = {                    # name (plotly's) -> kind, for the form; None in a panel is the theme's own scale
     "Viridis": "sequential", "Cividis": "sequential", "Inferno": "sequential", "Magma": "sequential",
@@ -441,6 +447,11 @@ def validate(run: LiveRun, panel: PanelSpec) -> str | None:
         return "a waterfall's lines are drawn apart by a fixed step, which a log scale cannot show"
     if panel.centre and panel.scales.get("z") == "log":
         return "a log colour scale has no zero to centre on"
+    for name, direction in panel.directions.items():
+        if name not in ("x", "y") or direction not in DIRECTIONS:
+            return f"unknown direction {direction!r} for {name!r} (choose forward or backward for x or y)"
+        if panel.kind != "heatmap":
+            return "a direction only applies to heatmaps"
     if panel.spacing is not None and (not panel.waterfall or not panel.spacing > 0 or not math.isfinite(panel.spacing)):
         return "a waterfall's spacing is a positive number"
     return None
@@ -476,7 +487,7 @@ def slice_notes(run: LiveRun, panel: PanelSpec) -> list[tuple[Dim, int, bool]]:
 class PlotData:
     """What a panel draws: ``values`` (``(nx,)`` for a line, ``(ny, nx)`` for a heatmap; None before a monitor's
     first sample when time is on a slider), the axes' coordinates (a monitor's absolute times for time), the slider
-    positions, and the sample times of a monitor."""
+    positions, and the sample times of a monitor. Of a heatmap's axis that shows one direction, only that half."""
 
     values: np.ndarray | None
     x: Dim
@@ -518,6 +529,30 @@ def log_spaced(values) -> bool:
 
     in_log = bend(np.log(v))
     return in_log < 0.1 and in_log < bend(v) / 2
+
+
+def there_and_back(values) -> tuple[slice, slice] | None:
+    """The ``(forward, backward)`` halves of the coordinates of a sweep that returns the way it went (``reverse=True``),
+    each with the turning point; None for any other sweep. A turning point measured once belongs to both."""
+    if values is None or isinstance(values, list):
+        return None
+    v = np.asarray(values)
+    if v.ndim != 1 or v.size < 3 or v.dtype.kind not in "fiu" or not np.array_equal(v, v[::-1]):
+        return None
+    half = (v.size + 1) // 2
+    steps = np.diff(v[:half].astype(np.float64))
+    if not (steps.size and ((steps > 0).all() or (steps < 0).all())):            # more than one turn, or standing still
+        return None
+    return slice(0, half), slice(v.size - half, v.size)
+
+
+def axis_direction(panel: PanelSpec, axis: str, dim: Dim | None) -> str | None:
+    """What a heatmap draws of the sweep on ``axis`` (``"x"`` or ``"y"``): ``"both"``, ``"forward"`` or ``"backward"``; None
+    when the sweep doesn't come back, or is drawn against its index (which already keeps the halves apart)."""
+    if panel.kind != "heatmap" or dim is None or dim.source != "axis" or axis in panel.index_axes \
+            or there_and_back(dim.values) is None:
+        return None
+    return panel.directions.get(axis, "both")
 
 
 def scale_choices(panel_kind: str, axis: str, dim: Dim | None, as_index: bool = False) -> tuple[str, ...]:
@@ -589,8 +624,19 @@ def plot_data(run: LiveRun, panel: PanelSpec, dtype=np.float64) -> PlotData:
         order = (array_axes(y) if y is not None else []) + array_axes(x)          # rows (y) first, then x
         values = values.transpose([kept.index(a) for a in order])
         values = values.reshape((y.size, x.size) if y is not None else (x.size,))   # joins a stacked axis
-    return PlotData(values, x, y, x_coords,
-                    None if y is None else coords(y, "y" in panel.index_axes, times), notes, times)
+    y_coords = None if y is None else coords(y, "y" in panel.index_axes, times)
+    for axis, dim in (("x", x), ("y", y)):                   # one direction: only that half, in the order of the forward one
+        direction = axis_direction(panel, axis, dim)
+        if direction in DIRECTIONS:
+            forward, backward = there_and_back(dim.values)
+            half = np.arange(dim.size)[forward if direction == "forward" else backward]
+            half = half if direction == "forward" else half[::-1]
+            values = None if values is None else np.take(values, half, axis=1 if axis == "x" else 0)
+            if axis == "x":
+                x_coords = x_coords[half]
+            else:
+                y_coords = y_coords[half]
+    return PlotData(values, x, y, x_coords, y_coords, notes, times)
 
 
 def data_key(run: LiveRun, panel: PanelSpec) -> list:
@@ -616,15 +662,24 @@ def _capital(text: str) -> str:
     return text[:1].upper() + text[1:]
 
 
+def _directions_text(run: LiveRun | None, panel: PanelSpec) -> str:
+    """``forward`` (with a direction chosen for both axes ``Vgt forward, B backward``); empty when all is drawn."""
+    axes = {f"axis:{name}": axis.values for name, axis in run.axes.items()} if run is not None else {}
+    chosen = [(dim_name(getattr(panel, a)), d) for a, d in sorted(panel.directions.items())
+              if a not in panel.index_axes and there_and_back(axes.get(getattr(panel, a))) is not None]
+    return chosen[0][1] if len(chosen) == 1 else ", ".join(f"{name} {direction}" for name, direction in chosen)
+
+
 def plot_title(run: LiveRun | None, panel: PanelSpec) -> tuple[str, str]:
     """``(title, subtitle)`` of a plot, built from its type and axes: a heatmap is ``Current map`` (``current · Vgt ×
-    Vsd``); a line along a stacked axis ``Vgt sweeps`` (one block per outer value); a line with sliders (a cut through
+    Vsd``; ``Current map, forward`` when it shows one direction of a there-and-back sweep); a line along a stacked axis ``Vgt sweeps`` (one block per outer value); a line with sliders (a cut through
     more dimensions) ``Line cut``; a line against time ``Current vs time``; any other line ``Current vs Vgt``. The
     subtitle names the readout (and component) and the axes; where the sliders are is added by the page."""
     what = panel.readout + (f" · {panel.component}" if panel.component else "")
     x, y = dim_name(panel.x), dim_name(panel.y)
     if panel.kind == "heatmap":
-        return f"{_capital(what)} map", f"{what} · {x} × {y}"
+        shown = _directions_text(run, panel)
+        return f"{_capital(what)} map" + (f", {shown}" if shown else ""), f"{what} · {x} × {y}"
     if panel.kind == "multiline":
         title = f"{x} sweeps" if (panel.x or "").startswith("axis:") else f"{_capital(what)} by {y}"
         return title, f"{what} vs {x}, one line per {y}" + (", waterfall" if panel.waterfall else "")
@@ -693,7 +748,7 @@ def panel_summary(panel: PanelSpec) -> str:
 
 def make_spec(
     run: LiveRun, kind: str, readout: str, x=None, y=None, *, component=None, index_axes=(), window=None,
-    colormap=None, reverse=False, centre=False, waterfall=False, spacing=None, scales=None, slices=None, id: str | None = None,
+    colormap=None, reverse=False, centre=False, waterfall=False, spacing=None, scales=None, directions=None, slices=None, id: str | None = None,
     existing_ids=(),
 ) -> PanelSpec:
     """A valid panel for the builder's fields; raises ``ValueError`` with the reason if it cannot be one."""
@@ -702,7 +757,7 @@ def make_spec(
         id = f"p{max(numbers, default=0) + 1}"
     panel = PanelSpec(id, kind, "", readout, x, y, component or None, tuple(sorted(set(index_axes))),
                       {}, None if window is None else float(window), colormap or None, bool(reverse), bool(centre),
-                      bool(waterfall), None if spacing is None else float(spacing), dict(scales or {}))
+                      bool(waterfall), None if spacing is None else float(spacing), dict(scales or {}), dict(directions or {}))
     problem = validate(run, panel)
     if problem:
         raise ValueError(problem)

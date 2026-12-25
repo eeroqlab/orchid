@@ -279,7 +279,27 @@
     window.Plotly.relayout(gd, {shapes: shapes});
   }
 
+  // A heatmap of a sweep that goes there and back has two x (or y) axes that meet at the turn, the second one mirrored
+  // (figures.py _half_axes): zooming one half gives the other the same range. Plotly's "matches" would turn it around.
+  function mirrorZoom(gd, data) {
+    var update = {};
+    (((gd.layout || {}).meta || {}).mirrored || []).forEach(function (letter) {
+      [['axis', 'axis2'], ['axis2', 'axis']].forEach(function (pair) {
+        var from = letter + pair[0], to = letter + pair[1];
+        var set = function (axis) { return [axis + '.range', axis + '.range[0]', axis + '.autorange'].some(function (k) { return data[k] !== undefined; }); };
+        if (!set(from) || set(to)) return;                                    // both given (also our own relayout): done
+        if (data[from + '.autorange']) { update[to + '.autorange'] = true; return; }
+        var span = data[from + '.range'] || [data[from + '.range[0]'], data[from + '.range[1]']];
+        update[to + '.range[0]'] = span[1];
+        update[to + '.range[1]'] = span[0];
+      });
+    });
+    // with what the user changed: the kept zoom (zoom below) then sees all of it in one event
+    if (Object.keys(update).length) window.Plotly.relayout(gd, Object.assign({}, data, update));
+  }
+
   function bindGraph(gd) {
+    gd.on('plotly_relayout', function (data) { mirrorZoom(gd, data || {}); });
     gd.on('plotly_click', function () { lastPointClick = Date.now(); });
     gd.on('plotly_hover', function (d) {
       var p = d.points && d.points[0];

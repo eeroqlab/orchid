@@ -75,6 +75,7 @@ def refresh_plan(run, panels: list, seen, page: list, now: float) -> tuple[set, 
         panels_seen[panel.id] = {"key": key, "at": now}
     return redraw, {"page": page, "panels": panels_seen}
 _FIELD_LABELS = {"kind": "Plot type", "readout": "Readout", "component": "Component", "x": "X axis", "y": "Y axis",
+                 "direction_x": "Direction", "direction_y": "Direction",
                  "window": "Show", "colormap": "Colours", "waterfall": "Lines"}
 
 
@@ -655,7 +656,8 @@ def _builder_children(run, draft):
         elif name == "waterfall":
             control = _waterfall_control(run, draft)
         else:
-            control = dcc.Dropdown(id={"type": "lp-field", "name": name}, options=choices[name], value=draft[name],
+            value = draft["directions"].get(name[-1], "both") if name.startswith("direction_") else draft[name]
+            control = dcc.Dropdown(id={"type": "lp-field", "name": name}, options=choices[name], value=value,
                                    clearable=False, searchable=False)
         label = "One line per" if name == "y" and draft["kind"] == "multiline" else _FIELD_LABELS[name]
         scale = builder.scale_field(run, draft, name)
@@ -918,13 +920,16 @@ _ACTIVITY: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()   # run -> 
 
 def with_zoom(figure: dict, zoom: dict | None) -> dict:
     """A figure with the user's zoom (``{"xaxis": [a, b], "yaxis": [c, d]}``) as its axes' ranges, so a data update
-    keeps it (see viewer.js zoom for why uirevision alone does not)."""
+    keeps it (see viewer.js zoom for why uirevision alone does not). The backward half of a there-and-back axis gets
+    the same range, mirrored."""
     if not zoom:
         return figure
     layout = figure["layout"]
     for axis, span in zoom.items():
         if axis in ("xaxis", "yaxis") and isinstance(span, list) and len(span) == 2:
             layout[axis] = {**layout.get(axis, {}), "range": span, "autorange": False}
+            if axis[0] in layout.get("meta", {}).get("mirrored", ()):
+                layout[f"{axis}2"] = {**layout[f"{axis}2"], "range": span[::-1], "autorange": False}
     return figure
 
 

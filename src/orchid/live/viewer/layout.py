@@ -15,7 +15,7 @@ from pathlib import Path
 
 from ..server import orchid_home
 from .arrangements import DEFAULT, LAYOUTS
-from .model import COLORMAPS, SCALES, PanelSpec, legacy_panel
+from .model import COLORMAPS, DIRECTIONS, SCALES, PanelSpec, legacy_panel
 
 __all__ = ["Layout", "LayoutStore"]
 
@@ -34,7 +34,7 @@ def _panel_to_dict(panel: PanelSpec) -> dict:
     return {"id": panel.id, "kind": panel.kind, "readout": panel.readout, "component": panel.component, "x": panel.x,
             "y": panel.y, "index_axes": list(panel.index_axes), "slices": dict(panel.slices), "window": panel.window,
             "colormap": panel.colormap, "reverse": panel.reverse, "centre": panel.centre, "waterfall": panel.waterfall,
-            "spacing": panel.spacing, "scales": dict(panel.scales)}
+            "spacing": panel.spacing, "scales": dict(panel.scales), "directions": dict(panel.directions)}
 
 
 def _is_int(value) -> bool:
@@ -76,9 +76,12 @@ def _panel_from_dict(entry) -> PanelSpec | None:
         return None
     scales = entry.get("scales")                              # not in files from before the log scales: automatic
     scales = {k: v for k, v in scales.items() if k in ("x", "y", "z") and v in SCALES} if isinstance(scales, dict) else {}
+    directions = entry.get("directions")                      # not in files from before: both
+    directions = ({k: v for k, v in directions.items() if k in ("x", "y") and v in DIRECTIONS}
+                  if kind == "heatmap" and isinstance(directions, dict) else {})
     return PanelSpec(ident, kind, "", readout, x, y, component, tuple(index_axes), dict(slices),
                      None if window is None else float(window), colormap if colormap in COLORMAPS else None,
-                     reverse, centre, waterfall, None if spacing is None else float(spacing), scales)
+                     reverse, centre, waterfall, None if spacing is None else float(spacing), scales, directions)
 
 
 class LayoutStore:

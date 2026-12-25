@@ -171,7 +171,7 @@ class TestEditingAnExistingPanel:
         assert (draft["target"], draft["kind"], draft["readout"], draft["x"], draft["y"]) == ("p3", "heatmap", "vna", "dim:freq", "axis:z")
         assert draft_args(draft) == {"kind": "heatmap", "readout": "vna", "x": "dim:freq", "y": "axis:z", "component": "phase",
                                      "index_axes": ("y",), "window": None, "colormap": None, "reverse": False, "centre": False,
-                                     "waterfall": False, "spacing": None, "scales": {}}
+                                     "waterfall": False, "spacing": None, "scales": {}, "directions": {}}
 
     def test_a_panel_against_time_keeps_its_window(self):
         run = monitor()

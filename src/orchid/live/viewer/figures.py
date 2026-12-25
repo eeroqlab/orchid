@@ -24,8 +24,8 @@ from .events import EventsView, chip_layout, event_origin, event_records, fmt_t,
 from dataclasses import replace
 
 from .model import (
-    MAX_TIME_ROWS, Dim, PanelSpec, PlotData, axis_dims, axis_scale, axis_title, coords, data_dir_parts, dims_for, is_time_series, is_versus, log_spaced,
-    plot_data, slider_dims, validate, value_label,
+    DIRECTIONS, MAX_TIME_ROWS, Dim, PanelSpec, PlotData, axis_dims, axis_direction, axis_scale, axis_title, coords, data_dir_parts, dims_for, is_time_series, is_versus, log_spaced,
+    plot_data, slider_dims, there_and_back, validate, value_label,
 )
 from .rail import format_value
 
@@ -210,7 +210,10 @@ def _missing_note(run: LiveRun, panel: PanelSpec, data: PlotData) -> str | None:
         return "No values above 0 to show on a log scale" if log and not (values > 0).any() else None
     if run.kind == "monitor":
         return "Waiting for the first sample"
-    return "Waiting for the first point" if not run.done else "Not measured yet at this slice"
+    if not run.done:
+        return "Waiting for the first point"
+    one_way = panel.directions and any(axis_direction(panel, a, d) in DIRECTIONS for a, d in (("x", data.x), ("y", data.y)))
+    return "Not measured yet in this direction" if one_way else "Not measured yet at this slice"
 
 
 def _note(fig: "_Figure", text: str, theme: dict, y: float = 0.5) -> None:
@@ -384,17 +387,17 @@ def _bin(values: np.ndarray, axis: int, factor: int) -> np.ndarray:
         return np.nanmean(padded.reshape(shape), axis=axis + 1).astype(values.dtype)
 
 
-def _budget(z: np.ndarray, x, y, data: PlotData, log_x: bool = False, log_y: bool = False):
-    """Keep a heatmap within MAX_CELLS by binning the longer axis that is neither stacked nor time; returns the new
+def _budget(z: np.ndarray, x, y, data: PlotData, log_x: bool = False, log_y: bool = False, limit: int = MAX_CELLS):
+    """Keep a heatmap within ``limit`` cells by binning the longer axis that is neither stacked nor time; returns the new
     values and coordinates (on a log axis the middle of a bin in log) and a note for the title (None when nothing was
     binned)."""
-    if z.size <= MAX_CELLS:
+    if z.size <= limit:
         return z, x, y, None
     choices = [(z.shape[a], a, dim) for a, dim in ((1, data.x), (0, data.y)) if dim.source not in ("stack", "time")]
     if not choices:
         return z, x, y, None
     _, axis, dim = max(choices, key=lambda c: c[0])
-    factor = math.ceil(z.size / MAX_CELLS)
+    factor = math.ceil(z.size / limit)
     old = x if axis == 1 else y
     if isinstance(old, list):
         new = old[::factor]
@@ -769,6 +772,37 @@ def cut_value(run: LiveRun, dim: Dim, index: int) -> str:
     return f"#{index}"
 
 
+def _halves(panel: PanelSpec, axis: str, dim: Dim, size: int) -> list[slice]:
+    """The parts of an axis drawn next to each other: all of it, or of a sweep that goes there and back (both directions
+    shown) the forward half and the backward one, turned to the forward one's order."""
+    if axis_direction(panel, axis, dim) != "both":
+        return [slice(0, size)]
+    forward, _ = there_and_back(dim.values)
+    return [forward, slice(size - 1, size - 1 - forward.stop, -1)]
+
+
+def _half_axes(fig: _Figure, letter: str, name: str, coordinates, log: bool, theme: dict) -> None:
+    """Lay out an axis that goes there and back: two axes that meet at the turn, the forward half running to it and the
+    backward half mirrored, away from it, so the picture follows the sweep; a line where it turns. ``meta`` says so to
+    the page, which keeps the zoom of the two halves the same (viewer.js mirrorZoom, app.with_zoom)."""
+    span = _range(coordinates, log)
+    if span is not None and coordinates[0] > coordinates[-1]:
+        span = span[::-1]
+    layout, other = fig.layout, "y" if letter == "x" else "x"
+    first = layout[f"{letter}axis"]
+    if log:
+        first["nticks"] = 4                                      # decades only: 2 and 5 would not fit in half a plot
+    second = copy.deepcopy(first)
+    _merge(first, dict(domain=[0, 0.5], anchor=other, range=span, title=dict(text=f"{name} · forward")))
+    _merge(second, dict(domain=[0.5, 1], anchor=other, range=span and span[::-1], title=dict(text=f"{name} · backward")))
+    layout[f"{letter}axis2"] = second
+    ends = {f"{letter}0": 0.5, f"{letter}1": 0.5, f"{other}0": 0, f"{other}1": 1}
+    for width, colour in ((3, theme["panel"]), (1, theme["ink"])):       # edged, to be seen on dark and light colours
+        fig.add_shape(type="line", layer="above", name="turn", xref="paper", yref="paper", line=dict(width=width, color=colour), **ends)
+    layout["meta"] = {"mirrored": [*layout.get("meta", {}).get("mirrored", []), letter]}
+    layout["uirevision"] += f":both-{letter}"                    # a falling sweep runs the other way here than on its own
+
+
 def _heatmap(run: LiveRun, panel: PanelSpec, theme: dict, data: PlotData) -> _Figure:
     info = run.readouts[panel.readout]
     fig = _base(theme, panel.id, run.run_id)
@@ -785,26 +819,52 @@ def _heatmap(run: LiveRun, panel: PanelSpec, theme: dict, data: PlotData) -> _Fi
     log_x, log_y, log_z = (axis_scale(panel, "x", data.x) == "log", axis_scale(panel, "y", data.y) == "log",
                            axis_scale(panel, "z") == "log")
     _set_log(fig, xaxis=log_x, yaxis=log_y)
-    z, x, y, fig.hidden = _positive_only(z, x, y, log_x, log_y)
-    z, x, y, binned = _budget(z, x, y, data, log_x, log_y)
+    columns, rows = _halves(panel, "x", data.x, len(x)), _halves(panel, "y", data.y, len(y))
     x_name, y_name = axis_title(data.x, "x" in panel.index_axes), axis_title(data.y, "y" in panel.index_axes)
-    colours = dict(z=z, colorbar=_colorbar(value_label(info, panel.component), theme))
-    if log_z:
-        # Plotly has no log colours: they show log10 of the values, with the colour bar's labels and the hover text
-        # giving the values themselves
-        with np.errstate(divide="ignore", invalid="ignore"):
-            shown = np.where(z > 0, np.log10(z), np.nan).astype(z.dtype)
-        fig.hidden += int((z <= 0).sum())
-        finite = shown[np.isfinite(shown)]
-        colours["colorbar"].update(_log_ticks(float(finite.min()), float(finite.max())) if finite.size else {})
-        colours.update(z=shown, customdata=z, hovertemplate=(
-            f"{x_name}: %{{x}}<br>{y_name}: %{{y}}<br>{value_label(info, panel.component)}: %{{customdata:.4~g}}<extra></extra>"))
-    elif panel.centre or _signed(panel, theme, z):
+    value_name = value_label(info, panel.component)
+    colours = dict(colorbar=_colorbar(value_name, theme), colorscale=_colorscale(panel, theme))
+    if not log_z and (panel.centre or _signed(panel, theme, z)):
         colours["zmid"] = 0
-    fig.add_heatmap(x=x, y=y, colorscale=_colorscale(panel, theme), hoverongaps=False, **colours)
-    fig.update_xaxes(title_text=x_name, range=_range(x, log_x) if data.x.source == "axis" else None)
-    fig.update_yaxes(title_text=y_name, range=_range(y, log_y) if data.y.source == "axis" else None)
-    fig.binned = binned
+    traces, logs = [], []
+    fig.hidden = _positive_only(z, x, y, log_x, log_y)[3]
+    for i, row in enumerate(rows):
+        for j, column in enumerate(columns):
+            zs, xs, ys, _ = _positive_only(z[row, column], x[column], y[row], log_x, log_y)
+            zs, xs, ys, fig.binned = _budget(zs, xs, ys, data, log_x, log_y, MAX_CELLS // (len(rows) * len(columns)))
+            trace = dict(z=zs, x=xs, y=ys)
+            ways = [(dim.name, ("forward", "backward")[k]) for dim, k, parts in ((data.x, j, columns), (data.y, i, rows)) if len(parts) > 1]
+            if ways:                                             # the hover text names it
+                trace["name"] = ways[0][1] if len(ways) == 1 else ", ".join(" ".join(way) for way in ways)
+            if log_z:
+                # Plotly has no log colours: they show log10 of the values, with the colour bar's labels and the hover
+                # text giving the values themselves
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    trace["z"] = np.where(zs > 0, np.log10(zs), np.nan).astype(zs.dtype)
+                fig.hidden += int((zs <= 0).sum())
+                logs.append(trace["z"][np.isfinite(trace["z"])])
+                trace.update(customdata=zs, hovertemplate=(
+                    f"{x_name}: %{{x}}<br>{y_name}: %{{y}}<br>{value_name}: %{{customdata:.4~g}}<extra>{trace.get('name', '')}</extra>"))
+            if j:
+                trace["xaxis"] = "x2"
+            if i:
+                trace["yaxis"] = "y2"
+            traces.append(trace)
+    finite = np.concatenate(logs) if logs else np.array([])
+    if finite.size:
+        colours["colorbar"].update(_log_ticks(float(finite.min()), float(finite.max())))
+    if len(traces) > 1:                                          # one colour scale for all parts
+        colours = {"cmid" if key == "zmid" else key: value for key, value in colours.items()}
+        fig.update_layout(coloraxis=colours)
+        colours = dict(coloraxis="coloraxis")
+    for trace in traces:
+        fig.add_heatmap(hoverongaps=False, **trace, **colours)
+    for letter, name, dim, log, parts in (("x", x_name, data.x, log_x, columns), ("y", y_name, data.y, log_y, rows)):
+        coordinates = traces[0][letter]
+        if len(parts) > 1:
+            _half_axes(fig, letter, name, coordinates, log, theme)
+        else:
+            (fig.update_xaxes if letter == "x" else fig.update_yaxes)(
+                title_text=name, range=_range(coordinates, log) if dim.source == "axis" else None)
     return _titled(fig, _slice_title(run, data), theme)
 
 

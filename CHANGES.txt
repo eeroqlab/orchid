@@ -1291,3 +1291,10 @@ Layouts saved before are translated when loaded.
     viewer's strip shows no forward / reverse chip for such a sweep. procedure.yaml (and the summary) give the start and
     the turning point of a reverse=True sweep as min and max; both were the start value.
     src/orchid: runner.py, vault.py, procedure.py, live/viewer/rail.py. docs/orchid.md, tests/test_snake_scan.py.
+104. Live viewer: heatmaps of a there-and-back sweep (reverse=True) work; they were blank. They show both directions side
+    by side, the backward half mirrored, meeting at a line where the sweep turns: real values on the axis, one colour
+    scale, on x or y, linear or log, also while the run goes. Zooming one half zooms the other to the same values. A
+    new field under such an axis in the plot form, Direction, shows only Forward or only Backward; it is saved with the
+    layout. PanelSpec has directions={"x": "forward"}. Lines and multi-line plots are as before.
+    New example: python examples/live_viewer_scenarios.py hysteresis. New: tests/test_viewer_directions.py.
+    src/orchid/live/viewer: model, figures, builder, app, state, layout, assets/viewer.js. docs/orchid.md.

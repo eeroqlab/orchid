@@ -4,15 +4,16 @@ a multiline's y is what it draws one line per), ``index`` (the plot axes drawn a
 ``colormap`` of a heatmap or a multiline (``"theme"`` for the theme's own scale), ``reverse``, a heatmap's
 ``centre``, a multiline's ``waterfall`` and its ``spacing`` (None: chosen from the data), the ``scales`` chosen for x, y
 and a heatmap's colours (``{"x": "log"}``; an axis that is not in it has its default: automatic for coordinates, linear
-for measured values), and an optional ``error``. These functions keep it valid as fields change and say what each field
+for measured values), the ``directions`` chosen for a heatmap's x and y (``{"x": "forward"}``; without one, both), and an
+optional ``error``. These functions keep it valid as fields change and say what each field
 offers.
 """
 
 from __future__ import annotations
 
 from .model import (
-    COLORMAPS, KIND_LABELS, TIME, TWO_DIM_KINDS, PanelSpec, axis_dims, component_dim, default_xy, index_axes_for, kinds_for,
-    log_spaced, readouts_for, scale_choices,
+    COLORMAPS, DIRECTIONS, KIND_LABELS, TIME, TWO_DIM_KINDS, PanelSpec, axis_dims, component_dim, default_xy, index_axes_for,
+    kinds_for, log_spaced, readouts_for, scale_choices, there_and_back,
 )
 
 __all__ = ["THEME", "WINDOWS", "change_field", "draft_args", "draft_for", "form_fields", "new_draft", "options", "scale_field", "scale_options"]
@@ -27,16 +28,16 @@ def _info(run, draft: dict):
 
 def form_fields(run, draft: dict) -> list[str]:
     """The fields the form shows: plot type, readout, component (if the readout has one), x, y (a heatmap's, or what a
-    multiline draws one line per), the window when time is on an axis, the colours (heatmap, multiline) and the
+    multiline draws one line per), under a heatmap's axis that goes there and back its direction, the window when time is on an axis, the colours (heatmap, multiline) and the
     waterfall (multiline). The scales, the index toggles and a heatmap's colour options are in the menus of
     :func:`scale_field`."""
     info = _info(run, draft)
     fields = ["kind", "readout"]
     if info is not None and component_dim(info) is not None:
         fields.append("component")
-    fields.append("x")
-    if draft["kind"] in TWO_DIM_KINDS:
-        fields.append("y")
+    returning = _returning(run, draft)
+    for axis in ("x", "y") if draft["kind"] in TWO_DIM_KINDS else ("x",):
+        fields += [axis, f"direction_{axis}"] if axis in returning else [axis]
     if _over_time(draft):
         fields.append("window")
     if draft["kind"] in TWO_DIM_KINDS:
@@ -44,6 +45,16 @@ def form_fields(run, draft: dict) -> list[str]:
     if draft["kind"] == "multiline":
         fields.append("waterfall")
     return fields
+
+
+def _returning(run, draft: dict) -> list[str]:
+    """The axes of a heatmap (``x``, ``y``) that show a sweep that goes there and back, not against its index."""
+    info = _info(run, draft)
+    if info is None or draft["kind"] != "heatmap":
+        return []
+    dims, index = _dims(run, info, draft), draft.get("index") or []
+    return [a for a in ("x", "y") if a not in index and draft.get(a) in dims and dims[draft[a]].source == "axis"
+            and there_and_back(dims[draft[a]].values) is not None]
 
 
 def _scale_axes(run, draft: dict) -> dict[str, tuple[str, ...]]:
@@ -150,6 +161,8 @@ def _fill(run, draft: dict) -> dict:
     allowed = _scale_axes(run, draft)
     draft["scales"] = {axis: scale for axis, scale in (draft.get("scales") or {}).items()
                        if scale in allowed.get(axis, ())[1:]}                     # the default is not written down
+    returning = _returning(run, draft)
+    draft["directions"] = {axis: d for axis, d in (draft.get("directions") or {}).items() if axis in returning and d in DIRECTIONS}
     return draft
 
 
@@ -163,7 +176,7 @@ def new_draft(run, kind: str | None = None, target: str = "new") -> dict | None:
         return None
     return _fill(run, {"target": target, "kind": kind, "readout": None, "component": None, "x": None, "y": None,
                        "index": [], "window": 0, "colormap": THEME, "reverse": False, "centre": False,
-                       "waterfall": False, "spacing": None, "scales": {}})
+                       "waterfall": False, "spacing": None, "scales": {}, "directions": {}})
 
 
 def draft_for(run, panel: PanelSpec) -> dict:
@@ -171,7 +184,8 @@ def draft_for(run, panel: PanelSpec) -> dict:
     draft = {"target": panel.id, "kind": panel.kind, "readout": panel.readout, "component": panel.component,
              "x": panel.x, "y": panel.y, "index": list(panel.index_axes), "window": int(panel.window or 0),
              "colormap": panel.colormap or THEME, "reverse": panel.reverse, "centre": panel.centre,
-             "waterfall": panel.waterfall, "spacing": panel.spacing, "scales": dict(panel.scales)}
+             "waterfall": panel.waterfall, "spacing": panel.spacing, "scales": dict(panel.scales),
+             "directions": dict(panel.directions)}
     return _fill(run, draft)
 
 
@@ -181,11 +195,13 @@ def change_field(run, draft: dict, name: str, value) -> dict:
     round) swaps the two, also for one component against another. ``index_x`` / ``index_y``, ``reverse``, ``centre`` and ``waterfall`` take the value of a
     checkbox list: ticked when it is not empty. ``spacing`` takes its field's text: a positive number, or empty for
     automatic. ``scale_x`` / ``scale_y`` / ``scale_z`` take a scale; it belongs to what the axis shows, so another readout
-    or axis starts from its default again. Log colours and centring them on 0 exclude each other: the last one
+    or axis starts from its default again. ``direction_x`` / ``direction_y`` take ``both``, ``forward`` or ``backward`` and start
+    again the same way. Log colours and centring them on 0 exclude each other: the last one
     chosen stays."""
     new = {k: v for k, v in draft.items() if k not in ("error", "applied")}      # a change is not applied yet
     before = {axis: new.get(axis) for axis in ("x", "y")}
     scales = new["scales"] = dict(new.get("scales") or {})
+    new["directions"] = dict(new.get("directions") or {})
     info = _info(run, new)
     if name == "kind":
         if value in kinds_for(run):
@@ -230,6 +246,9 @@ def change_field(run, draft: dict, name: str, value) -> dict:
             scales[name[-1]] = value
             if name == "scale_z" and value == "log":
                 new["centre"] = False
+    elif name in ("direction_x", "direction_y"):
+        if value in ("both", *DIRECTIONS):
+            new["directions"][name[-1]] = value              # "both" is the default, which _fill does not write down
     elif name == "spacing":
         text = str(value).strip().replace(",", ".").replace("\u2212", "-")
         if not text:
@@ -245,6 +264,7 @@ def change_field(run, draft: dict, name: str, value) -> dict:
     for axis in ("x", "y") if new["kind"] == "heatmap" else ("x",):
         if new[axis] != before[axis]:
             new["scales"].pop(axis, None)
+            new["directions"].pop(axis, None)
     return new
 
 
@@ -260,7 +280,7 @@ def draft_args(draft: dict) -> dict:
             "colormap": colormap if coloured and colormap in COLORMAPS else None,
             "reverse": coloured and bool(draft.get("reverse")), "centre": heatmap and bool(draft.get("centre")),
             "waterfall": waterfall, "spacing": draft.get("spacing") if waterfall else None,
-            "scales": dict(draft.get("scales") or {})}
+            "scales": dict(draft.get("scales") or {}), "directions": dict(draft.get("directions") or {}) if heatmap else {}}
 
 
 def options(run, draft: dict) -> dict[str, list[dict]]:
@@ -279,6 +299,8 @@ def options(run, draft: dict) -> dict[str, list[dict]]:
                     for r in readouts_for(run, draft["kind"])],
         "component": components,
         "x": dims, "y": dims,
+        **{f"direction_{axis}": [{"label": label, "value": label.lower()} for label in ("Both", "Forward", "Backward")]
+           for axis in ("x", "y")},
         "window": [{"label": label, "value": value} for value, label in WINDOWS],
         "colormap": [{"label": "Theme", "value": THEME}] + [{"label": f"{name} ({kind})", "value": name}
                                                             for name, kind in COLORMAPS.items()],
