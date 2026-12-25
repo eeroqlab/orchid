@@ -1,7 +1,7 @@
 """The endpoint's WebSocket server, started with ``bench.serve()``.
 
 Every connection must open with a ``hello`` carrying the token (see :func:`load_or_create_token`);
-after that it gets one subscription to the bench's :class:`~orchid.endpoint.publisher.Publisher`.
+after that it gets one subscription to the bench's :class:`~orchid.live.publisher.Publisher`.
 A sender thread polls the subscription and writes what is new; a receiver thread reads the
 viewer's commands (``stop``, ``resync``). The viewer's pace never touches the experiment: a slow
 viewer simply finds, on its next poll, everything that changed meanwhile (it is a cursor into the

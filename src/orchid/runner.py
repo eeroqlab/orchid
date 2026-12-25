@@ -16,7 +16,7 @@ import yaml
 
 from .controller import DataKind, VirtualReadout
 from .procedure import ErrorPolicy, MonitorProcedure, MultiSweep, Procedure, WriteMode
-from .vault import VAULT_LAYOUT
+from .vault import VAULT_LAYOUT, comes_back
 
 # Zarro imports — use absolute import from the sibling package
 from zarro import (
@@ -83,6 +83,14 @@ _WRITEMODE_TO_ZARR = {
 }
 
 
+def _turned_axes(proc: Procedure) -> list[bool]:
+    """Per sweep axis, whether it runs backwards on the odd rows of a snake scan. The outermost never does, nor does one
+    that comes back the way it went (``reverse=True``): it ends where the next row starts, and turning it around would
+    only swap the way there and the way back in the data."""
+    return [proc.snake and axis > 0 and not comes_back(*(s.all_values if isinstance(s, MultiSweep) else [s.values]))
+            for axis, s in enumerate(proc.sweeps)]
+
+
 def _build_schema(proc: Procedure) -> MeasurementSchema:
     """Build a zarro MeasurementSchema from a Procedure."""
     control_axes = []
@@ -105,7 +113,7 @@ def _build_schema(proc: Procedure) -> MeasurementSchema:
         control=control_axes,
         readout=[_readout_specs(proc.bench.readouts[rname]) for rname in proc.readouts],
         writetype=_WRITEMODE_TO_ZARR[proc.write_mode],
-        scan="snake" if proc.snake else "raster",   # recorded in the manifest, so readers without orchid know it
+        scan="snake" if any(_turned_axes(proc)) else "raster",   # recorded in the manifest, so readers without orchid know it
     )
 
 
@@ -216,6 +224,7 @@ class WriteStrategy(abc.ABC):
         self.pbar = pbar
         self.publisher = publisher
         self._stop_event = stop_event
+        self._turned = _turned_axes(proc)
         # Track the last-set index and reversal flag per axis so that
         # _sweep_current_values() can read values from arrays instead of
         # querying instruments (which may be slow GPIB/USB round-trips).
@@ -244,13 +253,11 @@ class WriteStrategy(abc.ABC):
     def _maybe_snake(self, sweep, axis, index):
         """Return primary sweep values, reversed if snake scan on odd parent."""
         values = sweep.values  # works for both Sweep and MultiSweep (.values = first array)
-        if self.proc.snake and axis > 0 and len(index) > 0 and index[-1] % 2 == 1:
-            values = values[::-1]
-        return values
+        return values[::-1] if self._is_reversed(axis, index) else values
 
     def _is_reversed(self, axis: int, index: tuple) -> bool:
         """True if snake scan reversal applies at this axis/index."""
-        return self.proc.snake and axis > 0 and len(index) > 0 and index[-1] % 2 == 1
+        return self._turned[axis] and index[-1] % 2 == 1
 
     def _pos(self, index: tuple) -> tuple:
         """Turn loop counters into the position of each point along its axes.

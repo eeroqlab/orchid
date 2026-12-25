@@ -3,12 +3,12 @@
 import numpy as np
 import pytest
 
-from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
-from orchid.viewer.figures import empty_figure, figure_for
-from orchid.viewer.model import (
+from orchid.live.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
+from orchid.live.viewer.figures import empty_figure, figure_for
+from orchid.live.viewer.model import (
     PanelSpec, data_dir_parts, default_panels, elapsed_clock, elapsed_text, shown_elapsed, summarize,
 )
-from orchid.themes import THEMES
+from orchid.live.viewer.themes import THEMES
 
 
 def arr(value):

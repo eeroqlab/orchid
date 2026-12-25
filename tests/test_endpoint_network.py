@@ -20,9 +20,9 @@ from orchid import TrailingDim
 from orchid import (
     Bench, ExperimentRunner, MonitorProcedure, Procedure, Sweep, WriteMode,
 )
-from orchid.endpoint.client import LiveClient
-from orchid.endpoint.protocol import decode, encode
-from orchid.endpoint.server import EndpointError, default_port, read_token, token_path
+from orchid.live.client import LiveClient
+from orchid.live.protocol import decode, encode
+from orchid.live.server import EndpointError, default_port, read_token, token_path
 from orchid.vault import open_run
 
 FREQ = np.linspace(4e9, 8e9, 5)
@@ -517,7 +517,7 @@ class TestShutdown:
             import os, sys, time
             os.environ["ORCHID_HOME"] = {str(tmp_path / "home2")!r}
             from orchid import Bench
-            from orchid.endpoint.client import LiveClient
+            from orchid.live.client import LiveClient
             bench = Bench(data_root={str(tmp_path / "d2")!r})
             bench.serve(port=0)
             client = LiveClient(bench._server.url).start()
@@ -594,8 +594,8 @@ class TestVersions:
     def test_a_viewer_meeting_an_endpoint_of_another_version_says_so_and_stops(self):
         import json
         from websockets.sync.server import serve as ws_serve
-        from orchid.endpoint.protocol import PROTOCOL_VERSION
-        from orchid.viewer.model import summarize
+        from orchid.live.protocol import PROTOCOL_VERSION
+        from orchid.live.viewer.model import summarize
 
         def old_endpoint(ws):
             ws.recv()

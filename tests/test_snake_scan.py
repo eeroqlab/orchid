@@ -10,9 +10,9 @@ import yaml
 import zarr
 
 from orchid import (
-    Bench, ExperimentRunner, Procedure, Sweep, WriteMode,
+    Bench, ExperimentRunner, MultiSweep, Procedure, Sweep, WriteMode,
 )
-from orchid.endpoint.publisher import Publisher
+from orchid.bench_publisher import BenchPublisher
 from orchid.vault import open_run
 
 MODES = [WriteMode.POINTWISE, WriteMode.SWEEPWISE, WriteMode.PLANEWISE, WriteMode.ALL]
@@ -58,7 +58,7 @@ def test_2d_snake_is_stored_aligned_with_coordinates(tmp_path, mode):
     np.testing.assert_array_equal(v["ry"][:], np.broadcast_to(Y4, (3, 4)))
     np.testing.assert_array_equal(v["rx"][:], np.broadcast_to(X3[:, None], (3, 4)))
     np.testing.assert_array_equal(v["tr"][:], np.broadcast_to(Y4[None, :, None], (3, 4, 3)))
-    assert yaml.safe_load((path / "procedure.yaml").read_text())["vault_layout"] == 2
+    assert yaml.safe_load((path / "procedure.yaml").read_text())["vault_layout"] == 3
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -86,7 +86,7 @@ def test_hooks_still_get_loop_counters(tmp_path):
 
 @pytest.mark.parametrize("mode", [*MODES, WriteMode.NONE])
 def test_live_data_is_aligned_with_coordinates(tmp_path, mode):
-    publisher = Publisher()
+    publisher = BenchPublisher()
     run(tmp_path, [Sweep("x", X3), Sweep("y", Y4)], publisher=publisher, write_mode=mode)
 
     np.testing.assert_array_equal(publisher.run.data("ry"), np.broadcast_to(Y4, (3, 4)))
@@ -95,7 +95,7 @@ def test_live_data_is_aligned_with_coordinates(tmp_path, mode):
 
 
 def test_live_data_keeps_a_whole_hysteresis_sweep(tmp_path):
-    publisher = Publisher()
+    publisher = BenchPublisher()
     run(tmp_path, [Sweep("x", X2), Sweep("y", Y4, reverse=True)], publisher=publisher, snake=False)
 
     there_and_back = np.concatenate([Y4, Y4[::-1]])
@@ -163,7 +163,7 @@ def test_reader_aligns_3d_snake_runs_written_by_older_versions(tmp_path):
 def test_reader_does_not_realign_current_runs(tmp_path):
     reader = open_run(run(tmp_path, [Sweep("x", X3), Sweep("y", Y4)]))
 
-    assert reader.layout == 2
+    assert reader.layout == 3
     np.testing.assert_array_equal(reader.values("ry"), np.broadcast_to(Y4, (3, 4)))
 
 
@@ -213,3 +213,129 @@ def test_mask_follows_the_snake_path_mid_run_for_older_runs(tmp_path):
     expected[0, :] = True
     expected[1, 2:] = True
     np.testing.assert_array_equal(reader.written_mask("ry"), expected)
+
+
+# ── a sweep that comes back by itself (reverse=True) is not turned around ─────
+
+THERE_AND_BACK = np.concatenate([Y3, Y3[::-1]])
+
+
+def run_there_and_back(root, sweeps=None, snake=True, **kwargs):
+    """A run whose readout ``n`` counts the points in the order they are measured. Returns its folder, the visited
+    (x, y) and the live run."""
+    state, visited, publisher = {"x": 0.0, "y": 0.0, "z": 0.0}, [], BenchPublisher()
+    bench = Bench(data_root=root)
+    for name in state:
+        bench.add_controller(name, get_func=lambda n=name: state[n], set_func=lambda v, n=name: state.__setitem__(n, v))
+
+    def count():
+        visited.append(tuple(state.values()))
+        return float(len(visited))
+
+    bench.add_readout("n", kind="scalar", get_func=count)
+    bench._publisher = publisher
+    sweeps = sweeps or [Sweep("x", X3), Sweep("y", Y3, reverse=True)]
+    proc = Procedure(name="s", bench=bench, sweeps=sweeps, readouts=["n"], snake=snake, **kwargs)
+    ExperimentRunner(use_experiment_id=False).run(proc)
+    return root / "s", visited, publisher.run
+
+
+def as_layout_2(path):
+    """Rewrite a 2D run the way vault_layout 2 stored it: odd rows turned around although they come back."""
+    store = zarr.open_group(str(path / "vault.zarr"), mode="r+")
+    data = store["n"][:]
+    data[1::2] = data[1::2, ::-1]
+    store["n"][:] = data
+    store.attrs["zarro"] = {**store.attrs["zarro"], "scan": "snake"}
+    procedure = yaml.safe_load((path / "procedure.yaml").read_text())
+    (path / "procedure.yaml").write_text(yaml.safe_dump({**procedure, "vault_layout": 2}))
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_there_and_back_rows_all_go_there_first(tmp_path, mode):
+    path, visited, live = run_there_and_back(tmp_path, write_mode=mode)
+
+    in_order = np.arange(1.0, 19.0).reshape(3, 6)                                  # as without snake
+    np.testing.assert_array_equal(vault(path)["n"][:], in_order)
+    np.testing.assert_array_equal(live.data("n"), in_order)
+    np.testing.assert_array_equal(open_run(path).values("n"), in_order)
+    assert [y for _, y, _ in visited] == [*THERE_AND_BACK] * 3                     # the instrument moves as before
+
+
+def test_a_scan_with_only_such_rows_is_recorded_as_raster(tmp_path):
+    reader = open_run(run_there_and_back(tmp_path)[0])
+    assert reader.snake and reader.scan == "raster"
+    np.testing.assert_array_equal(reader.scan_order(), np.arange(18).reshape(3, 6))
+
+
+@pytest.mark.parametrize("sweep", [
+    MultiSweep(["y", "z"], [Y3, Y3 * 2], reverse=True), Sweep("y", [10.0, 20.0, 30.0, 20.0, 10.0]),      # made by hand, one turning point
+])
+def test_other_ways_to_go_there_and_back(tmp_path, sweep):
+    path, _, _ = run_there_and_back(tmp_path, [Sweep("x", X2), sweep])
+    np.testing.assert_array_equal(vault(path)["n"][:], np.arange(1.0, 2 * sweep.length + 1).reshape(2, -1))
+
+
+def test_controllers_that_do_not_all_come_back_are_turned_around(tmp_path):
+    path, _, _ = run_there_and_back(tmp_path, [Sweep("x", X2), MultiSweep(["y", "z"], [[1.0, 2.0, 1.0], [1.0, 2.0, 3.0]])])
+    np.testing.assert_array_equal(vault(path)["n"][:], [[1, 2, 3], [6, 5, 4]])
+
+
+def test_in_3d_only_the_axes_that_do_not_come_back_are_turned_around(tmp_path):
+    path, visited, _ = run_there_and_back(tmp_path, [Sweep("x", X2), Sweep("y", Y3), Sweep("z", X2, reverse=True)])
+    stored = vault(path)["n"][:]
+    in_order = np.arange(1.0, 25.0).reshape(2, 3, 4)
+    np.testing.assert_array_equal(stored[0], in_order[0])
+    np.testing.assert_array_equal(stored[1], in_order[1][::-1])                    # y backwards, z still there first
+    assert [v[1] for v in visited[::4]] == [10, 20, 30, 30, 20, 10]
+    np.testing.assert_array_equal(open_run(path)._scan_order(open_run(path)._turned), stored - 1)
+
+
+def test_the_reader_puts_layout_2_runs_right(tmp_path):
+    path, _, _ = run_there_and_back(tmp_path)
+    in_order = vault(path)["n"][:]
+    as_layout_2(path)
+    assert not np.array_equal(vault(path)["n"][:], in_order)
+
+    reader = open_run(path)
+    np.testing.assert_array_equal(reader.values("n"), in_order)
+    np.testing.assert_array_equal(reader.to_xarray("n").values, in_order)
+    np.testing.assert_array_equal(reader.read("n", (1, slice(None))), in_order[1])
+
+
+def test_layout_1_runs_were_already_there_first(tmp_path):
+    """They stored the visiting order, which is the right one for rows that come back."""
+    path, _, _ = run_there_and_back(tmp_path)
+    in_order = vault(path)["n"][:]
+    procedure = yaml.safe_load((path / "procedure.yaml").read_text())
+    procedure.pop("vault_layout")
+    (path / "procedure.yaml").write_text(yaml.safe_dump(procedure))
+    np.testing.assert_array_equal(open_run(path).values("n"), in_order)
+
+
+@pytest.mark.parametrize("old", [False, True])
+def test_the_mask_of_a_stopped_there_and_back_run(tmp_path, old):
+    path, _, _ = run_there_and_back(tmp_path)
+    store = zarr.open_group(str(path / "vault.zarr"), mode="r+")
+    data = store["n"][:]
+    data[1, 2:], data[2] = np.nan, np.nan                                            # stopped after two points of row 1
+    store["n"][:] = data
+    if old:
+        as_layout_2(path)
+    (path / "metadata.yaml").write_text("status: stopped\n")
+
+    expected = np.zeros((3, 6), dtype=bool)
+    expected[0], expected[1, :2] = True, True
+    np.testing.assert_array_equal(open_run(path).written_mask("n"), expected)
+
+
+@pytest.mark.parametrize("sweep, start, end", [
+    (Sweep("y", Y3), 10, 30), (Sweep("y", Y3[::-1]), 30, 10), (Sweep("y", Y3, reverse=True), 10, 30),
+    (Sweep("y", [0.0, 2.0, 0.0]), 0, 2), (Sweep("y", [5.0]), 5, 5),
+])
+def test_procedure_yaml_records_where_a_sweep_starts_and_where_it_turns(tmp_path, sweep, start, end):
+    described = Procedure(name="s", bench=make_bench(tmp_path), sweeps=[sweep], readouts=["ry"]).to_dict()["sweeps"][0]
+    assert (described["min"], described["max"]) == (start, end)
+    both = MultiSweep(["x", "y"], [sweep.values, sweep.values * 2])
+    controllers = Procedure(name="s", bench=make_bench(tmp_path), sweeps=[both], readouts=["ry"]).to_dict()["sweeps"][0]["controllers"]
+    assert [(c["min"], c["max"]) for c in controllers] == [(start, end), (2 * start, 2 * end)]

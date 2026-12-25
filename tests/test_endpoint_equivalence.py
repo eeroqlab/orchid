@@ -13,8 +13,8 @@ import yaml
 from orchid import (
     Bench, ExperimentRunner, MonitorProcedure, MultiSweep, Procedure, Sweep, WriteMode,
 )
-from orchid.endpoint.protocol import decode, encode_message
-from orchid.endpoint.state import AxisInfo, Cursor, LiveRun, ReadoutInfo, TrailingDim
+from orchid.live.protocol import decode, encode_message
+from orchid.live.state import AxisInfo, Cursor, LiveRun, ReadoutInfo, TrailingDim
 from orchid.vault import open_run
 
 FREQ = np.linspace(4e9, 8e9, 5)

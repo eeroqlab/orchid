@@ -5,12 +5,12 @@ import numpy as np
 import plotly.colors
 import pytest
 
-from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
-from orchid.themes import THEMES
-from orchid.viewer import builder
-from orchid.viewer.figures import MAX_LINES, figure_parts, sweep_legend
-from orchid.viewer.layout import Layout, LayoutStore
-from orchid.viewer.model import (
+from orchid.live.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
+from orchid.live.viewer.themes import THEMES
+from orchid.live.viewer import builder
+from orchid.live.viewer.figures import MAX_LINES, figure_parts, sweep_legend
+from orchid.live.viewer.layout import Layout, LayoutStore
+from orchid.live.viewer.model import (
     TIME, PanelSpec, default_xy, kinds_for, make_spec, panel_summary, plot_title, readouts_for, validate,
 )
 
@@ -208,7 +208,7 @@ def test_a_waterfall_is_saved_with_the_layout(tmp_path):
 
 def test_the_form_renders_for_a_multiline_with_a_waterfall():
     from dash import html
-    from orchid.viewer.app import _builder_children
+    from orchid.live.viewer.app import _builder_children
 
     def walk(c):
         yield c

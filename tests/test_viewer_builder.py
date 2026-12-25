@@ -3,9 +3,9 @@ the window; sensible defaults, and what changing a field does to the others. No 
 
 import numpy as np
 
-from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
-from orchid.viewer.builder import WINDOWS, change_field, draft_args, draft_for, form_fields, new_draft, options
-from orchid.viewer.model import TIME, PanelSpec, make_spec, validate
+from orchid.live.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
+from orchid.live.viewer.builder import WINDOWS, change_field, draft_args, draft_for, form_fields, new_draft, options
+from orchid.live.viewer.model import TIME, PanelSpec, make_spec, validate
 
 Z = AxisInfo("z", 0, "T", np.arange(3.0))
 X = AxisInfo("x", 1, "V", np.arange(4.0))
@@ -171,7 +171,7 @@ class TestEditingAnExistingPanel:
         assert (draft["target"], draft["kind"], draft["readout"], draft["x"], draft["y"]) == ("p3", "heatmap", "vna", "dim:freq", "axis:z")
         assert draft_args(draft) == {"kind": "heatmap", "readout": "vna", "x": "dim:freq", "y": "axis:z", "component": "phase",
                                      "index_axes": ("y",), "window": None, "colormap": None, "reverse": False, "centre": False,
-                                     "waterfall": False, "spacing": None}
+                                     "waterfall": False, "spacing": None, "scales": {}, "directions": {}}
 
     def test_a_panel_against_time_keeps_its_window(self):
         run = monitor()

@@ -72,7 +72,7 @@ pip install -e .          # orchid
 
 **Dependencies** (installed with orchid): `numpy`, `tqdm`, `pyyaml`, `tabulate`, `plotly`, `dash`, `qcodes`, `pymeasure`, `websockets`, `zarro`, `zarr`. qcodes and pymeasure are regular dependencies, not optional extras.
 
-Installing creates the `orchid-viewer` command for the [live viewer](#step-7-following-a-run-in-the-live-viewer). If you update orchid in an existing environment, run `pip install -e . --no-deps` once so the command appears (`python -m orchid.viewer` works without it).
+Installing creates the `orchid-viewer` command for the [live viewer](#step-7-following-a-run-in-the-live-viewer). If you update orchid in an existing environment, run `pip install -e . --no-deps` once so the command appears (`python -m orchid.live.viewer` works without it).
 
 ---
 
@@ -957,7 +957,7 @@ orchid-viewer                                   # in a terminal; opens http://12
 
 `bench.serve()` starts a small server inside your process (see [Architecture](#live-endpoint-and-viewer)). From then on **every run of that bench is streamed to the viewer**: sweeps, monitors, successful or not. If you run an experiment without calling `bench.serve()`, orchid prints a one-line hint the first time.
 
-> **Not seeing `orchid-viewer`?** The command is created when the package is installed. After updating orchid run `pip install -e . --no-deps` once, or use `python -m orchid.viewer`, which does the same thing.
+> **Not seeing `orchid-viewer`?** The command is created when the package is installed. After updating orchid run `pip install -e . --no-deps` once, or use `python -m orchid.live.viewer`, which does the same thing.
 
 #### Starting and stopping
 
@@ -1090,7 +1090,7 @@ Plots belong to the procedure name, as saved layouts do: an earlier run of the s
 
 The plots are made in the **sidebar**, which is always open (on a window under 900 px it sits above the plots). The **Plots** card lists the plots (a glyph for the type, the title and what it shows; click a row to scroll to its plot).
 
-* **+ Add plot** (next to the card's title, or in an empty slot of the layout) opens a small form, filled in from the top: **Plot type** (*Line*, *Multi-line* or *Heatmap*), **Readout**, **Component** (only for a readout with a `"component"` dimension), **X axis** and, for a heatmap, **Y axis** (for a multi-line plot, **One line per**), each with an *index* toggle, **Show** (the time window) when time is on an axis, **Colours** for a heatmap or a multi-line plot, and, for a multi-line plot, **Lines** (*waterfall* and its *spacing*). *Add* closes the form once the plot is added.
+* **+ Add plot** (next to the card's title, or in an empty slot of the layout) opens a small form, filled in from the top: **Plot type** (*Line*, *Multi-line* or *Heatmap*), **Readout**, **Component** (only for a readout with a `"component"` dimension), **X axis** and, for a heatmap, **Y axis** (for a multi-line plot, **One line per**), **Direction** under a line's or heatmap's axis that is swept there and back, **Show** (the time window) when time is on an axis or two readouts are plotted against each other, **Colours** for a heatmap or a multi-line plot, and, for a multi-line plot, **Lines** (*waterfall* and its *spacing*). The button at the right end of a field shows its scale (`Log auto`, `Linear`, `Index`) and opens a menu: the scales and *index* for an axis, the scale of the measured values at **Readout** for a line or a multi-line plot, the scale, *reverse* and *centre on 0* at **Colours** for a heatmap (see *Log scales*, *Index* and *Colours* below). A field without a button, such as time, has nothing to choose. From the keyboard: Enter or Space opens the menu, the arrow keys move in it, Enter or Space chooses, Esc closes it. *Add* closes the form once the plot is added.
 * The **⋯** menu at the end of a plot's row in the Plots list has **Edit…** (the same form for that plot), **Duplicate** (a copy right after it, to try other settings) and **Remove**. When editing, **Apply** changes the plot and keeps the form open (the button reads *✓ Applied* until you change a field), so you can try several settings in a row; **Close** puts the form away.
 * **Removing a plot** is immediate, while a run goes too (nothing stops the live plots to ask): a note at the bottom offers **Undo** for 8 seconds and puts the plot back where it was.
 
@@ -1099,7 +1099,7 @@ There are three plot types: a **line** draws the readout's value against x, a **
 | Run | Choices for x and y |
 |-----|---------------------|
 | sweep | every controller swept (both controllers of a parametric sweep), the readout's own dimensions (`freq`, a camera's `x` and `y`; unnamed ones are `index`, or `row` and `column`), then two sweep axes stacked into one (`Vsd ▸ Vgt`) |
-| monitor | `time`, then the readout's own dimensions |
+| monitor | `time`, then the readout's own dimensions; for a line of a number, also every other number read with it, each component on its own (see *One readout against another* below) |
 
 Every dimension that is not on x or y gets a **slider** under the plot (see below), so any slice can be shown: for example, with a VNA readout `S21` over `freq` in a sweep of `Vgt` and `Vsd`,
 
@@ -1129,13 +1129,23 @@ A heatmap sends at most 250 000 cells to the browser: above that, the axis that 
 
 **Refreshing.** While a run goes, a plot is redrawn only when the part of the run it shows has changed (a plot pinned on a slider to points already measured stays still), and a figure larger than about 2 MB (in practice a line against time with more than about 125 000 samples; a heatmap stays under it, since it sends at most 250 000 cells) is redrawn at most every 2 s. When the run ends, or when you change the theme, a slider, the selection or the layout, every plot is redrawn at once.
 
-**Colours.** A heatmap uses its theme's colour scale until you pick another in **Colours**. On *Orchid* and *Dark Orchid* that is a diverging green–cream–gold (green–dark–gold on Dark Orchid) for all data: centred on 0 when the data has both signs, so zero gets the middle colour, otherwise spread over the data's range. The maps: Viridis, Cividis, Inferno, Magma, Plasma or Greys (sequential, for a magnitude), RdBu or Balance (diverging, for signed data), Twilight (cyclic, for a phase). *reverse* flips the scale; *centre on 0* makes the colour range symmetric around zero, so zero always gets the middle colour (white on RdBu) — use it with the diverging maps; on data that is all positive it only uses the upper half of the scale. The choice is per plot and saved with the layout. On the dark *console* theme, maps whose low end is near black (Inferno, Magma) blend into the background where the data is low.
+**Colours.** A heatmap uses its theme's colour scale until you pick another in **Colours**. On *Orchid* and *Dark Orchid* that is a diverging green–cream–gold (green–dark–gold on Dark Orchid) for all data: centred on 0 when the data has both signs, so zero gets the middle colour, otherwise spread over the data's range. The maps: Viridis, Cividis, Inferno, Magma, Plasma or Greys (sequential, for a magnitude), RdBu or Balance (diverging, for signed data), Twilight (cyclic, for a phase). In the menu at the end of the field (for a multi-line plot, next to it), *reverse* flips the scale; for a heatmap, *centre on 0* makes the colour range symmetric around zero, so zero always gets the middle colour (white on RdBu) — use it with the diverging maps; on data that is all positive it only uses the upper half of the scale. The choice is per plot and saved with the layout. On the dark *console* theme, maps whose low end is near black (Inferno, Magma) blend into the background where the data is low.
 
 **Components.** A readout with a trailing dimension named `"component"` (at any position: `S21` with `mag` and `phase`, a lock-in with `X` and `Y`) shows one component at a time; pick it in the **Component** field. Axis titles and colour bars use the component's own unit from `data_units`, e.g. `S21 · mag (dB)`. A dimension of labels with another name is an ordinary dimension: labelled ticks on an axis, or a slider, with the chosen label shown next to its slider.
 
-**Index.** Tick *index* next to X or Y to draw that axis against the point number instead of its coordinate values (titles say `freq index`, `Vgt index`). Use it when the values are missing, change from run to run, or are stored as a component of the data rather than as an axis (an old `["f", "mag", "phase"]` image, where the frequency is itself a component: plot `mag` against the index, or `f` as its own component). Time has no index option.
+**Log scales.** An axis is log by itself when its values are evenly spaced in log: `np.geomspace(1e3, 1e7, 50)`, `np.logspace(...)`, or steps such as 1, 2, 5, 10, 20, 50 (all positive, at least four different values, at least a factor of 5 from the smallest to the largest; rounding, falling sweeps and there-and-back sweeps are fine). This goes for controllers and for a readout's own dimensions such as `freq`; the lines of a multi-line plot over such an axis also get evenly spaced colours. The button at the end of the axis then reads `Log auto` (`Linear auto` otherwise). *Linear* and *Log* in its menu overrule it, and are saved with the layout; the button then reads just `Linear` or `Log`. *Auto*, or choosing something else for the axis, goes back to automatic. Time, an index and a stacked axis are always linear.
 
-Plot type, component, axes, index choices, pins, window, colours and the waterfall are saved with the layout. A derived value (the minimum of a trace, a ratio of two components) is still a [virtual readout](#virtual-readouts):
+Measured values are linear until you choose otherwise: *Log* in the menu at the end of **Readout** for a line or a multi-line plot (not a waterfall, whose lines are a fixed step apart, so it has no button there), *Log* in the menu of **Colours** for a heatmap (not together with *centre on 0*: the one chosen last stays). The colour bar is labelled with the values themselves, and hovering shows the measured value. A log scale cannot show zero or negative values: they are left blank, and a chip next to the plot's title counts them (`12 ≤ 0 hidden`; on a heatmap's log axis, rows or columns). To see the size of a signed value on a log scale, record its absolute value as a [virtual readout](#virtual-readouts).
+
+**There and back (`reverse=True`).** A heatmap of a sweep that returns the way it went shows both directions side by side: the forward half, then the backward half mirrored, meeting at a line where the sweep turns. Both have the controller's real values on their axis and the same colours, so a hysteresis loop reads like one continuous picture, and during a run it fills in the order it is measured. Hovering names the direction. Zooming in one half zooms the other to the same values (the line in the middle is then where the two halves meet, not the turning point); a double-click resets both. **Direction**, under the axis in the form, shows only *Forward* or only *Backward* instead (the plot is then called *Hall map, backward*), for example in two plots next to each other. *Difference* is forward − backward at each value, so what doesn't depend on the direction disappears and the hysteresis stays: the colours are centred on 0, always linear, and named `Δ hall (mV)`; it fills in while the sweep comes back. (On a theme whose own colour scale runs one way it uses Orchid's green–cream–gold instead, which shows the sign; **Colours** picks another.) The choice is saved with the layout and has no effect on a run whose sweep doesn't come back. This works for an outer sweep on y as well, and for values you write there and back by hand. *Index* and stacked axes still show the points in the order they were measured.
+
+A **line** against such a sweep draws the way there in the usual colour and the way back in blue, with a legend under the title; **Direction** offers the same four choices. A kept run overlaid on it is drawn the same way (a loop in one colour, only one direction, or its difference), and is left out if its own sweep doesn't come back as the plot needs. A multi-line plot, whose colours already say which line is which, draws each loop in one colour.
+
+**One readout against another (monitors).** In a line plot of a number, **X axis** also lists the other numbers of the monitor, each component on its own: for example `lockin` *Y* against *lockin · X*. There is one point per sample, joined in the order they were measured and coloured by time (the legend under the title says from when to when), with the newest in the live colour. **Show** limits it to the last seconds or minutes. A long monitor is thinned to about 5000 points (chip: `every 3rd sample`). Choosing for **Component** what is on x swaps the two. Traces and images cannot go on x; make the number you need from them a virtual readout.
+
+**Index.** Tick *index* in the menu at the end of X or Y to draw that axis against the point number instead of its coordinate values (titles say `freq index`, `Vgt index`). Use it when the values are missing, change from run to run, or are stored as a component of the data rather than as an axis (an old `["f", "mag", "phase"]` image, where the frequency is itself a component: plot `mag` against the index, or `f` as its own component). The button then reads `Index` and the scales are greyed out until you untick it. Time has no index option.
+
+Plot type, component, axes, index choices, scales, pins, window, colours and the waterfall are saved with the layout. A derived value (the minimum of a trace, a ratio of two components) is still a [virtual readout](#virtual-readouts):
 
 ```python
 bench.add_virtual_readout("S21_min", sources=["S21"], transform=lambda d: float(d["S21"][0].min()), unit="dB")
@@ -1183,7 +1193,7 @@ On the bench side, `bench.serve(port=None, **options)` listens on **127.0.0.1 on
 
 #### Examples to try
 
-`examples/live_viewer_scenarios.py` runs simulated experiments built to exercise the viewer: 1D, 2D (snake), 3D with sliders, parametric axes, traces, images with components, camera frames, a lock-in's components, monitors with traces and events, a slow run to try Stop, a failing run, and a stress test. In one terminal:
+`examples/live_viewer_scenarios.py` runs simulated experiments built to exercise the viewer: 1D, 2D (snake), 3D with sliders, log-spaced axes (`logscan`), parametric axes, traces, images with components, camera frames, a lock-in's components, a lock-in's Y against X in a monitor (`loop`), monitors with traces and events, a slow run to try Stop, a failing run, and a stress test. In one terminal:
 
 ```bash
 python examples/live_viewer_scenarios.py list
@@ -1204,10 +1214,11 @@ and `orchid-viewer` in another. Options: `--repeat`, `--speed 0.2`, `--quick`, `
 | *Not connected. No endpoint found* | `bench.serve()` has not been called in the process that runs the experiment, or it is on another port. Print what it returned: `print(bench.serve().url)` and pass that to `--endpoint`. |
 | *The server refused the connection: wrong token* | The viewer read a different `~/.orchid/token` (another user, or another `ORCHID_HOME`). Give it the right one with `--token`. The viewer does not retry. |
 | `port 8765 is already in use` when serving | Another bench is serving on this machine, or an old session still is. Call `stop_serving()` there, or use `bench.serve(port=...)`. |
-| `orchid-viewer: command not found` | `pip install -e . --no-deps`, or use `python -m orchid.viewer`. |
+| `orchid-viewer: command not found`, or it stops with *No module named 'orchid.viewer'* | `pip install -e . --no-deps`, or use `python -m orchid.live.viewer`. The viewer's code moved to `orchid.live` after `v0.5.0`, and a command installed before that still looks in the old place. |
 | The plots of an old run are still there | By design: the last run stays until the next one starts. |
 | A plot asks to *choose one* of the components | The readout has a `"component"` dimension; pick one in **Edit** → *Component*. |
 | A heatmap title says `freq binned ×3` | The heatmap had more than 250 000 cells, so neighbouring points of that axis are averaged; plot fewer points (a smaller stack, or one block) to see every point. |
+| A plot's chip says `12 ≤ 0 hidden` | A log scale cannot show zero or negative values; choose *Linear* in **Edit**, or plot the absolute value (a virtual readout). |
 | The x axis of a trace jumps from run to run | Its values change between runs; tick *index* next to the axis in **Edit**. |
 | Plots saved before the line/heatmap form | Translated when the layout is loaded (a "current trace" becomes a line against the trace's axis, a "trace map" a heatmap, and so on) and saved in the new form at the next change. |
 | A saved plot is missing, with a note | Its readout or axis is not in this run, so it was left out; add it again or *Reset layout*. |
@@ -1295,7 +1306,17 @@ Outer index 2: fac sweeps  0 → 199   (forward)
 
 The vault is always aligned with the coordinate arrays: `vault["lockin_X"][i, j]` was measured at `Vgt[i]`, `fac[j]`, whichever way the row was swept. The live plot is aligned the same way. Hooks still receive the loop counters, i.e. the order in which points are visited, so on a backward row the `index` a hook sees and the stored position differ.
 
-Runs saved by older versions stored snake scans in visiting order, so their odd rows are reversed. New runs record `vault_layout: 2` in `procedure.yaml`; analysis code that flips odd rows by hand should only do so when that key is missing. `orchid.vault.open_run()` handles both. The vault itself also records the visiting order (`"scan": "snake"` or `"raster"` in its zarro manifest), so `zarro.open_vault(path).scan` and `.scan_order()` give it without orchid.
+A sweep with `reverse=True` (or any sweep that comes back the way it went) is not turned around: it already ends where the next row starts, so every row goes there first and then back, and the first half of the stored row is always the way there.
+
+Runs saved by older versions store snake scans differently; `vault_layout` in `procedure.yaml` says how, and `orchid.vault.open_run()` handles all of them, so analysis code only needs this when it reads `vault.zarr` directly:
+
+| `vault_layout` | Odd rows of a snake scan |
+|----------------|--------------------------|
+| missing        | In visiting order, so reversed |
+| `2`            | At their coordinates, but in a sweep with `reverse=True` the way there and the way back are swapped |
+| `3` (now)      | At their coordinates, the way there first |
+
+The vault itself also records the visiting order (`"scan": "snake"` or `"raster"` in its zarro manifest), so `zarro.open_vault(path).scan` and `.scan_order()` give it without orchid. A snake scan whose inner sweeps all come back by themselves is `"raster"`. In a 3D snake scan with one inner sweep that comes back and one that doesn't, `.scan_order()` is wrong for the one that does; `open_run()` knows better.
 
 ### Hysteresis (Forward + Backward)
 
@@ -2197,7 +2218,7 @@ or set `ORCHID_PORT=9000` in both places. Use this when two benches run on the s
 
 ```python
 # doc-test
-from orchid.endpoint.client import LiveClient
+from orchid.live.client import LiveClient
 
 with LiveClient() as client:                       # follows the endpoint on this machine
     client.wait(lambda c: c.connection == "connected")
@@ -2667,7 +2688,7 @@ Experiment procedure for sweep-based measurements.
 | `readouts`         | `list[str]`                 | `[]`                 | Readout names to record                     |
 | `settle_time`      | `float`                     | `0.0`                | Seconds to wait after set, before read      |
 | `readout_time`     | `float`                     | `0.0`                | Expected seconds per point for the instrument queries; only used by the duration estimate |
-| `snake`            | `bool`                      | `False`              | Alternate inner sweep direction             |
+| `snake`            | `bool`                      | `False`              | Alternate inner sweep direction (not for a sweep with `reverse=True`, which comes back by itself) |
 | `write_mode`       | `WriteMode`                 | `POINTWISE`          | When to flush data to disk                  |
 | `error_policy`     | `ErrorPolicy`               | `STOP_AND_SAVE`      | How to handle measurement errors            |
 | `max_retries`      | `int`                       | `3`                  | Retries for `RETRY_AND_SKIP` policy         |
@@ -2794,7 +2815,7 @@ No `dash-daq` required.
 
 ```bash
 orchid-viewer [--port PORT] [--endpoint URL] [--token TOKEN] [--theme THEME] [--keep-runs N] [--no-browser]
-python -m orchid.viewer ...            # the same, without the installed command
+python -m orchid.live.viewer ...            # the same, without the installed command
 ```
 
 A web page (default `http://127.0.0.1:8054`) that follows the runs of a bench that called [`bench.serve()`](#bench). See [Step 7](#step-7-following-a-run-in-the-live-viewer) for the tour.
@@ -2826,7 +2847,7 @@ A web page (default `http://127.0.0.1:8054`) that follows the runs of a bench th
 | `multiline` | one line against `x` per value of `y` (`y` is never a stacked axis) | two dimensions that do not move together | x |
 | `heatmap` | the value against `x` and `y` | two dimensions that do not move together | x, y |
 
-A panel is `PanelSpec(id, kind, title, readout, x=None, y=None, component=None, index_axes=(), slices={}, window=None, colormap=None, reverse=False, centre=False, waterfall=False, spacing=None)`. `x` and `y` are dimension ids: `axis:<controller>`, `dim:<name>` (the readout's own dimension; `dim:#<position>` without a name), `stack:<outer>,<inner>` (two sweep axes joined) or `time`. `component` is required for a readout with a `"component"` dimension and refused otherwise. `slices` pins sliders by the same ids (a sweep axis by the first controller on its dimension). `window` (seconds) needs time on an axis; time cannot be an index. `colormap` (one of `COLORMAPS`: Viridis, Cividis, Inferno, Magma, Plasma, Greys, RdBu, Balance, Twilight; None for the theme's scale), `reverse` apply to heatmaps and multi-line plots (the lines' colours), `centre` to heatmaps only; `waterfall` and `spacing` (a positive number in the readout's unit, None for automatic; needs `waterfall`) to multi-line plots only; an unknown name in a saved layout falls back to the theme's scale. A saved layout entry has these fields (format version 2); layouts of the earlier plot types (version 1, `axes` and `layer`) are translated on load.
+A panel is `PanelSpec(id, kind, title, readout, x=None, y=None, component=None, index_axes=(), slices={}, window=None, colormap=None, reverse=False, centre=False, waterfall=False, spacing=None, scales={}, directions={})`. `x` and `y` are dimension ids: `axis:<controller>`, `dim:<name>` (the readout's own dimension; `dim:#<position>` without a name), `stack:<outer>,<inner>` (two sweep axes joined), `time` or, for the x of a monitor's line, `readout:<name>` or `readout:<name>:<component>`. `component` is required for a readout with a `"component"` dimension and refused otherwise. `slices` pins sliders by the same ids (a sweep axis by the first controller on its dimension). `window` (seconds) needs time on an axis or a readout on x; time cannot be an index. `colormap` (one of `COLORMAPS`: Viridis, Cividis, Inferno, Magma, Plasma, Greys, RdBu, Balance, Twilight; None for the theme's scale), `reverse` apply to heatmaps and multi-line plots (the lines' colours), `centre` to heatmaps only; `waterfall` and `spacing` (a positive number in the readout's unit, None for automatic; needs `waterfall`) to multi-line plots only; `scales` holds `"linear"` or `"log"` for `x`, `y` (of a line and a multi-line plot: the values) and `z` (a heatmap's colours), and an axis that is not in it is automatic, measured values linear; `directions` holds `"forward"`, `"backward"` or `"difference"` for a line's `x` or a heatmap's `x` or `y` that shows only that of a there-and-back sweep (both when it is not in it; a difference cannot be log); an unknown name in a saved layout falls back to the theme's scale. A saved layout entry has these fields (format version 2); layouts of the earlier plot types (version 1, `axes` and `layer`) are translated on load.
 
 ### Data Browser (orchid-databrowser)
 
@@ -2844,7 +2865,7 @@ Python copied from it while it was part of orchid still runs once the package is
 ### LiveClient
 
 ```python
-from orchid.endpoint.client import LiveClient
+from orchid.live.client import LiveClient
 ```
 
 The viewer's connection to an endpoint, usable on its own. It connects in a background thread, reconnects by itself (with back-off), and keeps the last run in `client.run` while disconnected.
@@ -2877,7 +2898,7 @@ The viewer's connection to an endpoint, usable on its own. It connects in a back
 | `restore(runs)` | Keep released runs again, as far as there is room (undo) |
 | `held_runs()`, `find(run_id)`, `is_kept(run_id)` | Every run in memory once (current, then kept); one by id; whether it is kept |
 
-`LiveRun` (in `orchid.endpoint.state`) has `kind` (`"sweep"` or `"monitor"`), `name`, `axes`, `readouts`, `shape`, `status` (`None` while running, then `"completed"`, `"stopped"`, `"error"` or `"interrupted"`), `done`, `total`, `last_index`, `events`, `nbytes` (memory its arrays take), `data(name)` (the readout's array, NaN where not measured yet), `time` (monitor timestamps) and `written` (a sweep's mask of measured points). Hold `run.lock` while reading arrays that are still being filled.
+`LiveRun` (in `orchid.live.state`) has `kind` (`"sweep"` or `"monitor"`), `name`, `axes`, `readouts`, `shape`, `status` (`None` while running, then `"completed"`, `"stopped"`, `"error"` or `"interrupted"`), `done`, `total`, `last_index`, `events`, `nbytes` (memory its arrays take), `data(name)` (the readout's array, NaN where not measured yet), `time` (monitor timestamps) and `written` (a sweep's mask of measured points). Hold `run.lock` while reading arrays that are still being filled.
 
 ### WriteMode
 
@@ -2982,7 +3003,7 @@ All strategies inherit from `WriteStrategy`, which provides shared helpers:
 
 | Method               | Description                                           |
 |----------------------|-------------------------------------------------------|
-| `_maybe_snake()`     | Reverse sweep values on odd parent index (snake scan) |
+| `_maybe_snake()`     | Reverse sweep values on odd parent index (snake scan), unless they come back by themselves |
 | `_safe_read()`       | Read with error policy (retry/skip/ignore)            |
 | `_nan_value()`       | NaN placeholder matching readout shape                |
 | `_allocate_buffers()` | Pre-allocate numpy arrays for all readouts           |
@@ -3069,7 +3090,7 @@ d["settings"]["settle_time"]     # in seconds
 d["estimated_duration_s"]        # lower-bound estimate
 d["sweeps"][0]["controller"]      # first sweep's controller name
 d["sweeps"][0]["min"]            # sweep start value
-d["sweeps"][0]["max"]            # sweep end value
+d["sweeps"][0]["max"]            # sweep end value (the turning point with reverse=True)
 d["hooks"]["after_point"]        # None, or dict with "name", "doc", "source"
 ```
 
@@ -3164,7 +3185,7 @@ ds = xr.open_zarr("data/0001/vault.zarr")
 
 Readout and axis units are the variables' `units` attribute. A readout's per-component units (`data_units`) are not visible there yet. orchid's own reader keeps the short names: `open_run(path).to_xarray("S21")` gives `freq`, `component`, `time`.
 
-Older vaults need `zarro.upgrade_vault(path)` first (it adds the names and units and leaves the data and its `0.0` fill alone). Do not run it on snake scans written by orchid versions without `vault_layout: 2` in `procedure.yaml`: those store every other row reversed, which `open_run` corrects on the fly but plain xarray would not.
+Older vaults need `zarro.upgrade_vault(path)` first (it adds the names and units and leaves the data and its `0.0` fill alone). Do not run it on snake scans written by orchid versions without `vault_layout` in `procedure.yaml`: those store every other row reversed, which `open_run` corrects on the fly but plain xarray would not.
 
 ---
 
@@ -3240,6 +3261,7 @@ Older vaults need `zarro.upgrade_vault(path)` first (it adds the names and units
  └──────────────────────────────────────────┘        └─────────────────────────────┘
 ```
 
+* **Where the code is.** All of it is in `src/orchid/live/`: the connection (`protocol.py`, `state.py`, `publisher.py`, `server.py`, `client.py`) and the viewer (`viewer/`, with its themes and styles). Nothing in that folder uses the rest of orchid, so that it can become a package of its own; a test checks this. What the viewers are told about a procedure is put together outside it, in `src/orchid/bench_publisher.py`.
 * **The publisher.** `bench.serve()` gives the bench a `Publisher`, and the runner tells it when a run begins, every point or block measured, every event and how the run ended. It keeps the run in a `LiveRun`: arrays filled with NaN and a mask of the points written for a sweep, growing arrays for a monitor, the events, and the schema. It never raises into the experiment: if it fails it warns once and goes quiet for the rest of the run.
 * **Cursors, not queues.** Each connected viewer is a cursor into the run's state. A slow or stuck viewer finds, on its next turn, everything that changed meanwhile (or a full snapshot); it can neither slow the experiment nor grow a backlog.
 * **The stream equals the vault.** The arrays a viewer rebuilds from the messages are identical to what the run saves, in every write mode, for snake scans, 3D scans, monitors, and runs that are stopped, fail or are interrupted. A test per case compares them.

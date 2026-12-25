@@ -6,12 +6,12 @@ import numpy as np
 import pytest
 
 from orchid import Bench, ExperimentRunner, MonitorProcedure, Procedure, Sweep, TrailingDim
-from orchid.endpoint.client import LiveClient
-from orchid.themes import THEMES
+from orchid.live.client import LiveClient
+from orchid.live.viewer.themes import THEMES
 from orchid.vault import open_run
-from orchid.viewer import builder
-from orchid.viewer.figures import figure_for
-from orchid.viewer.model import default_panels, make_spec, validate
+from orchid.live.viewer import builder
+from orchid.live.viewer.figures import figure_for
+from orchid.live.viewer.model import default_panels, make_spec, validate
 
 FREQ = np.linspace(4e9, 8e9, 41)
 READOUTS = ["vna", "vna_mag", "vna_min"]

@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from orchid.endpoint.protocol import (
+from orchid.live.protocol import (
     CLIENT_TYPES, PROTOCOL_VERSION, SERVER_TYPES, Message, ProtocolError,
     axis_key, data_key, decode, encode, encode_message, split_key, trailing_key,
 )

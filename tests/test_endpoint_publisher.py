@@ -13,9 +13,9 @@ from orchid import TrailingDim
 from orchid import (
     Bench, ExperimentRunner, MonitorProcedure, MultiSweep, Procedure, Sweep, WriteMode,
 )
-from orchid.endpoint.protocol import decode, encode_message
-from orchid.endpoint.publisher import Publisher
-from orchid.endpoint.state import LiveRun, StateError
+from orchid.live.protocol import decode, encode_message
+from orchid.bench_publisher import BenchPublisher
+from orchid.live.state import LiveRun, StateError
 from orchid.vault import open_run
 
 FREQ = np.linspace(4e9, 8e9, 5)
@@ -105,7 +105,7 @@ def assert_same(viewer_run, vault):
 
 class TestIdleAndStates:
     def test_a_new_publisher_has_no_run(self):
-        publisher = Publisher()
+        publisher = BenchPublisher()
 
         assert publisher.run is None and publisher.state == "idle"
         assert publisher.hello_info()["run_state"] == "idle"
@@ -113,7 +113,7 @@ class TestIdleAndStates:
         assert publisher.request_stop() is False
 
     def test_states_follow_the_run(self, tmp_path):
-        publisher = Publisher()
+        publisher = BenchPublisher()
         seen = []
 
         def hook(index):
@@ -133,7 +133,7 @@ class TestRunsReachTheViewer:
     @pytest.mark.parametrize("snake", [False, True])
     @pytest.mark.parametrize("mode", MODES)
     def test_a_scan_is_identical_to_the_vault(self, tmp_path, mode, snake, every):
-        publisher = Publisher()
+        publisher = BenchPublisher()
         viewer = Viewer(publisher)
 
         vault, _ = scan(tmp_path, publisher, viewer, every=every, write_mode=mode, snake=snake)
@@ -144,7 +144,7 @@ class TestRunsReachTheViewer:
 
     def test_3d_scan(self, tmp_path):
         sweeps = [Sweep("x", [1.0, 2.0]), Sweep("y", [10.0, 20.0, 30.0]), Sweep("z", [100.0, 200.0, 300.0, 400.0])]
-        publisher = Publisher()
+        publisher = BenchPublisher()
         viewer = Viewer(publisher)
 
         vault, _ = scan(tmp_path, publisher, viewer, every=7, sweeps=sweeps, write_mode=WriteMode.PLANEWISE, snake=True)
@@ -152,7 +152,7 @@ class TestRunsReachTheViewer:
         assert_same(viewer.run, vault)
 
     def test_run_information_is_in_the_start_message(self, tmp_path):
-        publisher = Publisher()
+        publisher = BenchPublisher()
         viewer = Viewer(publisher)
         before = time.time()
 
@@ -170,7 +170,7 @@ class TestRunsReachTheViewer:
         assert started["shape"] == [3, 2]
 
     def test_a_run_that_is_not_saved_has_no_data_folder(self, tmp_path):
-        publisher = Publisher()
+        publisher = BenchPublisher()
         viewer = Viewer(publisher)
 
         bench = make_bench(tmp_path, publisher)
@@ -185,7 +185,7 @@ class TestRunsReachTheViewer:
 class TestHowRunsEnd:
     @pytest.mark.parametrize("mode", MODES)
     def test_stop_from_the_viewer(self, tmp_path, mode):
-        publisher = Publisher()
+        publisher = BenchPublisher()
         viewer = Viewer(publisher)
 
         vault, stops = scan(tmp_path, publisher, viewer, every=2, write_mode=mode, stop_after=7)
@@ -197,7 +197,7 @@ class TestHowRunsEnd:
 
     @pytest.mark.parametrize("mode", MODES)
     def test_an_error_is_reported_and_the_measured_points_kept(self, tmp_path, mode):
-        publisher = Publisher()
+        publisher = BenchPublisher()
         viewer = Viewer(publisher)
 
         with pytest.raises(RuntimeError, match="instrument gone"):
@@ -211,7 +211,7 @@ class TestHowRunsEnd:
 
     @pytest.mark.parametrize("mode", MODES)
     def test_ctrl_c_is_reported_as_interrupted(self, tmp_path, mode):
-        publisher = Publisher()
+        publisher = BenchPublisher()
         viewer = Viewer(publisher)
 
         vault, _ = scan(tmp_path, publisher, viewer, every=3, write_mode=mode, interrupt_after=5)
@@ -221,7 +221,7 @@ class TestHowRunsEnd:
         assert_same(viewer.run, vault)
 
     def test_a_failure_before_the_first_point_still_ends_the_run(self, tmp_path):
-        publisher = Publisher()
+        publisher = BenchPublisher()
         viewer = Viewer(publisher)
         bench = make_bench(tmp_path, publisher)
 
@@ -238,7 +238,7 @@ class TestHowRunsEnd:
 
 class TestMonitorRuns:
     def test_samples_and_controller_changes(self, tmp_path):
-        publisher = Publisher()
+        publisher = BenchPublisher()
         viewer = Viewer(publisher)
         bench = make_bench(tmp_path, publisher)
 
@@ -263,7 +263,7 @@ class TestMonitorRuns:
         assert viewer.started[0].fields["estimated_duration"] == 0.1
 
     def test_events_carry_the_unit_of_their_controller(self, tmp_path):
-        publisher = Publisher()
+        publisher = BenchPublisher()
         viewer = Viewer(publisher)
         bench = make_bench(tmp_path, publisher)
         bench.add_controller("rf", get_func=lambda: 0, set_func=lambda v: None)          # a controller without a unit
@@ -283,7 +283,7 @@ class TestMonitorRuns:
         assert events["rf"]["value"] is True and "unit" not in events["rf"]
 
     def test_a_failing_hook_is_reported_as_an_error(self, tmp_path):
-        publisher = Publisher()
+        publisher = BenchPublisher()
         viewer = Viewer(publisher)
         bench = make_bench(tmp_path, publisher)
 
@@ -300,7 +300,7 @@ class TestMonitorRuns:
         assert viewer.run.status == "error" and viewer.run.done == 6
 
     def test_stop_from_the_viewer_ends_the_monitor(self, tmp_path):
-        publisher = Publisher()
+        publisher = BenchPublisher()
         bench = make_bench(tmp_path, publisher)
         stops = []
 
@@ -319,7 +319,7 @@ class TestMonitorRuns:
 
 class TestLateAndSeveralViewers:
     def test_a_viewer_that_joins_mid_run_catches_up(self, tmp_path):
-        publisher = Publisher()
+        publisher = BenchPublisher()
         late = {}
 
         def join(index):
@@ -339,7 +339,7 @@ class TestLateAndSeveralViewers:
         assert late["viewer"].types[:2] == ["run_started", "snapshot"]
 
     def test_a_viewer_that_joins_after_the_end_gets_everything_at_once(self, tmp_path):
-        publisher = Publisher()
+        publisher = BenchPublisher()
         vault, _ = scan(tmp_path, publisher)
 
         viewer = Viewer(publisher)
@@ -351,7 +351,7 @@ class TestLateAndSeveralViewers:
         assert viewer.subscription.poll() == []
 
     def test_viewers_are_independent(self, tmp_path):
-        publisher = Publisher()
+        publisher = BenchPublisher()
         fast, slow = Viewer(publisher), Viewer(publisher)
 
         vault, _ = scan(tmp_path, publisher, fast, every=1)
@@ -361,7 +361,7 @@ class TestLateAndSeveralViewers:
         assert_same(slow.run, vault)
 
     def test_a_second_run_replaces_the_first_in_every_viewer(self, tmp_path):
-        publisher = Publisher()
+        publisher = BenchPublisher()
         viewer = Viewer(publisher)
         scan(tmp_path, publisher, viewer)
         first = viewer.run.run_id
@@ -376,7 +376,7 @@ class TestLateAndSeveralViewers:
         assert viewer.run.name == "q" and viewer.run.status == "completed" and viewer.run.shape == (3,)
 
     def test_a_viewer_waiting_before_any_run_gets_the_first_one(self, tmp_path):
-        publisher = Publisher()
+        publisher = BenchPublisher()
         viewer = Viewer(publisher)
         viewer.poll()
         assert viewer.run is None
@@ -388,14 +388,14 @@ class TestLateAndSeveralViewers:
 
 class TestWaiting:
     def test_wait_times_out_when_nothing_happens(self):
-        subscription = Publisher().subscribe()
+        subscription = BenchPublisher().subscribe()
 
         started = time.time()
         assert subscription.wait(0.05) is False
         assert time.time() - started >= 0.04
 
     def test_wait_returns_as_soon_as_something_is_written(self, tmp_path):
-        publisher = Publisher()
+        publisher = BenchPublisher()
         viewer = Viewer(publisher)
         woke = {}
 
@@ -413,7 +413,7 @@ class TestWaiting:
         assert woke["result"] is True and woke["after"] < 5
 
     def test_a_viewer_thread_following_a_running_scan_ends_up_identical(self, tmp_path):
-        publisher = Publisher()
+        publisher = BenchPublisher()
         viewer = Viewer(publisher)
         errors = []
         done = threading.Event()
@@ -440,7 +440,7 @@ class TestWaiting:
 
 class TestTheExperimentIsNeverHarmed:
     def test_a_failure_inside_the_publisher_is_reported_once_and_the_run_carries_on(self, tmp_path, monkeypatch):
-        publisher = Publisher()
+        publisher = BenchPublisher()
 
         def broken(self, index, data):
             raise StateError("simulated bug")
@@ -454,7 +454,7 @@ class TestTheExperimentIsNeverHarmed:
         assert isinstance(publisher.error, StateError)
 
     def test_the_next_run_publishes_again(self, tmp_path, monkeypatch):
-        publisher = Publisher()
+        publisher = BenchPublisher()
         with monkeypatch.context() as patch:
             patch.setattr(LiveRun, "set_point", lambda self, index, data: (_ for _ in ()).throw(StateError("x")))
             with pytest.warns(UserWarning):
@@ -467,8 +467,8 @@ class TestTheExperimentIsNeverHarmed:
         assert publisher.error is None and viewer.run.status == "completed" and viewer.run.done == 12
 
     def test_a_run_that_cannot_be_described_is_skipped_with_a_warning(self, tmp_path, monkeypatch):
-        publisher = Publisher()
-        monkeypatch.setattr("orchid.endpoint.publisher.live_run_from_procedure",
+        publisher = BenchPublisher()
+        monkeypatch.setattr("orchid.bench_publisher.live_run_from_procedure",
                             lambda proc: (_ for _ in ()).throw(StateError("cannot describe")))
 
         with pytest.warns(UserWarning, match="cannot describe"):
@@ -479,7 +479,7 @@ class TestTheExperimentIsNeverHarmed:
 
 class TestWaitingForNews:
     def test_a_new_viewer_is_woken_at_once_if_a_run_is_already_there(self, tmp_path):
-        publisher = Publisher()
+        publisher = BenchPublisher()
         scan(tmp_path, publisher)
 
         subscription = publisher.subscribe()

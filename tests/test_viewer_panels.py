@@ -5,8 +5,8 @@ latest point), and building a spec from the builder's fields."""
 import numpy as np
 import pytest
 
-from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
-from orchid.viewer.model import (
+from orchid.live.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
+from orchid.live.viewer.model import (
     TIME, PanelSpec, default_panels, dims_for, grid_axes, kinds_for, make_spec, panel_summary, panel_title, readouts_for,
     slice_notes, slider_dims, validate,
 )

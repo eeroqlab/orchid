@@ -10,11 +10,11 @@ import plotly.graph_objects as go
 import plotly.io as pio
 import pytest
 
-from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
-from orchid.themes import THEMES, plotly_template
-from orchid.viewer.app import BIG_FIGURE_BYTES, BIG_FIGURE_INTERVAL, refresh_plan
-from orchid.viewer.figures import _default_template, _Figure, payload_estimate
-from orchid.viewer.model import TIME, PanelSpec, data_key
+from orchid.live.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
+from orchid.live.viewer.themes import THEMES, plotly_template
+from orchid.live.viewer.app import BIG_FIGURE_BYTES, BIG_FIGURE_INTERVAL, refresh_plan
+from orchid.live.viewer.figures import _default_template, _Figure, payload_estimate
+from orchid.live.viewer.model import TIME, PanelSpec, data_key
 
 F = np.linspace(4e9, 8e9, 801)
 S = ReadoutInfo("s", "scalar", unit="A")
@@ -162,7 +162,7 @@ class TestRefreshPlan:
         run = sweep([(0, 0)])
         big = spec("heatmap", "tr", "dim:freq", "axis:y", pid="big")       # 801 x 4 cells: small, so force the threshold
         assert payload_estimate(run, big) == 801 * 4 * 4
-        import orchid.viewer.app as app
+        import orchid.live.viewer.app as app
         threshold = app.BIG_FIGURE_BYTES
         app.BIG_FIGURE_BYTES = 1000
         try:

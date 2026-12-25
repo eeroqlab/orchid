@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from ..endpoint.state import LiveRun
+from ..state import LiveRun
 
 __all__ = [
     "CompareRow", "DARK_PALETTE", "Event", "EventsView", "LIGHT_PALETTE", "Placement", "Selection", "chip_layout", "clear_selection", "compare_rows",

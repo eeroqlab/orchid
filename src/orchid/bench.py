@@ -163,15 +163,15 @@ class Bench:
 
         Listens on localhost only (port 8765, or ``$ORCHID_PORT``, or ``port``); viewers need the token
         in ``~/.orchid/token``. Returns the server; calling this again while serving returns the same one.
-        Fails with :class:`~orchid.endpoint.server.EndpointError` if the port is taken, for example by
+        Fails with :class:`~orchid.live.server.EndpointError` if the port is taken, for example by
         another bench that is serving. Stop with :meth:`stop_serving`.
         """
-        from .endpoint.publisher import Publisher
-        from .endpoint.server import EndpointServer
+        from .bench_publisher import BenchPublisher
+        from .live.server import EndpointServer
 
         if self._server is not None and self._server.running:
             return self._server
-        publisher = Publisher()
+        publisher = BenchPublisher()
         server = EndpointServer(publisher, port=port, **options).start()
         self._publisher, self._server = publisher, server
         return server

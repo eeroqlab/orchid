@@ -6,12 +6,12 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo
-from orchid.viewer.app import card_placement, with_zoom
-from orchid.viewer.arrangements import DEFAULT, LAYOUTS, ORDER, UNITS, arrange
-from orchid.viewer.figures import MINUS, cut_max, cut_value, num
-from orchid.viewer.model import PanelSpec, plot_title, plot_titles, slider_dims
-from orchid.viewer.rail import STALL_MIN, activity_text, run_summary, scan_direction
+from orchid.live.state import AxisInfo, LiveRun, ReadoutInfo
+from orchid.live.viewer.app import card_placement, with_zoom
+from orchid.live.viewer.arrangements import DEFAULT, LAYOUTS, ORDER, UNITS, arrange
+from orchid.live.viewer.figures import MINUS, cut_max, cut_value, num
+from orchid.live.viewer.model import PanelSpec, plot_title, plot_titles, slider_dims
+from orchid.live.viewer.rail import STALL_MIN, activity_text, run_summary, scan_direction
 
 S = ReadoutInfo("s", "scalar", unit="A")
 T = ReadoutInfo("t", "scalar", unit="V")
@@ -122,6 +122,10 @@ class TestNowStrip:
         assert scan_direction(sweep(snake=True, points=((0, 0), (0, 1)))) == "forward"
         assert scan_direction(sweep(snake=True, points=((0, 0), (1, 3), (1, 2)))) == "reverse"     # odd row: backwards
         assert scan_direction(sweep(snake=False)) is None
+        back = LiveRun(run_id="r", kind="sweep", name="s", readouts=[S], snake=True,
+                       axes=[AxisInfo("x", 0, "V", np.arange(3.0)), AxisInfo("y", 1, "V", np.array([0.0, 1.0, 1.0, 0.0]))])
+        back.set_point((1, 0), {"s": 1.0})
+        assert scan_direction(back) is None                                                      # there and back: never turned around
 
     def test_recent_values_come_in_the_order_they_were_measured(self):
         run = sweep(points=((0, 0), (0, 1), (1, 3), (1, 2), (1, 1)))
@@ -164,9 +168,9 @@ def test_negative_numbers_use_the_real_minus_sign():
 def test_every_theme_has_its_css_block_with_the_same_base_colours():
     import re
     from pathlib import Path
-    from orchid.themes import THEMES
+    from orchid.live.viewer.themes import THEMES
 
-    css = (Path(__file__).resolve().parent.parent / "src" / "orchid" / "assets" / "liveplot.css").read_text()
+    css = (Path(__file__).resolve().parent.parent / "src" / "orchid" / "live" / "viewer" / "assets" / "liveplot.css").read_text()
     for key, theme in THEMES.items():
         block = re.search(r"\.theme-" + re.escape(key) + r" \{(.*?)\}", css, re.S)
         assert block, key
@@ -177,7 +181,7 @@ def test_every_theme_has_its_css_block_with_the_same_base_colours():
 
 
 def test_dark_orchid_is_the_palette_on_black_with_a_gold_accent():
-    from orchid.themes import THEMES
+    from orchid.live.viewer.themes import THEMES
 
     dark = THEMES["orchid-dark"]
     assert (dark["surface"], dark["ink"], dark["accent"], dark["live"], dark["mode"]) == ("#0B0B0B", "#EEECE6", "#F3D27F", "#6FB08F", "dark")

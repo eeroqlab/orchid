@@ -6,8 +6,8 @@ import re
 import numpy as np
 import pytest
 
-from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
-from orchid.viewer.rail import (
+from orchid.live.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
+from orchid.live.viewer.rail import (
     Progress, Reading, format_duration, format_reading, format_value, next_range, position_rows, progress, readout_rows, schema_sections,
     stop_button,
 )
@@ -232,6 +232,22 @@ class TestPosition:
         run = LiveRun(run_id="r", kind="sweep", name="n", readouts=[S], axes=[axis])
         run.set_point((0,), {"s": 1.0})
         assert position_rows(run)[0][1] == Reading("\u20071.0", "mV", "1/3")         # figure space: as wide as a digit
+
+    @pytest.mark.parametrize("unit,low,high,first,last", [
+        ("Hz", 1e3, 1e7, "1.000 kHz", "10.00 MHz"), ("W", 1e-6, 1e-2, "1.000 µW", "10.00 mW"), ("mV", 0.01, 100, "10.00 µV", "100.0 mV"),
+        ("", 1e-3, 1e3, None, None), ("dB", 0.01, 100, None, None),
+    ])
+    def test_every_value_of_a_log_axis_picks_its_own_unit_in_one_width(self, unit, low, high, first, last):
+        axis = AxisInfo("f", 0, unit, np.geomspace(low, high, 61))
+        run = sweep(axes=(axis,))
+        texts = []
+        for i in range(61):
+            run.set_point((i,), {"s": 1.0, "u": 1.0})
+            ((_, reading),) = position_rows(run)
+            texts.append(reading)
+        assert len({len(r.number) for r in texts}) == 1 and all(float(r.number.strip()) > 0 for r in texts)
+        if first:
+            assert [f"{r.number.strip()} {r.unit}" for r in (texts[0], texts[-1])] == [first, last]
 
     def test_a_monitor_has_no_sweep_position(self):
         assert position_rows(monitor()) == []

@@ -7,11 +7,11 @@ import pytest
 import yaml
 
 from orchid import Bench, ExperimentRunner, TrailingDim
-from orchid.endpoint.client import LiveClient
-from orchid.themes import THEMES
+from orchid.live.client import LiveClient
+from orchid.live.viewer.themes import THEMES
 from orchid.vault import open_run
-from orchid.viewer.figures import figure_for
-from orchid.viewer.model import default_panels, validate
+from orchid.live.viewer.figures import figure_for
+from orchid.live.viewer.model import default_panels, validate
 
 F = np.linspace(4e9, 8e9, 11)
 

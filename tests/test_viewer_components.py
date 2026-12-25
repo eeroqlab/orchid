@@ -8,17 +8,17 @@ import json
 import numpy as np
 import pytest
 
-from orchid.endpoint.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
-from orchid.themes import THEMES
-from orchid.viewer import builder
-from orchid.viewer.events import LIGHT_PALETTE, compare_rows, event_records
-from orchid.viewer.figures import figure_and_note
-from orchid.viewer.layout import Layout, LayoutStore
-from orchid.viewer.model import (
+from orchid.live.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
+from orchid.live.viewer.themes import THEMES
+from orchid.live.viewer import builder
+from orchid.live.viewer.events import LIGHT_PALETTE, compare_rows, event_records
+from orchid.live.viewer.figures import figure_and_note
+from orchid.live.viewer.layout import Layout, LayoutStore
+from orchid.live.viewer.model import (
     MAX_TIME_ROWS, TIME, PanelSpec, component_dim, default_panels, make_spec, own_dims, plot_data, plot_title,
     resolve_own, validate,
 )
-from orchid.viewer.state import ViewerState
+from orchid.live.viewer.state import ViewerState
 
 THEME = THEMES["orchid"]
 F5 = np.linspace(4e9, 8e9, 5)
@@ -335,7 +335,7 @@ class TestSavedAndState:
 
 
 def test_the_form_renders_the_type_choice_a_component_dropdown_and_index_toggles():
-    from orchid.viewer.app import _builder_children
+    from orchid.live.viewer.app import _builder_children
     run = sweep()
     draft = builder.change_field(run, builder.new_draft(run, "heatmap"), "readout", "vna")
     text = json.dumps(_builder_children(run, draft), default=lambda o: o.to_plotly_json())
