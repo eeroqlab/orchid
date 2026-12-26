@@ -133,7 +133,7 @@ class TestForm:
         assert (draft["colormap"], draft["reverse"], draft["centre"]) == ("Cividis", True, False)
 
     def test_the_form_renders_the_dropdown_and_both_toggles(self):
-        from orchid.live.viewer.app import _builder_children
+        from orchid.live.viewer.page.form import _builder_children
         run = scan()
         text = json.dumps(_builder_children(run, builder.new_draft(run, "heatmap")), default=lambda o: o.to_plotly_json())
         assert '"name": "colormap"' in text and '"name": "reverse"' in text and '"name": "centre"' in text

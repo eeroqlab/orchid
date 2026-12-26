@@ -178,7 +178,7 @@ class TestTheCellBudget:
         assert note == "freq binned ×3"
 
     def test_the_binning_is_also_given_on_its_own_for_the_cards_chip(self):
-        from orchid.live.viewer.app import _panel_chip
+        from orchid.live.viewer.page.plots import _panel_chip
         from orchid.live.viewer.figures import figure_parts
 
         run, _ = self.scan()
@@ -213,7 +213,7 @@ class TestFormAndLayouts:
         assert (draft["x"], draft["y"]) == ("dim:freq", "axis:y")
 
     def test_a_stacked_axis_has_no_scale_button(self):
-        from orchid.live.viewer.app import _builder_children
+        from orchid.live.viewer.page.form import _builder_children
         run = cube()
         draft = builder.change_field(run, builder.new_draft(run, "line"), "x", "stack:z,x")
         text = json.dumps(_builder_children(run, draft), default=lambda o: o.to_plotly_json(), ensure_ascii=False)

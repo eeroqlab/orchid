@@ -1,4 +1,4 @@
-/* Orchid live viewer: the small browser-side helpers the Dash callbacks call (see viewer/app.py).
+/* Orchid live viewer: the small browser-side helpers the Dash callbacks call (see viewer/callbacks/browser.py).
    Nothing here talks to the server: it tracks the Shift key, binds Esc and background clicks to the Clear button,
    closes the Appearance menu when you turn to something else, counts the header's elapsed time once a second, lets
    the progress bar jump back (a new run) instead of sliding back, folds the rail's cards (remembered in this
