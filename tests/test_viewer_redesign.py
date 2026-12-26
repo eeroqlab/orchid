@@ -7,7 +7,8 @@ import numpy as np
 import pytest
 
 from orchid.live.state import AxisInfo, LiveRun, ReadoutInfo
-from orchid.live.viewer.app import card_placement, with_zoom
+from orchid.live.viewer.callbacks.plots import with_zoom
+from orchid.live.viewer.page.layouts import card_placement
 from orchid.live.viewer.arrangements import DEFAULT, LAYOUTS, ORDER, UNITS, arrange
 from orchid.live.viewer.figures import MINUS, cut_max, cut_value, num
 from orchid.live.viewer.model import PanelSpec, plot_title, plot_titles, slider_dims

@@ -208,7 +208,7 @@ def test_a_waterfall_is_saved_with_the_layout(tmp_path):
 
 def test_the_form_renders_for_a_multiline_with_a_waterfall():
     from dash import html
-    from orchid.live.viewer.app import _builder_children
+    from orchid.live.viewer.page.form import _builder_children
 
     def walk(c):
         yield c

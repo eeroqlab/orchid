@@ -276,7 +276,7 @@ def test_edit_opens_the_draft_of_that_panel_and_apply_updates_it_in_place():
 
 
 def test_after_apply_the_edit_form_stays_open_for_the_next_change():
-    from orchid.live.viewer.app import _builder_children
+    from orchid.live.viewer.page.form import _builder_children
 
     app, client = app_with_run()
     state = app.orchid_state
@@ -555,7 +555,7 @@ def two_readout_app():
 
 
 def test_the_sparkline_sits_after_its_readout_and_a_click_on_another_value_moves_it():
-    from orchid.live.viewer.app import _rail_live
+    from orchid.live.viewer.page.strip import _rail_live
     from orchid.live.viewer.layout import LayoutStore
 
     app = two_readout_app()
@@ -699,7 +699,7 @@ def test_a_stopped_run_shows_a_check_and_the_glyph_buttons_are_icons_with_names(
     app, _ = app_with_run()
     layout = json.dumps(app.server.test_client().get("/_dash-layout").get_json(), ensure_ascii=False)
     assert "lp-icon lp-icon-plus" in layout                                             # + Add plot
-    from orchid.live.viewer.app import _panel_divs, _plot_list
+    from orchid.live.viewer.page.plots import _panel_divs, _plot_list
     parts = json.dumps([_plot_list(app.orchid_state.client.run, app.orchid_state),
                         _panel_divs(app.orchid_state.client.run, app.orchid_state)],
                        default=lambda o: o.to_plotly_json(), ensure_ascii=False)
@@ -836,7 +836,7 @@ def test_the_page_is_the_sidebar_then_the_now_strip_the_toolbar_and_the_plots_wi
 # ── readings ──────────────────────────────────────────────────────────
 
 def test_a_reading_is_one_span_per_part_so_its_digits_stay_put():
-    from orchid.live.viewer.app import _reading_spans
+    from orchid.live.viewer.page.strip import _reading_spans
     from orchid.live.viewer.rail import Reading
 
     spans = [c.to_plotly_json()["props"] for c in _reading_spans(Reading("\u2007\u22123.50", "mV", "\u20077/41"))]
@@ -869,7 +869,7 @@ def test_the_plot_list_names_each_plot_and_says_what_it_is():
 
 
 def test_a_card_is_its_title_subtitle_and_plot_with_no_menu_and_no_colour_map_chip():
-    from orchid.live.viewer.app import _panel_chip, _panel_divs
+    from orchid.live.viewer.page.plots import _panel_chip, _panel_divs
     from orchid.live.viewer.themes import THEMES
 
     app, client = app_with_run()
@@ -954,7 +954,7 @@ def test_the_first_page_has_the_cards_in_their_places_already():
 
 
 def test_a_slider_row_is_one_short_line_with_latest_explained_on_hover():
-    from orchid.live.viewer.app import _control_bar
+    from orchid.live.viewer.page.plots import _control_bar
 
     app, client = app_with_run()
     panel = app.orchid_state.add("line", "s", "axis:x")
@@ -966,7 +966,7 @@ def test_a_slider_row_is_one_short_line_with_latest_explained_on_hover():
 
 
 def test_the_sparkline_has_no_label_and_says_what_it_is_on_hover():
-    from orchid.live.viewer.app import _rail_live
+    from orchid.live.viewer.page.strip import _rail_live
 
     app, client = app_with_run()
     for i in range(3):

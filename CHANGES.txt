@@ -1303,3 +1303,8 @@ Layouts saved before are translated when loaded.
     Orchid's, which shows the sign. A line against such a sweep draws the way back in a second colour (blue), with a
     legend, and has the Direction field too; kept runs behind it follow the choice. Multi-line plots are as before.
     src/orchid/live/viewer: model, figures, builder, layout, app. docs/orchid.md, tests/test_viewer_directions.py.
+106. Live viewer: viewer/app.py (1,610 lines) is split into small files; nothing changes in what the viewer shows or does.
+    app.py makes the app and puts the page together; viewer/page/ holds what the page looks like and viewer/callbacks/
+    what it does, one file per part of the page with the same name in both; viewer/viewing.py says which run a tab
+    looks at. Code that imported a helper from orchid.live.viewer.app finds it in one of those; create_app stays there.
+    src/orchid/live/viewer: app, viewing, page/, callbacks/, assets/viewer.js (a comment). docs/orchid.md, tests (imports).
