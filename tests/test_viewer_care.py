@@ -12,6 +12,7 @@ from orchid.live.state import AxisInfo, LiveRun, ReadoutInfo
 from orchid.live.viewer.themes import THEMES
 from orchid.live.viewer import app as viewer_app
 from orchid.live.viewer.app import create_app
+from orchid.live.viewer.callbacks import plots
 from orchid.live.viewer.figures import figure_for
 from orchid.live.viewer.layout import LayoutStore
 from orchid.live.viewer.model import TIME, PanelSpec
@@ -142,14 +143,14 @@ class TestPlotStates:
         app.orchid_state.sync()
         app.orchid_state.add("line", "s", "axis:y")
         panels = app.orchid_state.panels
-        real = viewer_app.figure_parts
+        real = plots.figure_parts
 
         def flaky(run, panel, theme, view=None, refs=()):
             if panel.id == panels[0].id:
                 raise RuntimeError("boom")
             return real(run, panel, theme, view, refs)
 
-        monkeypatch.setattr(viewer_app, "figure_parts", flaky)
+        monkeypatch.setattr(plots, "figure_parts", flaky)
         response = figures_request(app, [p.id for p in panels])
         figures = [response[pattern_key("lp-graph", p.id)]["figure"] for p in panels]
         assert notes(figures[0])[0] == "Could not draw this plot: RuntimeError: boom"

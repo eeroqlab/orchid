@@ -12,7 +12,7 @@ import pytest
 
 from orchid.live.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
 from orchid.live.viewer.themes import THEMES, plotly_template
-from orchid.live.viewer.app import BIG_FIGURE_BYTES, BIG_FIGURE_INTERVAL, refresh_plan
+from orchid.live.viewer.callbacks.plots import BIG_FIGURE_BYTES, BIG_FIGURE_INTERVAL, refresh_plan
 from orchid.live.viewer.figures import _default_template, _Figure, payload_estimate
 from orchid.live.viewer.model import TIME, PanelSpec, data_key
 
@@ -162,9 +162,9 @@ class TestRefreshPlan:
         run = sweep([(0, 0)])
         big = spec("heatmap", "tr", "dim:freq", "axis:y", pid="big")       # 801 x 4 cells: small, so force the threshold
         assert payload_estimate(run, big) == 801 * 4 * 4
-        import orchid.live.viewer.app as app
-        threshold = app.BIG_FIGURE_BYTES
-        app.BIG_FIGURE_BYTES = 1000
+        import orchid.live.viewer.callbacks.plots as plots
+        threshold = plots.BIG_FIGURE_BYTES
+        plots.BIG_FIGURE_BYTES = 1000
         try:
             _, seen = refresh_plan(run, [big], None, self.PAGE, 100.0)
             write(run, (0, 1))
@@ -177,7 +177,7 @@ class TestRefreshPlan:
             final, _ = refresh_plan(run, [big], seen, self.PAGE, 100.0 + BIG_FIGURE_INTERVAL + 0.2)
             assert final == {"big"}                                       # the end is never held back
         finally:
-            app.BIG_FIGURE_BYTES = threshold
+            plots.BIG_FIGURE_BYTES = threshold
 
     def test_small_figures_are_never_held_back(self):
         run = sweep([(0, 0)])

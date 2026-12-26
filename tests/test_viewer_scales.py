@@ -8,7 +8,8 @@ import pytest
 
 from orchid.live.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
 from orchid.live.viewer import builder
-from orchid.live.viewer.app import _builder_children, _panel_chip
+from orchid.live.viewer.page.form import _builder_children
+from orchid.live.viewer.page.plots import _panel_chip
 from orchid.live.viewer.figures import MAX_CELLS, _log_ticks, _ramp_t, figure_parts, payload_estimate
 from orchid.live.viewer.layout import Layout, LayoutStore
 from orchid.live.viewer.model import TIME, PanelSpec, axis_scale, dims_for, log_spaced, make_spec, panel_summary, validate

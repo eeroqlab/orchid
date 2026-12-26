@@ -335,7 +335,7 @@ class TestSavedAndState:
 
 
 def test_the_form_renders_the_type_choice_a_component_dropdown_and_index_toggles():
-    from orchid.live.viewer.app import _builder_children
+    from orchid.live.viewer.page.form import _builder_children
     run = sweep()
     draft = builder.change_field(run, builder.new_draft(run, "heatmap"), "readout", "vna")
     text = json.dumps(_builder_children(run, draft), default=lambda o: o.to_plotly_json())

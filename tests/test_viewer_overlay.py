@@ -13,7 +13,7 @@ from orchid.live.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
 from orchid.live.viewer.themes import THEMES
 from orchid.live.viewer.figures import REFERENCE_COLOURS, drawn_references, figure_parts, reference_colour
 from orchid.live.viewer.model import PanelSpec
-from orchid.live.viewer.app import _panel_chip
+from orchid.live.viewer.page.plots import _panel_chip
 from test_viewer_app import pattern_key
 from test_viewer_multiline import ys
 from test_viewer_runs import _runs_list, _viewed, card, figures_request, finish, page, send, start, texts

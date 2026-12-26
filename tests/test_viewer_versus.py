@@ -6,7 +6,7 @@ import pytest
 
 from orchid.live.state import AxisInfo, LiveRun, ReadoutInfo, TrailingDim
 from orchid.live.viewer import builder
-from orchid.live.viewer.app import _panel_chip
+from orchid.live.viewer.page.plots import _panel_chip
 from orchid.live.viewer.figures import MAX_SAMPLES, figure_parts, payload_estimate, sweep_legend
 from orchid.live.viewer.layout import Layout, LayoutStore
 from orchid.live.viewer.model import (
