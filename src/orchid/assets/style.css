@@ -259,6 +259,30 @@ body {
     overflow-x: auto;
     overflow-y: hidden;
 }
+/* While a sweep runs: the values stay readable, the controls do not answer */
+.strip-rack.is-locked .strip {
+    pointer-events: none;
+}
+.strip-rack.is-locked .vslider,
+.strip-rack.is-locked .sci-input,
+.strip-rack.is-locked .step-chips,
+.strip-rack.is-locked .nudge-row {
+    opacity: 0.35;
+}
+/* One line under the header: why the controls are locked, or what went wrong */
+.panel-notice:empty {
+    display: none;
+}
+.panel-notice {
+    padding: 8px 18px;
+    font-size: 13px;
+    color: var(--text);
+    background: var(--surface-alt);
+    border-left: 4px solid var(--warn);
+}
+.panel-notice.notice-error {
+    border-left-color: var(--over);
+}
 .strip-group {
     display: flex;
     gap: 10px;

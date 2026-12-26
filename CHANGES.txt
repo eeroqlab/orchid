@@ -1308,3 +1308,15 @@ Layouts saved before are translated when loaded.
     what it does, one file per part of the page with the same name in both; viewer/viewing.py says which run a tab
     looks at. Code that imported a helper from orchid.live.viewer.app finds it in one of those; create_app stays there.
     src/orchid/live/viewer: app, viewing, page/, callbacks/, assets/viewer.js (a comment). docs/orchid.md, tests (imports).
+107. Control panel, made safe to use next to runs:
+    - − and + step from the value the controller has now, not from what the page showed; fast clicks all count. The slider,
+      the field and the setpoint follow values changed elsewhere (notebook, sweep, another page, the instrument).
+    - During a sweep or record() the panel is locked: changes are refused with a message and no instrument is read.
+    - During a monitor the panel and the samples take turns on the instruments. The panel reads one controller at a time
+      (it read them all at once).
+    - read_only=True refuses every change; before, it only hid the controls. A line under the header says why a change was
+      not made. The value field is a text field without buttons of its own; controllers without limits have − and + below.
+    - New: panel.step(name, delta), controller.last_set. panel.set() raises ControlRefused during a sweep or if read_only.
+    bench["Vgt"] = 1 in a notebook works as before, also during a sweep.
+    src/orchid: bench_control.py (new), control_panel, bench, controller, runner, assets/style.css. docs/orchid.md,
+    tests/test_bench_control.py, tests/test_control_panel.py (new).

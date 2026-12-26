@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-import concurrent.futures
 import math
 import pathlib
 import threading
 import time
+import uuid
+from concurrent.futures import Future, TimeoutError as FutureTimeout
 from typing import TYPE_CHECKING
+
+from .bench_control import ControlRefused, is_readable
 
 if TYPE_CHECKING:
     from .bench import Bench
@@ -99,24 +102,31 @@ def _is_virtual(ctrl: Controller) -> bool:
     return isinstance(ctrl, VirtualController)
 
 
-def _is_readable(ctrl: Controller) -> bool:
-    """Return True if the controller can read back its current value.
-
-    VirtualControllers always qualify — their ``get()`` returns the cached
-    last-set value.  A PhysicalController is *set-only* when it has no
-    instrument binding **and** no explicit ``get_func``.
-    """
-    if _is_virtual(ctrl):
-        return True
-    if hasattr(ctrl, "instrument"):
-        return not (ctrl.instrument is None and ctrl.get_func is None)
-    return False
-
-
-def _fmt_sp(v: float, unit: str = "") -> str:
+def _fmt_sp(v: float | None, unit: str = "") -> str:
     """Format a setpoint value: sign prefix + fixed decimals + optional unit."""
+    if v is None:
+        return "—"
     sign = "−" if v < 0 else "+"
     return f"{sign}{abs(v):.4f}" + (f" {unit}" if unit else "")
+
+
+def _fmt_field(v: float | None) -> str:
+    return "" if v is None else f"{v:.10g}"
+
+
+def _fmt_lcd(v: float | None) -> str:
+    return "---" if v is None else f"{v:.4g}"
+
+
+def _limit_warning(v: float | None, lo: float, hi: float) -> tuple[str, str]:
+    """The text under the slider near or beyond a limit, and its class."""
+    if v is None:
+        return "", "limit-warn"
+    if v < lo or v > hi:
+        return "⚠ OUT OF LIMIT", "limit-warn limit-over"
+    if v < lo + (hi - lo) * 0.05 or v > hi - (hi - lo) * 0.05:
+        return "⚠ NEAR LIMIT", "limit-warn limit-near"
+    return "", "limit-warn"
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -124,55 +134,78 @@ def _fmt_sp(v: float, unit: str = "") -> str:
 # ══════════════════════════════════════════════════════════════════════
 
 
-class _SetterQueue:
-    """Dict-based pending-set store: putting the same key twice keeps only the last value.
+class _Change:
+    """What is still to be done to one controller: set it to ``amount``, or move it by ``amount``."""
 
-    The setter thread blocks in ``drain()`` until at least one value is
-    available, then atomically pops and returns everything.  Calling
-    ``stop()`` unblocks ``drain()`` and signals the thread to exit.
+    def __init__(self, kind: str, amount: float) -> None:
+        self.kind, self.amount = kind, amount
+        self.done: Future = Future()        # the value it got, or why it was not changed
+
+
+class _SetterQueue:
+    """The changes that wait for the setter thread, one per controller.
+
+    A new value replaces one that still waits; steps add up. The setter thread blocks in ``take()`` until there is
+    something to do. ``stop()`` lets it finish what waits and then end.
     """
 
     def __init__(self) -> None:
-        self._pending: dict[str, float] = {}
-        self._lock = threading.Lock()
-        self._event = threading.Event()
+        self._pending: dict[str, _Change] = {}
+        self._active: str | None = None
+        self._cond = threading.Condition()
         self._stopped = False
 
     # ── Producer side ─────────────────────────────────────────────────
 
-    def put(self, name: str, value: float) -> None:
-        """Queue a set; overwrites any previous pending value for *name*."""
-        with self._lock:
-            self._pending[name] = value
-        self._event.set()
+    def put(self, name: str, value: float) -> Future:
+        """Queue a set; replaces a waiting change of *name*."""
+        with self._cond:
+            return self._add(name, _Change("set", value))
+
+    def step(self, name: str, delta: float) -> Future:
+        """Queue a step; added to a waiting change of *name*."""
+        with self._cond:
+            waiting = self._pending.get(name)
+            if waiting is None:
+                return self._add(name, _Change("step", delta))
+            waiting.amount += delta
+            return waiting.done
+
+    def _add(self, name: str, change: _Change) -> Future:
+        replaced = self._pending.get(name)
+        if replaced is not None:
+            change.done = replaced.done     # who waits for the old change gets the value the controller ends at
+        self._pending[name] = change
+        self._cond.notify_all()
+        return change.done
 
     def stop(self) -> None:
-        """Signal the consumer thread to exit after draining."""
-        with self._lock:
+        """Signal the consumer thread to exit after what waits is done."""
+        with self._cond:
             self._stopped = True
-        self._event.set()
+            self._cond.notify_all()
 
     # ── Consumer side ─────────────────────────────────────────────────
 
-    def drain(self) -> dict[str, float] | None:
-        """Block until items are available or stopped.
+    def take(self) -> tuple[str, _Change] | None:
+        """The next change (blocks until there is one), or None when stopped and nothing waits."""
+        with self._cond:
+            self._active = None
+            self._cond.wait_for(lambda: self._pending or self._stopped)
+            if not self._pending:
+                return None
+            self._active = next(iter(self._pending))
+            return self._active, self._pending.pop(self._active)
 
-        Returns a snapshot dict or ``None`` when stop() was called.
-        """
-        while True:
-            self._event.wait()
-            self._event.clear()
-            with self._lock:
-                if self._pending:
-                    items, self._pending = self._pending, {}
-                    return items
-                if self._stopped:
-                    return None
+    def is_busy(self, name: str) -> bool:
+        """True while a change of *name* waits or is being made."""
+        with self._cond:
+            return name == self._active or name in self._pending
 
     @property
     def depth(self) -> int:
-        with self._lock:
-            return len(self._pending)
+        with self._cond:
+            return len(self._pending) + (self._active is not None)
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -187,10 +220,15 @@ class ControlPanel:
     with tab switching.  Controller writes are queued through a dedicated
     setter thread so blocking instrument I/O never stalls the UI.
 
+    While a sweep runs the panel is locked: it neither sets nor reads anything.
+    While a monitor runs it takes turns with the samples.
+
     Parameters
     ----------
     bench : Bench
         The lab bench whose controllers this panel controls.
+    read_only : bool
+        If ``True`` the panel only shows values and refuses every change.
     port : int
         TCP port for the Dash server (default ``8051``).
     controllers : list of str, optional
@@ -241,6 +279,12 @@ class ControlPanel:
         self._server_thread: threading.Thread | None = None
         self._wsgi_server = None
         self._last_error: str | None = None  # set by setter thread on exception
+        self._lcd: dict[str, str] = {}       # controller -> what its LCD shows
+        self._read_lock = threading.Lock()   # one round of readings at a time, however many pages are open
+        self._read_at = -math.inf
+        self._pages: set[str] = set()        # the pages this panel gave out
+        self._clicks: dict[tuple, int] = {}  # (page, controller, direction) -> clicks already done
+        self._clicks_lock = threading.Lock()
 
     # ── Public API ────────────────────────────────────────────────────
 
@@ -260,13 +304,33 @@ class ControlPanel:
         print("Control panel stopped.")
 
     def set(self, name: str, value: float) -> None:
-        """Queue a controller write.  Safe to call from any thread."""
+        """Queue a controller write.  Safe to call from any thread.
+
+        Raises :class:`~orchid.bench_control.ControlRefused` if the panel is read-only or a sweep is running.
+        """
+        self._check(name)
+        self._queue.put(name, float(value))
+
+    def step(self, name: str, delta: float) -> Future:
+        """Queue a move by ``delta`` from where the controller is.  The future gives the value it got."""
+        self._check(name)
+        return self._queue.step(name, float(delta))
+
+    def _check(self, name: str) -> None:
         if name not in self._ctrl_names:
             raise KeyError(
                 f"Controller {name!r} is not in this panel. "
                 f"Available: {self._ctrl_names}"
             )
-        self._queue.put(name, value)
+        why = self._locked()
+        if why is not None:
+            raise ControlRefused(why)
+
+    def _locked(self) -> str | None:
+        """Why nothing can be changed now, or None."""
+        if self.read_only:
+            return "This panel is read-only."
+        return self.bench._control.refusal()
 
     @property
     def is_running(self) -> bool:
@@ -276,21 +340,52 @@ class ControlPanel:
     # ── Setter thread ─────────────────────────────────────────────────
 
     def _start_setter_thread(self) -> None:
+        control = self.bench._control
+
         def _loop() -> None:
-            while True:
-                items = self._queue.drain()
-                if items is None:
-                    break
-                for name, val in items.items():
-                    try:
-                        self.bench[name] = val
-                        self._last_error = None
-                    except Exception as exc:
-                        self._last_error = f"{name}: {exc}"
-                        print(f"ControlPanel: error setting {name} = {val}: {exc}")
+            while (item := self._queue.take()) is not None:
+                name, change = item
+                try:
+                    value = (control.set if change.kind == "set" else control.step)(name, change.amount)
+                    self._last_error = None
+                    change.done.set_result(value)
+                except Exception as exc:
+                    self._last_error = str(exc) if name in str(exc) else f"{name} was not changed: {exc}"
+                    print(f"ControlPanel: {self._last_error}")
+                    change.done.set_exception(exc)
 
         self._setter_thread = threading.Thread(target=_loop, daemon=True)
         self._setter_thread.start()
+
+    # ── Readings ──────────────────────────────────────────────────────
+
+    def _read_all(self) -> None:
+        """Ask the instruments, unless another page just did or is doing so."""
+        if not self._read_lock.acquire(blocking=False):
+            return
+        try:
+            if time.monotonic() - self._read_at < 0.8 * self.readback_interval / 1000:
+                return
+            for name, value in self.bench._control.read(self._ctrl_names).items():
+                self._lcd[name] = "Err" if value is None else _fmt_lcd(value)
+            if self.bench._control.refusal() is None:
+                self._read_at = time.monotonic()
+        finally:
+            self._read_lock.release()
+
+    def _new_page(self) -> str:
+        page = uuid.uuid4().hex
+        self._pages.add(page)
+        return page
+
+    def _new_clicks(self, page: str, name: str, direction: int, count: int | None, triggered: bool) -> int:
+        """How many clicks of a − or + button were not counted yet. The browser puts fast clicks into one request."""
+        count, key = count or 0, (page, name, direction)
+        with self._clicks_lock:
+            # a page left open from an earlier panel: its older clicks are not ours
+            before = self._clicks.get(key, 0 if page in self._pages else count - bool(triggered and count))
+            self._clicks[key] = max(before, count)
+            return max(0, count - before)
 
     # ── Dash server ───────────────────────────────────────────────────
 
@@ -351,23 +446,17 @@ class ControlPanel:
 
         tabs = ["ALL"] + list(groups.keys())
 
-        # ── Read initial values (best-effort) ─────────────────────────
-        def _safe_get(name: str) -> float:
-            try:
-                return float(bench.controllers[name].get())
-            except Exception:
-                return 0.0
-
-        initial: dict[str, float] = {n: _safe_get(n) for n in ctrl_names}
+        control = bench._control
+        self._read_all()                    # so that the first page knows where everything is
 
         # ── Layout helpers ─────────────────────────────────────────────
 
         def _strip(name: str, color: str) -> html.Div:
             ctrl = bench.controllers[name]
-            val = initial[name]
+            val = control.current(name)     # None: not known
             unit = ctrl.unit or ""
             has_limits = ctrl.limits is not None
-            readable = _is_readable(ctrl)
+            readable = is_readable(ctrl) or _is_virtual(ctrl)
             is_virtual = _is_virtual(ctrl)
             # show LCD if readback is on (readable) OR controller is set-only
             show_lcd = panel.readback or not readable
@@ -379,7 +468,7 @@ class ControlPanel:
                 default_step = panel._steps.get(
                     name, opts[1] if len(opts) > 1 else opts[0]
                 )
-                slider_val = max(lo, min(hi, val))
+                slider_val = max(lo, min(hi, 0.0 if val is None else val))
                 marks = _nice_marks(lo, hi)
             else:
                 opts = []
@@ -408,7 +497,7 @@ class ControlPanel:
                     html.Span(
                         id={"role": lcd_role, "ch": name},
                         className="lcd-value",
-                        children=f"{val:.4g}",
+                        children=panel._lcd.get(name, _fmt_lcd(val)),
                     ),
                     html.Span(unit, className="lcd-unit"),
                 ])] if show_lcd else []),
@@ -460,19 +549,19 @@ class ControlPanel:
                         )
                     )
 
-                # ── Numeric input ─────────────────────────────────────────
-                input_kwargs: dict = dict(
-                    id={"role": "input", "ch": name},
-                    type="number",
-                    value=val,
-                    step=default_step,
-                    className="sci-input",
-                    debounce=True,
+                # ── Value field ───────────────────────────────────────────
+                # text, not number: a number field has −/+ and arrow keys of its own, which count from what the
+                # page shows instead of from where the controller is
+                children.append(
+                    dcc.Input(
+                        id={"role": "input", "ch": name},
+                        type="text",
+                        inputMode="decimal",
+                        value=_fmt_field(val),
+                        className="sci-input",
+                        debounce=True,
+                    )
                 )
-                if has_limits:
-                    input_kwargs["min"] = lo
-                    input_kwargs["max"] = hi
-                children.append(dcc.Input(**input_kwargs))
 
                 # ── Step chips + nudge ────────────────────────────────────
                 if opts:
@@ -494,35 +583,32 @@ class ControlPanel:
                             ],
                         ),
                     )
-                    children.append(
-                        html.Div(
-                            className="nudge-row",
-                            children=[
-                                html.Button(
-                                    "−",
-                                    id={"role": "nudge", "ch": name, "dir": -1},
-                                    className="nudge-btn",
-                                    n_clicks=0,
-                                ),
-                                html.Button(
-                                    "+",
-                                    id={"role": "nudge", "ch": name, "dir": 1},
-                                    className="nudge-btn",
-                                    n_clicks=0,
-                                ),
-                            ],
-                        ),
-                    )
-
-                # Stores and hidden sinks
+                children.append(
+                    html.Div(
+                        className="nudge-row",
+                        children=[
+                            html.Button(
+                                "−",
+                                id={"role": "nudge", "ch": name, "dir": -1},
+                                className="nudge-btn",
+                                n_clicks=0,
+                            ),
+                            html.Button(
+                                "+",
+                                id={"role": "nudge", "ch": name, "dir": 1},
+                                className="nudge-btn",
+                                n_clicks=0,
+                            ),
+                        ],
+                    ),
+                )
                 children.append(
                     dcc.Store(id={"role": "step-store", "ch": name}, data=default_step)
                 )
-                children.append(
-                    html.Span(
-                        id={"role": "sink", "ch": name}, style={"display": "none"}
-                    )
-                )
+
+            # What this page shows as the value, and (from _follow) that it changed somewhere else
+            children.append(dcc.Store(id={"role": "known", "ch": name}, data=val))
+            children.append(dcc.Store(id={"role": "real", "ch": name}, data=None))
 
             return html.Div(className="strip", children=children)
 
@@ -621,10 +707,13 @@ class ControlPanel:
                 children=children,
             )
 
-        rack_children: list = [_strip_group(g) for g in instr_groups]
-        if ga_groups:
-            rack_children.append(html.Div(id="rack-divider", className="rack-divider"))
-            rack_children += [_strip_group(g) for g in ga_groups]
+        def _rack() -> list:
+            children: list = [_strip_group(g) for g in instr_groups]
+            if ga_groups:
+                children.append(html.Div(id="rack-divider", className="rack-divider"))
+                children += [_strip_group(g) for g in ga_groups]
+            return children
+
         # ── Full layout ────────────────────────────────────────────────
         tab_buttons = [
             html.Button(
@@ -636,7 +725,7 @@ class ControlPanel:
             for t in tabs
         ]
 
-        has_readable = any(_is_readable(bench.controllers[n]) for n in ctrl_names)
+        has_readable = any(is_readable(bench.controllers[n]) or _is_virtual(bench.controllers[n]) for n in ctrl_names)
 
         intervals: list = [
             dcc.Interval(id="status-interval", interval=500, n_intervals=0),
@@ -650,7 +739,8 @@ class ControlPanel:
                 )
             )
 
-        app.layout = html.Div(
+        # built anew for every page that opens, with the values of that moment
+        app.layout = lambda: html.Div(
             id="app-root",
             className="app",
             children=[
@@ -706,9 +796,12 @@ class ControlPanel:
                         html.Div(className="chassis-screw"),
                     ],
                 ),
+                dcc.Store(id="page-id", data=panel._new_page()),
+                html.Div(id="panel-notice", className="panel-notice", role="status"),
                 html.Div(
+                    id="strip-rack",
                     className="strip-rack",
-                    children=rack_children,
+                    children=_rack(),
                 ),
                 dcc.Store(id="active-tab", data="ALL"),
                 dcc.Store(
@@ -737,17 +830,43 @@ class ControlPanel:
             prevent_initial_call=True,
         )
 
-        # RUN + FAULT LEDs — wired to setter queue depth and last error
+        # RUN + FAULT LEDs, the line that says why, and the lock during a sweep
         @app.callback(
             Output("led-run", "className"),
             Output("led-fault", "className"),
+            Output("panel-notice", "children"),
+            Output("panel-notice", "className"),
+            Output("strip-rack", "className"),
             Input("status-interval", "n_intervals"),
         )
-        def _update_leds(_n):
-            pending = panel._queue.depth
-            run_cls = "led led-amber pulse" if pending else "led led-green pulse"
-            fault_cls = "led led-red pulse" if panel._last_error else "led led-off"
-            return run_cls, fault_cls
+        def _update_status(_n):
+            pending, error, sweep = panel._queue.depth, panel._last_error, control.refusal()
+            return (
+                "led led-amber pulse" if pending else "led led-green pulse",
+                "led led-red pulse" if error else "led led-off",
+                sweep or error or "",
+                "panel-notice" + (" notice-lock" if sweep else " notice-error" if error else ""),
+                "strip-rack" + (" is-locked" if sweep else ""),
+            )
+
+        # A value changed somewhere else (a notebook, a sweep, another page, the instrument): tell this page.
+        # Asks no instrument: it uses the last readings.
+        @app.callback(
+            Output({"role": "real", "ch": ALL}, "data"),
+            Input("status-interval", "n_intervals"),
+            State({"role": "known", "ch": ALL}, "data"),
+            State({"role": "known", "ch": ALL}, "id"),
+        )
+        def _follow(_n, known, ids):
+            if panel._read_at == -math.inf:
+                panel._read_all()           # a sweep was running when the panel started
+            out = []
+            for shown, cid in zip(known, ids):
+                name = cid["ch"]
+                # while a change waits, the page shows what was asked for
+                value = None if panel._queue.is_busy(name) else control.current(name)
+                out.append({"value": value} if value is not None and control.differs(name, value, shown) else no_update)
+            return out
 
         # Active tab → update tab button classes (clientside)
         app.clientside_callback(
@@ -869,168 +988,109 @@ class ControlPanel:
             State({"role": "strip-group", "instr": ALL}, "id"),
         )
 
-        # Per-controller callbacks
-        for name in ctrl_names:
+        # Per-controller callbacks: one for everything that can change a value, so that a control moved by the
+        # page itself is never taken for the user's hand
+        def _register(name: str) -> None:
             ctrl = bench.controllers[name]
-            has_limits = ctrl.limits is not None
-            readable = _is_readable(ctrl)
-            show_lcd = panel.readback or not readable
+            unit = ctrl.unit or ""
+            bounded = ctrl.limits is not None and not panel.read_only
+            mirrors = not is_readable(ctrl) and not _is_virtual(ctrl)     # set-only: the LCD shows the last set value
 
-            if has_limits:
-                lo, hi = ctrl.limits
-                soft_lo = lo + (hi - lo) * 0.05
-                soft_hi = hi - (hi - lo) * 0.05
-                unit = ctrl.unit or ""
+            def at(role: str, **more) -> dict:
+                return {"role": role, "ch": name, **more}
 
-                # Slider ↔ input sync + queue set + limit warning
-                # For set-only controllers also update the lcd-sp element
-                _sync_outputs = [
-                    Output({"role": "input", "ch": name}, "value"),
-                    Output({"role": "slider", "ch": name}, "value"),
-                    Output({"role": "sp-text", "ch": name}, "children"),
-                    Output({"role": "limit", "ch": name}, "children"),
-                    Output({"role": "limit", "ch": name}, "className"),
+            def within(value: float) -> float:
+                return value if ctrl.limits is None else max(ctrl.limits[0], min(ctrl.limits[1], value))
+
+            def shown(value: float | None) -> list:
+                """The outputs that show ``value``."""
+                out = [value, _fmt_sp(value, unit)]
+                if not panel.read_only:
+                    out.append(_fmt_field(value))
+                if bounded:
+                    out += [no_update if value is None else within(value),
+                            *_limit_warning(value, *ctrl.limits)]
+                if mirrors:
+                    out.append(_fmt_lcd(value))
+                return out
+
+            outputs = [Output(at("known"), "data"), Output(at("sp-text"), "children")]
+            if not panel.read_only:
+                outputs.append(Output(at("input"), "value"))
+            if bounded:
+                outputs += [Output(at("slider"), "value"), Output(at("limit"), "children"), Output(at("limit"), "className")]
+            if mirrors:
+                outputs.append(Output(at("lcd-sp"), "children"))
+
+            inputs, states = {"real": Input(at("real"), "data")}, {"known": State(at("known"), "data")}
+            if not panel.read_only:
+                inputs.update(field=Input(at("input"), "value"), minus=Input(at("nudge", dir=-1), "n_clicks"),
+                              plus=Input(at("nudge", dir=1), "n_clicks"))
+                states.update(step=State(at("step-store"), "data"), page=State("page-id", "data"))
+            if bounded:
+                inputs["slider"] = Input(at("slider"), "value")
+
+            @app.callback(output=outputs, inputs=inputs, state=states, prevent_initial_call=True)
+            def _change(real, known, field=None, minus=None, plus=None, slider=None, step=None, page=None):
+                # One request can carry several changes. What the user did comes before what changed elsewhere.
+                nothing = [no_update] * len(outputs)
+                came = {(cid["role"], cid.get("dir")) for cid in ctx.triggered_prop_ids.values()}
+                try:
+                    if not panel.read_only:
+                        clicks = (panel._new_clicks(page, name, 1, plus, ("nudge", 1) in came)
+                                  - panel._new_clicks(page, name, -1, minus, ("nudge", -1) in came))
+                        if clicks and step:
+                            # not from what the page shows: the bench steps from where the controller is
+                            return shown(panel.step(name, clicks * step).result(timeout=2.0))
+                        value = None
+                        if ("input", None) in came and field != _fmt_field(known):
+                            try:
+                                value = float(field)
+                            except (TypeError, ValueError):
+                                value = math.nan
+                            if not math.isfinite(value):
+                                return shown(known)             # an emptied field, or not a number
+                        elif ("slider", None) in came and (known is None or slider != within(known)):
+                            value = float(slider)
+                        if value is not None and value != known:
+                            panel.set(name, value)
+                            return shown(within(value))
+                    if ("real", None) in came and real:
+                        return shown(real["value"])
+                    return nothing                              # the page moved it, or nothing changed
+                except FutureTimeout:
+                    return nothing                              # it waits for a sample; _follow shows it when it is done
+                except Exception:                               # refused or failed: the line under the header says why
+                    return shown(control.current(name))
+
+            if not bounded:
+                return
+
+            # Step chip → update step store + highlight + slider step
+            @app.callback(
+                Output(at("step-store"), "data"),
+                Output(at("step-chip", step=ALL), "className"),
+                Output(at("slider"), "step"),
+                Input(at("step-chip", step=ALL), "n_clicks"),
+                State(at("step-chip", step=ALL), "id"),
+                prevent_initial_call=True,
+            )
+            def _on_step_chip(_clicks, chip_ids):
+                trig = ctx.triggered_id
+                if trig is None:
+                    return no_update, [no_update] * len(chip_ids), no_update
+                step = float(trig["step"])
+                classes = [
+                    "step-chip step-chip-on" if abs(float(cid["step"]) - step) < 1e-12 else "step-chip"
+                    for cid in chip_ids
                 ]
-                if show_lcd and not readable:
-                    _sync_outputs.append(
-                        Output({"role": "lcd-sp", "ch": name}, "children")
-                    )
+                return step, classes, step
 
-                @app.callback(
-                    *_sync_outputs,
-                    Input({"role": "slider", "ch": name}, "value"),
-                    Input({"role": "input", "ch": name}, "value"),
-                    prevent_initial_call=True,
-                )
-                def _sync(
-                    slider_val,
-                    input_val,
-                    _name=name,
-                    _lo=lo,
-                    _hi=hi,
-                    _soft_lo=soft_lo,
-                    _soft_hi=soft_hi,
-                    _unit=unit,
-                    _readable=readable,
-                    _show_lcd=show_lcd,
-                ):
-                    triggered = ctx.triggered_id
-                    val = (
-                        slider_val
-                        if triggered and triggered.get("role") == "slider"
-                        else input_val
-                    )
-                    if val is not None:
-                        panel.set(_name, float(val))
-                    sp = _fmt_sp(float(val), _unit) if val is not None else "—"
-                    # Limit warning
-                    v = float(val) if val is not None else _lo
-                    if v < _lo or v > _hi:
-                        lim_txt, lim_cls = "⚠ OUT OF LIMIT", "limit-warn limit-over"
-                    elif v < _soft_lo or v > _soft_hi:
-                        lim_txt, lim_cls = "⚠ NEAR LIMIT", "limit-warn limit-near"
-                    else:
-                        lim_txt, lim_cls = "", "limit-warn"
-                    result = [val, val, sp, lim_txt, lim_cls]
-                    if _show_lcd and not _readable:
-                        result.append(f"{float(val):.4g}" if val is not None else "---")
-                    return result
+        for name in ctrl_names:
+            _register(name)
 
-                # Step chip → update step store + highlight + slider step
-                @app.callback(
-                    Output({"role": "step-store", "ch": name}, "data"),
-                    Output({"role": "step-chip", "ch": name, "step": ALL}, "className"),
-                    Output({"role": "slider", "ch": name}, "step"),
-                    Output({"role": "input", "ch": name}, "step"),
-                    Input({"role": "step-chip", "ch": name, "step": ALL}, "n_clicks"),
-                    State({"role": "step-chip", "ch": name, "step": ALL}, "id"),
-                    prevent_initial_call=True,
-                )
-                def _on_step_chip(_clicks, chip_ids, _name=name):
-                    trig = ctx.triggered_id
-                    if trig is None:
-                        return (
-                            no_update,
-                            [no_update] * len(chip_ids),
-                            no_update,
-                            no_update,
-                        )
-                    step = float(trig["step"])
-                    classes = [
-                        "step-chip step-chip-on"
-                        if abs(float(cid["step"]) - step) < 1e-12
-                        else "step-chip"
-                        for cid in chip_ids
-                    ]
-                    return step, classes, step, step
-
-                # Nudge − / + → bump value by current step
-                @app.callback(
-                    Output(
-                        {"role": "slider", "ch": name}, "value", allow_duplicate=True
-                    ),
-                    Output(
-                        {"role": "input", "ch": name}, "value", allow_duplicate=True
-                    ),
-                    Input({"role": "nudge", "ch": name, "dir": -1}, "n_clicks"),
-                    Input({"role": "nudge", "ch": name, "dir": 1}, "n_clicks"),
-                    State({"role": "slider", "ch": name}, "value"),
-                    State({"role": "step-store", "ch": name}, "data"),
-                    prevent_initial_call=True,
-                )
-                def _on_nudge(_m, _p, current_val, step, _name=name, _lo=lo, _hi=hi):
-                    trig = ctx.triggered_id
-                    if trig is None or current_val is None:
-                        return no_update, no_update
-                    direction = float(trig["dir"])
-                    new_val = round(
-                        max(_lo, min(_hi, current_val + direction * step)), 10
-                    )
-                    panel.set(_name, new_val)
-                    return new_val, new_val
-
-            else:
-                # No limits: input only → queue set
-                unit = ctrl.unit or ""
-
-                _no_lim_outputs = [
-                    Output({"role": "sink", "ch": name}, "children"),
-                    Output({"role": "sp-text", "ch": name}, "children"),
-                ]
-                if show_lcd and not readable:
-                    _no_lim_outputs.append(
-                        Output({"role": "lcd-sp", "ch": name}, "children")
-                    )
-
-                @app.callback(
-                    *_no_lim_outputs,
-                    Input({"role": "input", "ch": name}, "value"),
-                    prevent_initial_call=True,
-                )
-                def _set_no_limits(
-                    input_val,
-                    _name=name,
-                    _unit=unit,
-                    _readable=readable,
-                    _show_lcd=show_lcd,
-                ):
-                    if input_val is not None:
-                        panel.set(_name, float(input_val))
-                    sp = (
-                        _fmt_sp(float(input_val), _unit)
-                        if input_val is not None
-                        else "—"
-                    )
-                    result = [no_update, sp]
-                    if _show_lcd and not _readable:
-                        result.append(
-                            f"{float(input_val):.4g}"
-                            if input_val is not None
-                            else "---"
-                        )
-                    return result
-
-        # Readback — parallel reads via thread pool (readable controllers only)
+        # Readback: what the instruments say (a virtual controller: what was set). Nothing is read during a sweep;
+        # the LCDs then show the values the sweep sets.
         if panel.readback and has_readable:
 
             @app.callback(
@@ -1039,16 +1099,12 @@ class ControlPanel:
                 State({"role": "lcd", "ch": ALL}, "id"),
             )
             def _update_readbacks(_n, ids):
-                names = [i["ch"] for i in ids]
-
-                def _read(nm: str) -> str:
-                    try:
-                        return f"{float(bench.controllers[nm].get()):.4g}"
-                    except Exception:
-                        return "Err"
-
-                with concurrent.futures.ThreadPoolExecutor() as pool:
-                    return list(pool.map(_read, names))
+                panel._read_all()
+                by_reading = control.refusal() is None
+                return [
+                    panel._lcd[i["ch"]] if by_reading and i["ch"] in panel._lcd else _fmt_lcd(control.current(i["ch"]))
+                    for i in ids
+                ]
 
         # ── Start WSGI server ──────────────────────────────────────────
         try:

@@ -2067,9 +2067,9 @@ Each controller gets a vertical strip containing (top to bottom):
 - **SP row** — current setpoint with `+`/`−` sign prefix
 - **Vertical slider** — for controllers with `limits`; sets on mouse release only
 - **Limit warning** — `⚠ NEAR LIMIT` / `⚠ OUT OF LIMIT` when close to or beyond bounds
-- **Numeric input** — free-type value, respects `min`/`max` when limits are set
-- **Step chips** — click to change the active step size (auto-computed from range)
-- **Nudge buttons** — `−` / `+` bump the value by the active step
+- **Value field** — type a value and press Enter; values beyond the limits are clamped
+- **Step chips** — click to change the active step size (auto-computed from range), for controllers with `limits`
+- **Nudge buttons** — `−` / `+` move the controller by the active step, from the value it has now
 
 Strips are grouped by instrument. A separator line divides groups in the rack.
 
@@ -2092,6 +2092,19 @@ panel = ControlPanel(bench)
 # Show a specific subset
 panel = ControlPanel(bench, controllers=["Vgt", "Vbg", "fac"])
 ```
+
+#### Values changed elsewhere
+
+The slider, the field and the setpoint follow the controller, whoever sets it: a notebook line, a sweep, another open page, or, with readback on, someone at the instrument itself. `−` and `+` first read the instrument and step from there, not from what the page shows. Two cases go by the value last set through orchid instead: a controller that cannot be read, and one whose reading has not reached the set value yet (a magnet still ramping), so steps add up to the target. If neither is known, a step is refused until you set a value.
+
+#### While a run goes
+
+| Run | The panel |
+|-----|-----------|
+| Sweep, `record()` | Locked: every change is refused with a message, and the instruments are not read. The values the sweep sets are still shown. It unlocks when the run ends, also after an error or an interrupt. |
+| Monitor | Works. The panel and the run take turns: a change waits until the sample being measured is finished, and the next sample waits for the change. Every change is in the run's event log. |
+
+This holds for the panel only. A notebook line such as `bench["Vgt"] = 1` still sets the controller at once, also during a sweep.
 
 #### Step sizes
 
@@ -2129,15 +2142,18 @@ Theme and accent choice persist across browser refreshes via `localStorage`.
 |-----|---------|
 | **PWR** | Solid green — panel server is running |
 | **RUN** | Pulsing green — idle; pulsing amber — setter queue has pending writes |
-| **FAULT** | Off — no errors; pulsing red — last instrument write threw an exception (clears on next successful write) |
+| **FAULT** | Off — no errors; pulsing red — the last change was not made; the line under the header says why (clears on the next successful change) |
 
 #### Programmatic set
 
-`panel.set()` is safe to call from any thread:
+`panel.set()` and `panel.step()` are safe to call from any thread:
 
 ```python
 panel.set("Vgt", 0.5)
+panel.step("Vgt", 0.01)   # 0.01 up from where it is
 ```
+
+Both raise `orchid.bench_control.ControlRefused` during a sweep and on a `read_only` panel.
 
 #### Stopping
 
@@ -2167,7 +2183,7 @@ The panel listens on this computer only. `host="0.0.0.0"` lets other computers o
 panel = ControlPanel(bench, host="0.0.0.0")
 ```
 
-The panel has no password: anyone who can reach that address can change your controllers. Add `read_only=True` to only show values.
+The panel has no password: anyone who can reach that address can change your controllers. Add `read_only=True` to only show values; such a panel refuses every change.
 
 ### Live Viewer Recipes
 
@@ -2767,13 +2783,13 @@ panel.stop()
 | Argument            | Type                        | Default | Description                                                                      |
 |---------------------|-----------------------------|---------|----------------------------------------------------------------------------------|
 | `bench`             | `Bench`                     | required | The lab bench whose controllers this panel controls                             |
-| `read_only`         | `bool`                      | `False` | Show the controllers' values only: no sliders or set controls                    |
+| `read_only`         | `bool`                      | `False` | Only show the controllers' values: no controls, and every change is refused      |
 | `host`              | `str`                       | `"127.0.0.1"` | Address to listen on; `"0.0.0.0"` lets other computers on the network in, [without a password](#from-another-computer) |
 | `port`              | `int`                       | `8051`  | TCP port for the Dash server                                                     |
 | `controllers`       | `list[str]` or `None`       | `None`  | Names to show; `None` shows all controllers in `bench`                           |
 | `open_browser`      | `bool`                      | `False` | Open a browser tab automatically on `start()`                                   |
 | `readback`          | `bool`                      | `True`  | Poll each controller's current value periodically and display on the LCD        |
-| `readback_interval` | `int`                       | `2000`  | Readback poll period in milliseconds. Reads run in parallel via a thread pool.  |
+| `readback_interval` | `int`                       | `2000`  | Readback poll period in milliseconds. One controller is read at a time; nothing is read during a sweep. |
 | `steps`             | `dict[str, float]` or `None`| `None`  | Override the default active step size per controller (used by slider and nudge buttons) |
 
 #### Methods and properties
@@ -2782,18 +2798,19 @@ panel.stop()
 |---------------------|-----------------------------------------------------------|
 | `start()`           | Start the setter thread and Dash server                   |
 | `stop()`            | Drain the setter queue and shut down the server           |
-| `set(name, value)`  | Queue a controller write. Safe to call from any thread.   |
+| `set(name, value)`  | Queue a controller write. Safe to call from any thread. Raises `ControlRefused` during a sweep or if `read_only`. |
+| `step(name, delta)` | Queue a move by `delta` from the controller's present value; same rules as `set`. Returns a future with the new value. |
 | `is_running`        | `True` while the Dash server thread is alive              |
 
 #### UI behaviour
 
 - **Instrument tabs** — auto-generated from `ctrl.instrument.name`; controllers with no instrument appear under `"Custom"`. Clientside switching (instant).
-- **Bounded controllers** (`limits` set) — vertical slider (sets on mouse release) + step chips + nudge `−`/`+` buttons + numeric input.
-- **Unbounded controllers** — numeric input only.
+- **Bounded controllers** (`limits` set) — vertical slider (sets on mouse release) + step chips + nudge `−`/`+` buttons + value field.
+- **Unbounded controllers** — value field and nudge buttons; the step is set with `steps=`.
 - **Step chips** — 4 options auto-computed from the range; click to change the active step for slider snapping and nudge size. Override with `steps=`.
-- **LCD readback** — 7-segment DSEG7 font; polled every `readback_interval` ms via a thread pool.
+- **LCD readback** — 7-segment DSEG7 font; polled every `readback_interval` ms, one controller at a time.
 - **Limit warnings** — `⚠ NEAR LIMIT` (within 5 % of a bound) and `⚠ OUT OF LIMIT` displayed below the slider.
-- **Last-value-wins** — if the same controller is changed multiple times before the setter thread drains, only the final value is applied.
+- **Last-value-wins** — if the same controller is changed multiple times before the setter thread drains, only the final value is applied. Steps add up.
 - **Status LEDs** — PWR (always green), RUN (amber while queue has pending writes), FAULT (red on setter exception, clears on next success).
 - **Appearance menu** — dark/light theme toggle + 6 accent colour swatches; persists via `localStorage`.
 

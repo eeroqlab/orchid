@@ -74,8 +74,14 @@ class ControllerBase(abc.ABC):
         self.limit_policy = limit_policy
         # Runtime state — not included in repr/eq
         self._limit_hit: bool = False
+        self._last_set: float | None = None     # the value last applied, by whoever set it
         self._limit_log: list[LimitEntry] = []
         self._sweep_index: tuple = ()   # set by runner before each aset()
+
+    @property
+    def last_set(self) -> float | None:
+        """The value last set through orchid (after limits), or None if it was never set."""
+        return self._last_set
 
     # ── Limit helpers ─────────────────────────────────────────────────
 
@@ -214,6 +220,7 @@ class PhysicalController(ControllerBase):
             self.instrument.set(self.attr, value)
         else:
             raise RuntimeError(f"Controller {self.name!r} is read-only (no setter)")
+        self._last_set = value
 
     async def aget(self) -> Any:
         """Read current value asynchronously."""
@@ -235,6 +242,7 @@ class PhysicalController(ControllerBase):
             await self.instrument.aset(self.attr, value)
         else:
             raise RuntimeError(f"Controller {self.name!r} is read-only (no setter)")
+        self._last_set = value
 
     def __repr__(self) -> str:
         src = self.attr or "callable"
@@ -317,6 +325,11 @@ class VirtualController(ControllerBase):
         self._binding = binding
         self._registry = registry   # live reference — not a copy
         self._last_value: float = float(initial)
+
+    @property
+    def last_set(self) -> float | None:
+        """The value last set (or ``initial``), or None if there is none."""
+        return None if np.isnan(self._last_value) else self._last_value
 
     # ── Internal ──────────────────────────────────────────────────────
 

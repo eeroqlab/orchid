@@ -900,7 +900,8 @@ class ExperimentRunner:
         """Run a sweep experiment asynchronously."""
         publisher = _publisher(proc)
         try:
-            return await self._arun(proc, publisher, print_summary)
+            with proc.bench._control.sweep(proc.name):      # a control panel is locked until the run ends
+                return await self._arun(proc, publisher, print_summary)
         except BaseException as exc:
             _end(publisher, _status_of(exc))    # a run that fails anywhere still tells its viewers
             raise
@@ -1054,13 +1055,14 @@ class ExperimentRunner:
         unknown = [n for n in names if n not in bench.readouts]
         if unknown:
             raise ValueError(f"unknown readout(s) {unknown}; the bench has {sorted(bench.readouts)}")
-        metadata = {"controllers": _controller_snapshot(bench), **(meta or {})}
-        proc = Procedure(name=name, bench=bench, sweeps=[], readouts=names, tags=list(tags), metadata=metadata)
-        self._run_state = {"writer": None, "pbar": None, "data_dir": None, "proc": proc}
-        try:
-            return _run_coro(self._arecord(proc, given))
-        except (KeyboardInterrupt, asyncio.CancelledError):
-            return self._handle_interrupt()
+        with bench._control.sweep(name):                    # a control panel waits; the snapshot reads instruments too
+            metadata = {"controllers": _controller_snapshot(bench), **(meta or {})}
+            proc = Procedure(name=name, bench=bench, sweeps=[], readouts=names, tags=list(tags), metadata=metadata)
+            self._run_state = {"writer": None, "pbar": None, "data_dir": None, "proc": proc}
+            try:
+                return _run_coro(self._arecord(proc, given))
+            except (KeyboardInterrupt, asyncio.CancelledError):
+                return self._handle_interrupt()
 
     async def _arecord(self, proc: Procedure, given: dict) -> Path:
         publisher = _publisher(proc)
@@ -1243,32 +1245,33 @@ class ExperimentRunner:
                 virt_names = [r for r in proc.readouts
                               if isinstance(proc.bench.readouts[r], VirtualReadout)]
 
-                for rname in phys_names:
-                    readout = proc.bench.readouts[rname]
-                    try:
-                        data[rname] = await readout.aread()
-                    except Exception as e:
-                        print(f"  Warning: read error for '{rname}' at sample {sample_idx}: {e}")
-                        data[rname] = _nan_for_readout(readout)
+                async with proc.bench._control.sample():    # a control panel waits until the sample is measured
+                    for rname in phys_names:
+                        readout = proc.bench.readouts[rname]
+                        try:
+                            data[rname] = await readout.aread()
+                        except Exception as e:
+                            print(f"  Warning: read error for '{rname}' at sample {sample_idx}: {e}")
+                            data[rname] = _nan_for_readout(readout)
 
-                for rname in virt_names:
-                    vrd = proc.bench.readouts[rname]
-                    try:
-                        if vrd.setup is not None:
-                            await _acall_hook(vrd.setup)
-                            source_data = {}
-                            for src in vrd.sources:
-                                try:
-                                    source_data[src] = await proc.bench.readouts[src].aread()
-                                except Exception as e:
-                                    print(f"  Warning: re-read error for '{src}' (setup of '{rname}'): {e}")
-                                    source_data[src] = _nan_for_readout(proc.bench.readouts[src])
-                            data[rname] = await vrd.acompute(source_data)
-                        else:
-                            data[rname] = await vrd.acompute(data)
-                    except Exception as e:
-                        print(f"  Warning: compute error for virtual '{rname}' at sample {sample_idx}: {e}")
-                        data[rname] = _nan_for_readout(vrd)
+                    for rname in virt_names:
+                        vrd = proc.bench.readouts[rname]
+                        try:
+                            if vrd.setup is not None:
+                                await _acall_hook(vrd.setup)
+                                source_data = {}
+                                for src in vrd.sources:
+                                    try:
+                                        source_data[src] = await proc.bench.readouts[src].aread()
+                                    except Exception as e:
+                                        print(f"  Warning: re-read error for '{src}' (setup of '{rname}'): {e}")
+                                        source_data[src] = _nan_for_readout(proc.bench.readouts[src])
+                                data[rname] = await vrd.acompute(source_data)
+                            else:
+                                data[rname] = await vrd.acompute(data)
+                        except Exception as e:
+                            print(f"  Warning: compute error for virtual '{rname}' at sample {sample_idx}: {e}")
+                            data[rname] = _nan_for_readout(vrd)
 
                 timestamp = time.time()
                 writer.append(data, timestamp=timestamp)

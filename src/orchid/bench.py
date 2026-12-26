@@ -142,6 +142,9 @@ class Bench:
     _publisher: Any = field(default=None, init=False, repr=False)
     _server: Any = field(default=None, init=False, repr=False)
 
+    # What a control panel sets and reads through (see bench_control.py); the runner tells it about its runs
+    _control: Any = field(default=None, init=False, repr=False, compare=False)
+
     # Event suppression flag — set by suppress_events() during bulk operations
     _suppress_events: bool = field(default=False, init=False, repr=False)
 
@@ -152,7 +155,10 @@ class Bench:
     _fridge_warned: bool = field(default=False, init=False, repr=False)
 
     def __post_init__(self):
+        from .bench_control import BenchControl
+
         self.data_root = Path(self.data_root)
+        self._control = BenchControl(self)
         if self.fridge is not None:
             if not isinstance(self.fridge, str) or not self.fridge.strip():
                 raise ValueError(f"fridge must be a non-empty name, not {self.fridge!r}")
