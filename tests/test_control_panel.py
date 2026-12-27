@@ -316,6 +316,91 @@ class TestLocked:
         assert page.shows("V")[0] == 0.2
 
 
+class TestTogglesAndChoices:
+    @pytest.fixture
+    def held(self):
+        return {"RF": "OFF", "coupling": "AC"}
+
+    @pytest.fixture
+    def bench(self, tmp_path, held):
+        bench = Bench(data_root=tmp_path, fridge="test")
+        bench.add_controller("RF", kind="toggle", choices={True: "ON", False: "OFF"}, get_func=lambda: held["RF"],
+                             set_func=lambda v: held.update(RF=v))
+        bench.add_controller("coupling", kind="choice", choices=["AC", "DC"], get_func=lambda: held["coupling"],
+                             set_func=lambda v: held.update(coupling=v))
+        bench.add_controller("heater", kind="toggle", set_func=lambda v: held.update(heater=v))
+        bench.add_controller("Vgt", set_func=lambda v: held.update(Vgt=v), unit="V")
+        bench.add_readout("cur", kind="scalar", unit="nA", get_func=lambda: 0.0)
+        return bench
+
+    @staticmethod
+    def shows(page, name):
+        return page[at("pick", name), "value"], page[at("sp-text", name), "children"]
+
+    def test_they_have_a_switch_or_a_list_and_nothing_to_step(self, bench, start):
+        page = Page(start(bench))
+        assert self.shows(page, "RF") == (False, "OFF") and page[at("lcd", "RF"), "children"] == "OFF"
+        assert [o["value"] for o in page[at("pick", "coupling"), "options"]] == ["AC", "DC"]
+        assert not [k for k in page.props if '"RF"' in k and ("nudge" in k or "slider" in k or '"input"' in k)]
+
+    def test_picking_sets_the_instrument(self, bench, held, start):
+        panel = start(bench)
+        page = Page(panel)
+        page.fire(at("pick", "RF"), "value", True)
+        page.fire(at("pick", "coupling"), "value", "DC")
+        settle(panel)
+        page.tick()
+        assert held == {"RF": "ON", "coupling": "DC"}
+        assert self.shows(page, "RF") == (True, "ON") and self.shows(page, "coupling") == ("DC", "DC")
+
+    def test_neither_side_is_lit_until_a_set_only_toggle_is_set(self, bench, held, start):
+        panel = start(bench)
+        page = Page(panel)
+        assert page[at("pick", "heater"), "value"] is None and page[at("lcd-sp", "heater"), "children"] == "—"
+        page.fire(at("pick", "heater"), "value", False)                 # off is a value too
+        settle(panel)
+        assert held["heater"] is False and page[at("lcd-sp", "heater"), "children"] == "OFF"
+
+    def test_the_page_follows_the_notebook_and_the_instrument(self, bench, held, start):
+        panel = start(bench, readback_interval=0)
+        page = Page(panel)
+        bench["RF"] = "on"
+        page.tick()
+        assert self.shows(page, "RF") == (True, "ON")
+        page.fire("readback-interval", "n_intervals", 1)
+        held["RF"], held["coupling"] = "OFF", "GND"                     # not one of the choices
+        page.fire("readback-interval", "n_intervals", 2)
+        page.tick()
+        assert self.shows(page, "RF") == (False, "OFF") and page[at("lcd", "coupling"), "children"] == "GND"
+
+    def test_locked_during_a_sweep(self, bench, held, start):
+        panel = start(bench)
+        page = Page(panel)
+
+        def during(index):
+            page.fire(at("pick", "RF"), "value", True)
+        ExperimentRunner().run(Procedure(name="scan", bench=bench, readouts=["cur"], sweeps=[Sweep("Vgt", [0, 1])], before_point=during))
+        settle(panel)
+        assert held["RF"] == "OFF" and self.shows(page, "RF") == (False, "OFF")
+
+    def test_read_only(self, bench, held, start):
+        page = Page(start(bench, read_only=True))
+        assert key(at("pick", "RF")) not in page.props
+        bench["RF"] = True
+        page.tick()
+        assert page[at("sp-text", "RF"), "children"] == "ON"
+
+    def test_from_python(self, bench, held, start):
+        panel = start(bench)
+        panel.set("RF", "on")
+        settle(panel)
+        assert held["RF"] == "ON"
+        with pytest.raises(ValueError, match="coupling can be 'AC', 'DC'"):
+            panel.set("coupling", "GND")
+        with pytest.raises(ControlRefused, match="it is a toggle, which has no steps"):
+            panel.step("RF", 1).result(timeout=2)
+
+
 class TestQueue:
     def test_a_new_value_replaces_a_waiting_one_and_steps_add_up(self):
         queue = _SetterQueue()

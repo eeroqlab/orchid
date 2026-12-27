@@ -12,7 +12,7 @@ from typing import Any, Callable
 import numpy as np
 
 from .bench import Bench
-from .controller import ControllerBase, Controller
+from .controller import ControllerBase, Controller, require_numbers
 from .vault import comes_back
 
 
@@ -301,6 +301,8 @@ class Procedure:
                 ]
             elif isinstance(sweep.controller, str):
                 sweep.controller = self.bench.controllers[sweep.controller]
+            require_numbers("only numbers can be swept. Set it before the run, or in a hook",
+                            sweep.controllers if isinstance(sweep, MultiSweep) else [sweep.controller])
         # Validate readout names
         for rname in self.readouts:
             if rname not in self.bench.readouts:

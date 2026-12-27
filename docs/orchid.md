@@ -318,6 +318,32 @@ bench.add_controller(
 )
 ```
 
+#### Toggles and choices
+
+A controller is a number unless you say otherwise. `kind="toggle"` is on or off, `kind="choice"` is one of a list:
+
+```python
+bench.add_controller("RF", kind="toggle", instrument="vna", attr="rf_output")
+bench.add_controller("coupling", kind="choice", choices=["AC", "DC"], instrument="lockin", attr="coupling")
+
+bench["RF"] = True            # or "on" / "off", 1 / 0
+bench["coupling"] = "DC"
+bench["coupling"] = "GND"     # ValueError: coupling can be 'AC', 'DC'; not 'GND'
+```
+
+If the instrument uses other words or codes, `choices` says what it gets for each value. Readings are translated back the same way:
+
+```python
+bench.add_controller("RF", kind="toggle", choices={True: "ON", False: "OFF"}, instrument="vna", attr="output")
+bench.add_controller("filter", kind="choice", choices={"off": 0, "50 Hz": 1, "50 and 100 Hz": 2},
+                     instrument="lockin", attr="notch")
+```
+
+- `get_func` and `set_func` work as for a number. A toggle without a getter is unknown until it is first set.
+- A choice that was picked at the instrument and is not in the list is returned as the instrument gives it.
+- Toggles and choices have no limits, and a toggle has no unit. They can't be swept, or be part of a virtual controller or a gate array: each of these is an error when you define it. Set them before a run or in a hook.
+- During a monitor their changes are events, like those of a number, and the control panel shows a switch or a list.
+
 #### Summary: which approach to use
 
 | Situation                              | Approach                                    |
@@ -329,6 +355,8 @@ bench.add_controller(
 | Non-standard access pattern            | `get_func=..., set_func=...`                |
 | Read-only value                        | `get_func=...` (no `set_func`)              |
 | Computed / derived quantity            | `get_func=..., set_func=...` with logic     |
+| On / off                               | `kind="toggle"`                             |
+| One of a fixed list                    | `kind="choice", choices=[...]`              |
 | Cross-capacitance virtual gate (linear) | `add_virtual_controller("name", binding={...})` |
 | Non-linear virtual gate (callable)     | `add_virtual_controller("name", binding=fn)` |
 | Fan-out to multiple channels equally   | `add_controller_binding("name", [...])`     |
@@ -837,7 +865,7 @@ runner.record(bench, values={"S21": data}, name="vna_check",
 
 - Each readout is saved whole, with its units and trailing dimensions: `S21` above is one `(2, 801)` array over `component` × `freq`, so there is no need to split it into magnitude and phase or to save the frequencies yourself.
 - `values` takes `{readout name: value}`; each value must have the readout's shape (`()` for a scalar), in the order of its dimensions, or `record` refuses it before writing anything. A virtual readout listed next to a given value is computed from it.
-- `metadata.yaml` gets the bench's metadata, `controllers` (the value and unit of every controller at that moment; `null` for one that cannot be read) and then `meta`, whose keys win. `procedure.yaml` says `kind: record`.
+- `metadata.yaml` gets the bench's metadata, `controllers` (the value and unit of every controller at that moment, [as for any run](#controller-values-saved-with-a-run)) and then `meta`, whose keys win. `procedure.yaml` says `kind: record`.
 - It returns the run folder. With `bench.serve()` the live viewer shows it like any run.
 
 Read it back like any run:
@@ -896,6 +924,22 @@ points_written: 41                       # sweeps: grid points measured; monitor
 `points_written` against `total_points` in `procedure.yaml` says how far a stopped or failed sweep got; the [Data Browser](#data-browser-orchid-databrowser) shows it as "stopped · 20%". Runs from before it was recorded don't have it.
 
 `open_run(path)` reads them back as `run.started` and `run.finished` (timezone-aware `datetime`s), `run.duration` (seconds), `run.status` and `run.fridge`. All but `fridge` come from zarro's reader (zarro 0.2.6 or newer); `duration` is `duration_s`, else `finished` − `started`. A run that never recorded its end has `started` (from `metadata.yaml`, which zarro writes as the run starts, else from `procedure.yaml`) and `finished = None`; runs from before these were recorded have `None` for all four. (The vault's own `date` attribute is when its metadata was last written, which is the end of the run, not its start.)
+
+#### Controller values saved with a run
+
+Every saved run (sweep, monitor and `record()`) reads all controllers of the bench once as it starts, after the `before_experiment` hook, and keeps them in `metadata.yaml`. So a run also says where the gates were that it did not sweep:
+
+```yaml
+controllers:
+  Vgt: {value: 0.35, unit: V}
+  RF: {value: true, unit: null}
+  coupling: {value: DC, unit: null}
+  atten: {value: null, unit: dB}        # not known
+```
+
+`read_metadata(path)["controllers"]` gives them back. A controller that can't be read back (set-only or virtual) has the value last set through orchid. `null` means that the value is not known or that the instrument did not answer; this never stops a run. A `controllers` entry of your own in the procedure's `metadata` is kept instead.
+
+The controllers are read one after the other, so many slow instruments delay the start of the run. `Bench(save_controllers=False)`, or `bench.save_controllers = False` later, turns this off.
 
 #### Reading procedure info
 
@@ -1767,6 +1811,43 @@ Available hooks:
 
 All hooks support both sync and async callables.
 
+#### Stepping a value that only a hook uses
+
+To load electrons before every row with a different voltage each time, step a *parameter*: a controller that only stores a number. Setting it moves nothing; the hook reads it and does the work.
+
+```python
+# doc-test
+params = {"V_load": 0.0}
+bench.add_controller("V_load", unit="V",
+                     get_func=lambda: params["V_load"],
+                     set_func=lambda v: params.update(V_load=v))
+
+def fire_pulse():
+    """Your own trigger, e.g. awg.trigger()."""
+
+def load_electrons(axis):
+    if axis == 1:                        # the inner sweep: once before each row
+        bench["Vbg"] = bench["V_load"]   # this row's loading voltage
+        fire_pulse()
+        bench["Vbg"] = 0.35              # back to the value to measure at
+
+loading = Procedure(
+    name="loading",
+    bench=bench,
+    sweeps=[Sweep("V_load", np.linspace(0.2, 0.8, 7)),
+            Sweep("Vgt", np.linspace(-0.5, 0.5, 11))],
+    readouts=["signal"],
+    before_sweep=load_electrons,
+)
+data_dir = ExperimentRunner().run(loading)
+```
+
+The data and the plots have a `V_load` axis. Use `before_sweep` for this: the row's `V_load` is already set when it runs, while `after_sweep` still sees the value of the row that just ended.
+
+To do something different in each row, step a number the same way and let the hook choose, for example `recipes[int(bench["recipe"])]()` with `recipes = [load_short, load_long, load_twice]` and `Sweep("recipe", [0, 1, 2])`.
+
+**A `before_sweep` hook may move a controller that is swept further out.** Orchid sets it back to the sweep's value when the hook ends, so the row is measured where the data says. It notices changes made with `bench["Vbg"] = ...` or a gate array, not commands sent straight to the instrument: put those back in the hook. The other hooks are left alone: what `before_point` or `after_point` sets stays until the sweep next sets that controller.
+
 ### Mixed Readouts (Scalar + Trace)
 
 Record different data types in a single experiment:
@@ -2071,6 +2152,8 @@ Each controller gets a vertical strip containing (top to bottom):
 - **Step chips** — click to change the active step size (auto-computed from range), for controllers with `limits`
 - **Nudge buttons** — `−` / `+` move the controller by the active step, from the value it has now
 
+A [toggle or a choice](#toggles-and-choices) has an OFF / ON switch or a list instead of everything from the slider down. Neither side of the switch is lit while the state is not known.
+
 Strips are grouped by instrument. A separator line divides groups in the rack.
 
 #### Instrument tabs
@@ -2307,6 +2390,8 @@ A named control parameter mapped to an instrument channel.
 | `unit`         | `str` or `None`                 | `None`              | Physical unit                                    |
 | `limits`       | `tuple[float, float]` or `None` | `None`              | `(lo, hi)` inclusive bounds. `None` = unconstrained. |
 | `limit_policy` | `LimitPolicy`                   | `LimitPolicy.WARN`  | Response to limit violations — see `LimitPolicy`. |
+| `kind`         | `ControllerKind` or `str`       | `"number"`          | `"number"`, `"toggle"` or `"choice"` — see [Toggles and choices](#toggles-and-choices). |
+| `choices`      | `list`, `dict` or `None`        | `None`              | The values of a choice, or `{value: what the instrument gets}`; for a toggle only `{True: ..., False: ...}`. |
 
 | Method                        | Description                                              |
 |-------------------------------|----------------------------------------------------------|
@@ -2463,6 +2548,8 @@ Central container for the entire lab bench configuration.
 |-------------|-------------------|-----------|------------------------------------|
 | `data_root` | `str` or `Path`   | `"./data"`| Root directory for saved data      |
 | `metadata`  | `dict`            | `{}`      | User metadata (sample, operator, etc.) |
+| `fridge`    | `str` or `None`   | `None`    | Name of the fridge or setup; every run records it |
+| `save_controllers` | `bool`     | `True`    | Read all controllers as a run starts and [save their values](#controller-values-saved-with-a-run) |
 
 | Attribute      | Type                             | Description            |
 |----------------|----------------------------------|------------------------|
@@ -2486,9 +2573,9 @@ Stop the endpoint and disconnect its viewers. Every viewer is first sent what it
 
 Register an instrument. `backend` can be `"auto"`, `"pymeasure"`, `"qcodes"`, or `"custom"`. Pass `args` and/or `kwargs` to record how the instrument was constructed — this enables `bench.save()` / `Bench.load()` to reconnect it automatically. `class_path` overrides the auto-detected fully-qualified class name (useful when the detected path is wrong).
 
-**`add_controller(name, instrument=None, attr=None, get_func=None, set_func=None, unit=None, limits=None, limit_policy=LimitPolicy.WARN) -> None`**
+**`add_controller(name, instrument=None, attr=None, get_func=None, set_func=None, unit=None, limits=None, limit_policy=LimitPolicy.WARN, kind="number", choices=None) -> None`**
 
-Register a control parameter. `instrument` can be an `InstrumentAdapter` object or the string name of a registered instrument. `limits` is an optional inclusive `(lo, hi)` range and `limit_policy` controls clamp, raise, or log behavior.
+Register a control parameter. `instrument` can be an `InstrumentAdapter` object or the string name of a registered instrument. `limits` is an optional inclusive `(lo, hi)` range and `limit_policy` controls clamp, raise, or log behavior. `kind` and `choices` make it a [toggle or a choice](#toggles-and-choices).
 
 **`add_controller_binding(name, gate_names, *, unit=None, limits=None, limit_policy=LimitPolicy.WARN) -> None`**
 
@@ -2807,6 +2894,7 @@ panel.stop()
 - **Instrument tabs** — auto-generated from `ctrl.instrument.name`; controllers with no instrument appear under `"Custom"`. Clientside switching (instant).
 - **Bounded controllers** (`limits` set) — vertical slider (sets on mouse release) + step chips + nudge `−`/`+` buttons + value field.
 - **Unbounded controllers** — value field and nudge buttons; the step is set with `steps=`.
+- **Toggles and choices** — an OFF / ON switch or a drop-down list; no slider, field or steps.
 - **Step chips** — 4 options auto-computed from the range; click to change the active step for slider snapping and nudge size. Override with `steps=`.
 - **LCD readback** — 7-segment DSEG7 font; polled every `readback_interval` ms, one controller at a time.
 - **Limit warnings** — `⚠ NEAR LIMIT` (within 5 % of a bound) and `⚠ OUT OF LIMIT` displayed below the slider.

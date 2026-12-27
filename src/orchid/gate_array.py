@@ -20,6 +20,8 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .controller import require_numbers
+
 if TYPE_CHECKING:
     from .bench import Bench
     from .procedure import MultiSweep
@@ -65,6 +67,7 @@ class GateArray:
         *,
         name: str = "gates",
     ) -> None:
+        require_numbers("a gate array only takes numbers", [bench.controllers[c] for c in channels if c in bench.controllers])
         self._bench = bench
         self._channels: list[str] = list(channels)
         self.name = name

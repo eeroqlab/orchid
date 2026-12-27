@@ -1320,3 +1320,17 @@ Layouts saved before are translated when loaded.
     bench["Vgt"] = 1 in a notebook works as before, also during a sweep.
     src/orchid: bench_control.py (new), control_panel, bench, controller, runner, assets/style.css. docs/orchid.md,
     tests/test_bench_control.py, tests/test_control_panel.py (new).
+
+108. Toggles and choices, controller values saved with every run, swept gates put back after a hook:
+    - bench.add_controller("RF", kind="toggle", ...) is on or off: bench["RF"] = True, or "on" / "off".
+      bench.add_controller("coupling", kind="choice", choices=["AC", "DC"], ...) is one of a list; anything else is refused.
+      choices can be a dict with what the instrument gets: {True: "ON", False: "OFF"}, {"AC": 0, "DC": 1}.
+      They can't be swept, or be in a virtual controller or a gate array; that is an error when it is defined.
+      bench.save() and Bench.load() keep them. The control panel shows a switch or a list. Numbers are unchanged.
+    - Every saved sweep and monitor now has the value of every controller in metadata.yaml (`controllers`), read once as
+      the run starts, after before_experiment; until now only record() did. This takes the time of reading them all:
+      Bench(save_controllers=False) turns it off, also for record(). A set-only controller has the value last set.
+    - A before_sweep hook that moved an outer swept controller (to load electrons, say) shifted the whole row, while the
+      data had the planned value. The sweep now sets that controller back when the hook ends.
+    src/orchid: controller, bench, runner, procedure, gate_array, bench_control, control_panel, assets/style.css.
+    docs/orchid.md, tests/test_controller_kinds.py (new), tests/test_control_panel.py.

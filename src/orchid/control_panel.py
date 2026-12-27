@@ -10,7 +10,7 @@ import uuid
 from concurrent.futures import Future, TimeoutError as FutureTimeout
 from typing import TYPE_CHECKING
 
-from .bench_control import ControlRefused, is_readable
+from .bench_control import ControlRefused, is_number, is_readable
 
 if TYPE_CHECKING:
     from .bench import Bench
@@ -118,6 +118,15 @@ def _fmt_lcd(v: float | None) -> str:
     return "---" if v is None else f"{v:.4g}"
 
 
+def _fmt_state(v) -> str:
+    """A toggle's or a choice's value: ON, OFF or the choice."""
+    return "—" if v is None else ("ON" if v else "OFF") if isinstance(v, bool) else str(v)
+
+
+def _lcd_text(ctrl, v) -> str:
+    return _fmt_lcd(v) if is_number(ctrl) else _fmt_state(v)
+
+
 def _limit_warning(v: float | None, lo: float, hi: float) -> tuple[str, str]:
     """The text under the slider near or beyond a limit, and its class."""
     if v is None:
@@ -137,7 +146,7 @@ def _limit_warning(v: float | None, lo: float, hi: float) -> tuple[str, str]:
 class _Change:
     """What is still to be done to one controller: set it to ``amount``, or move it by ``amount``."""
 
-    def __init__(self, kind: str, amount: float) -> None:
+    def __init__(self, kind: str, amount) -> None:
         self.kind, self.amount = kind, amount
         self.done: Future = Future()        # the value it got, or why it was not changed
 
@@ -157,7 +166,7 @@ class _SetterQueue:
 
     # ── Producer side ─────────────────────────────────────────────────
 
-    def put(self, name: str, value: float) -> Future:
+    def put(self, name: str, value) -> Future:
         """Queue a set; replaces a waiting change of *name*."""
         with self._cond:
             return self._add(name, _Change("set", value))
@@ -303,13 +312,14 @@ class ControlPanel:
         self._server_thread = None
         print("Control panel stopped.")
 
-    def set(self, name: str, value: float) -> None:
-        """Queue a controller write.  Safe to call from any thread.
+    def set(self, name: str, value) -> None:
+        """Queue a controller write (a number, or a toggle's or a choice's value).  Safe to call from any thread.
 
         Raises :class:`~orchid.bench_control.ControlRefused` if the panel is read-only or a sweep is running.
         """
         self._check(name)
-        self._queue.put(name, float(value))
+        ctrl = self.bench.controllers[name]
+        self._queue.put(name, float(value) if is_number(ctrl) else ctrl.check(value))
 
     def step(self, name: str, delta: float) -> Future:
         """Queue a move by ``delta`` from where the controller is.  The future gives the value it got."""
@@ -367,7 +377,7 @@ class ControlPanel:
             if time.monotonic() - self._read_at < 0.8 * self.readback_interval / 1000:
                 return
             for name, value in self.bench._control.read(self._ctrl_names).items():
-                self._lcd[name] = "Err" if value is None else _fmt_lcd(value)
+                self._lcd[name] = "Err" if value is None else _lcd_text(self.bench.controllers[name], value)
             if self.bench._control.refusal() is None:
                 self._read_at = time.monotonic()
         finally:
@@ -453,6 +463,7 @@ class ControlPanel:
 
         def _strip(name: str, color: str) -> html.Div:
             ctrl = bench.controllers[name]
+            number = is_number(ctrl)
             val = control.current(name)     # None: not known
             unit = ctrl.unit or ""
             has_limits = ctrl.limits is not None
@@ -496,8 +507,8 @@ class ControlPanel:
                 *([ html.Div(className="lcd-frame", children=[
                     html.Span(
                         id={"role": lcd_role, "ch": name},
-                        className="lcd-value",
-                        children=panel._lcd.get(name, _fmt_lcd(val)),
+                        className="lcd-value" + ("" if number else " lcd-state"),
+                        children=panel._lcd.get(name, _lcd_text(ctrl, val)),
                     ),
                     html.Span(unit, className="lcd-unit"),
                 ])] if show_lcd else []),
@@ -509,7 +520,7 @@ class ControlPanel:
                         html.Span(
                             id={"role": "sp-text", "ch": name},
                             className="sp-text",
-                            children=_fmt_sp(val, unit),
+                            children=_fmt_sp(val, unit) if number else _fmt_state(val),
                         ),
                     ] if readable and not is_virtual else [
                         html.Span(
@@ -525,8 +536,19 @@ class ControlPanel:
                 ]),
             ]
 
+            # ── ON / OFF, or the list to choose from ──────────────────
+            if not number and not panel.read_only:
+                pick = {"id": {"role": "pick", "ch": name}, "value": val}
+                children.append(
+                    dcc.RadioItems(options=[{"label": "OFF", "value": False}, {"label": "ON", "value": True}],
+                                   className="switch", labelClassName="switch-side", **pick)
+                    if ctrl.kind == "toggle" else
+                    dcc.Dropdown(options=[{"label": str(c), "value": c} for c in ctrl.choices],
+                                 clearable=False, searchable=False, placeholder="Choose", className="choice", **pick)
+                )
+
             # ── Vertical slider ───────────────────────────────────────
-            if not panel.read_only:
+            if number and not panel.read_only:
                 if has_limits:
                     children.append(
                         dcc.Slider(
@@ -1086,8 +1108,34 @@ class ControlPanel:
                 ]
                 return step, classes, step
 
+        def _register_pick(name: str) -> None:
+            """The same for a toggle or a choice."""
+            ctrl = bench.controllers[name]
+            mirrors = not is_readable(ctrl)
+            outputs = [Output({"role": role, "ch": name}, prop) for role, prop in
+                       [("known", "data"), ("sp-text", "children")] + [("pick", "value")] * (not panel.read_only)
+                       + [("lcd-sp", "children")] * mirrors]
+            inputs = {"real": Input({"role": "real", "ch": name}, "data")}
+            if not panel.read_only:
+                inputs["picked"] = Input({"role": "pick", "ch": name}, "value")
+
+            def shown(value) -> list:
+                return [value, _fmt_state(value)] + [value] * (not panel.read_only) + [_fmt_state(value)] * mirrors
+
+            @app.callback(output=outputs, inputs=inputs, state={"known": State({"role": "known", "ch": name}, "data")},
+                          prevent_initial_call=True)
+            def _change(real, known, picked=None):
+                came = {cid["role"] for cid in ctx.triggered_prop_ids.values()}
+                try:
+                    if "pick" in came and picked is not None and picked != known:
+                        panel.set(name, picked)
+                        return shown(ctrl.check(picked))
+                except Exception:                               # refused: the line under the header says why
+                    return shown(control.current(name))
+                return shown(real["value"]) if "real" in came and real else [no_update] * len(outputs)
+
         for name in ctrl_names:
-            _register(name)
+            (_register if is_number(bench.controllers[name]) else _register_pick)(name)
 
         # Readback: what the instruments say (a virtual controller: what was set). Nothing is read during a sweep;
         # the LCDs then show the values the sweep sets.
@@ -1102,7 +1150,8 @@ class ControlPanel:
                 panel._read_all()
                 by_reading = control.refusal() is None
                 return [
-                    panel._lcd[i["ch"]] if by_reading and i["ch"] in panel._lcd else _fmt_lcd(control.current(i["ch"]))
+                    panel._lcd[i["ch"]] if by_reading and i["ch"] in panel._lcd
+                    else _lcd_text(bench.controllers[i["ch"]], control.current(i["ch"]))
                     for i in ids
                 ]
 

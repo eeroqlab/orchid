@@ -14,8 +14,10 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from .controller import DataKind, VirtualReadout
+from .bench_control import is_readable
+from .controller import DataKind, VirtualController, VirtualReadout
 from .procedure import ErrorPolicy, MonitorProcedure, MultiSweep, Procedure, WriteMode
+from .utils import update_metadata
 from .vault import VAULT_LAYOUT, comes_back
 
 # Zarro imports — use absolute import from the sibling package
@@ -230,6 +232,7 @@ class WriteStrategy(abc.ABC):
         # querying instruments (which may be slow GPIB/USB round-trips).
         self._current_indices: dict[int, int] = {}
         self._current_reversed_map: dict[int, bool] = {}
+        self._swept_at: dict = {}        # where the sweep last set its controllers (see _before_sweep)
         self.given: dict = {}          # readout -> value to save instead of reading it (runner.record)
         self.points_done = 0           # points measured so far (saved with the run as points_written)
 
@@ -296,6 +299,33 @@ class WriteStrategy(abc.ABC):
             vals = sweep.values[::-1] if reversed_ else sweep.values
             sweep.controller._sweep_index = full_index
             await sweep.controller.aset(vals[i])
+        if self.proc.before_sweep is not None:
+            self._swept_at.update(self._where([axis]))
+
+    def _where(self, axes) -> dict:
+        """The value last set of every controller swept on these axes, and of those a swept virtual controller moves."""
+        found = {}
+        todo = [ctrl for axis in axes for sweep in [self.proc.sweeps[axis]]
+                for ctrl in (sweep.controllers if isinstance(sweep, MultiSweep) else [sweep.controller])]
+        while todo:
+            ctrl = todo.pop()
+            if id(ctrl) in found:
+                continue
+            found[id(ctrl)] = ctrl.last_set
+            if isinstance(ctrl, VirtualController) and ctrl.last_set is not None:
+                todo += [ctrl._registry[name] for name in ctrl._resolve_targets(ctrl.last_set)]
+        return found
+
+    async def _before_sweep(self, axis: int) -> None:
+        """The before_sweep hook. If it moved a controller swept further out (to load electrons, say), that one is set
+        again: it only gets its next value after this whole sweep, whose data is saved under the value it has now."""
+        if self.proc.before_sweep is None:
+            return
+        await _acall_hook(self.proc.before_sweep, axis)
+        outer = range(axis)
+        if any(self._swept_at.get(key) != value for key, value in self._where(outer).items()):
+            for k in outer:
+                await self._aset_sweep_point(k, self.proc.sweeps[k], self._current_indices[k], self._current_reversed_map[k])
 
     def _sweep_current_values(self) -> dict:
         """Return {param_name: current_value} for all sweep parameters.
@@ -453,7 +483,7 @@ class WriteStrategy(abc.ABC):
         n = len(self._maybe_snake(sweep, axis, index))
         reversed_ = self._is_reversed(axis, index)
 
-        await _acall_hook(self.proc.before_sweep, axis)
+        await self._before_sweep(axis)
         for i in range(n):
             await self._aset_sweep_point(axis, sweep, i, reversed_)
             await on_leaf(axis + 1, index + (i,))
@@ -511,7 +541,7 @@ class SweepwiseStrategy(WriteStrategy):
         buffers = self._allocate_buffers((sweep.length,))
         measured = 0
 
-        await _acall_hook(self.proc.before_sweep, inner_axis)
+        await self._before_sweep(inner_axis)
 
         try:
             for i in range(n):
@@ -571,7 +601,7 @@ class PlanewiseStrategy(WriteStrategy):
         buffers = self._allocate_buffers(plane_shape)
         measured = 0
 
-        await _acall_hook(self.proc.before_sweep, axis_row)
+        await self._before_sweep(axis_row)
 
         n_rows = len(self._maybe_snake(sweep_row, axis_row, outer_index))
         reversed_row = self._is_reversed(axis_row, outer_index)
@@ -580,7 +610,7 @@ class PlanewiseStrategy(WriteStrategy):
             for i in range(n_rows):
                 await self._aset_sweep_point(axis_row, sweep_row, i, reversed_row)
 
-                await _acall_hook(self.proc.before_sweep, axis_col)
+                await self._before_sweep(axis_col)
 
                 n_cols = len(self._maybe_snake(sweep_col, axis_col, outer_index + (i,)))
                 reversed_col = self._is_reversed(axis_col, outer_index + (i,))
@@ -659,7 +689,7 @@ class AllStrategy(WriteStrategy):
         n = len(self._maybe_snake(sweep, axis, index))
         reversed_ = self._is_reversed(axis, index)
 
-        await _acall_hook(self.proc.before_sweep, axis)
+        await self._before_sweep(axis)
         for i in range(n):
             await self._aset_sweep_point(axis, sweep, i, reversed_)
             await self._loop(buffers, axis + 1, index + (i,))
@@ -709,8 +739,9 @@ def _started_entries(bench, start: tuple[datetime, float]) -> dict:
 def _start_metadata(proc, start: tuple[datetime, float]) -> dict:
     """metadata.yaml as a run starts (zarro's writer writes it when it is created, so a running run already has
     it): the bench's and the procedure's metadata (sample, operator, ...), the fridge and when it started. A
-    fridge given only in the metadata is kept."""
-    meta = {**proc.bench.metadata, **proc.metadata}
+    fridge given only in the metadata is kept. ``controllers`` (see :func:`_save_controllers`) joins them once read."""
+    values = getattr(proc, "_controllers_at_start", None)
+    meta = {**proc.bench.metadata, **({} if values is None else {"controllers": values}), **proc.metadata}
     if proc.bench.fridge is not None or "fridge" not in meta:
         meta["fridge"] = proc.bench.fridge
     meta["started"] = _iso(start[0])
@@ -755,22 +786,30 @@ def _plain(value):
     return value if isinstance(value, str) else None
 
 
-def _controller_snapshot(bench) -> dict:
-    """``{controller: {"value", "unit"}}`` for every controller of the bench, read now.
+async def _controller_snapshot(bench) -> dict:
+    """``{controller: {"value", "unit"}}`` for every controller of the bench, read now, one after the other.
 
-    A controller that cannot be read (set-only, an instrument error) or a virtual one that was never set gets
-    ``value: None``; reading never stops the record.
+    One that cannot be read back (set-only, virtual) gets the value last set through orchid. ``value: None`` if that is
+    not known, or if the instrument does not answer; reading never stops a run.
     """
     snapshot = {}
-    for name, ctrl in bench.controllers.items():
+    for name, ctrl in list(bench.controllers.items()):
         try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                value = _plain(ctrl.get())
+            value = _plain(await ctrl.aget() if is_readable(ctrl) else ctrl.last_set)
         except Exception:
             value = None
         snapshot[name] = {"value": value, "unit": getattr(ctrl, "unit", None)}
     return snapshot
+
+
+async def _save_controllers(proc, data_dir) -> None:
+    """Keep what every controller is at as the run starts (after its before_experiment hook) in metadata.yaml: now, so
+    a run whose process dies has it, and with the rest of the metadata when the run ends."""
+    if data_dir is None or not proc.bench.save_controllers:
+        return
+    proc._controllers_at_start = await _controller_snapshot(proc.bench)
+    if "controllers" not in proc.metadata:              # what the user says about them wins
+        update_metadata(data_dir, controllers=proc._controllers_at_start)
 
 
 class ExperimentRunner:
@@ -919,6 +958,7 @@ class ExperimentRunner:
             proc.summary()
 
         self._sweep_stop.clear()
+        proc._controllers_at_start = None
         self._validate_virtual_readouts(proc)
         self._reset_limit_logs(proc)
 
@@ -960,6 +1000,7 @@ class ExperimentRunner:
             self._run_state.update(writer=writer, pbar=pbar, data_dir=data_dir, start=None if no_save else start)
 
         await _acall_hook(proc.before_experiment)
+        await _save_controllers(proc, data_dir)
 
         strategy_cls = _STRATEGY_MAP.get(proc.write_mode, PointwiseStrategy)
         strategy = strategy_cls(proc, writer, pbar, publisher,
@@ -1055,9 +1096,8 @@ class ExperimentRunner:
         unknown = [n for n in names if n not in bench.readouts]
         if unknown:
             raise ValueError(f"unknown readout(s) {unknown}; the bench has {sorted(bench.readouts)}")
-        with bench._control.sweep(name):                    # a control panel waits; the snapshot reads instruments too
-            metadata = {"controllers": _controller_snapshot(bench), **(meta or {})}
-            proc = Procedure(name=name, bench=bench, sweeps=[], readouts=names, tags=list(tags), metadata=metadata)
+        with bench._control.sweep(name):                    # a control panel waits
+            proc = Procedure(name=name, bench=bench, sweeps=[], readouts=names, tags=list(tags), metadata=dict(meta or {}))
             self._run_state = {"writer": None, "pbar": None, "data_dir": None, "proc": proc}
             try:
                 return _run_coro(self._arecord(proc, given))
@@ -1183,6 +1223,7 @@ class ExperimentRunner:
         if print_summary:
             proc.summary()
 
+        proc._controllers_at_start = None
         self._validate_virtual_readouts(proc)
         self._reset_limit_logs(proc)
 
@@ -1209,6 +1250,8 @@ class ExperimentRunner:
             self._run_state.update(data_dir=data_dir)
 
         await _acall_hook(proc.before_experiment)
+        async with proc.bench._control.sample():            # a control panel waits until they are read
+            await _save_controllers(proc, data_dir)
 
         start_time = time.time()
         sample_idx = 0

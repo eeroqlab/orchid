@@ -16,7 +16,7 @@ import threading
 import time
 from contextlib import asynccontextmanager, contextmanager
 
-from .controller import ControllerBase, VirtualController
+from .controller import ControllerBase, ControllerKind, VirtualController
 
 __all__ = ["BenchControl", "ControlRefused", "is_readable"]
 
@@ -34,6 +34,11 @@ def is_readable(ctrl: ControllerBase) -> bool:
     return getattr(ctrl, "get_func", None) is not None or getattr(ctrl, "instrument", None) is not None
 
 
+def is_number(ctrl: ControllerBase) -> bool:
+    """False for a toggle or a choice."""
+    return getattr(ctrl, "kind", ControllerKind.NUMBER) == ControllerKind.NUMBER
+
+
 class BenchControl:
     """A panel's way to a bench's controllers (``bench._control``)."""
 
@@ -44,8 +49,8 @@ class BenchControl:
         self._last = None                                       # who had them last
         self._waiting = {"run": 0, "set": 0, "read": 0}
         self._sweeps: list[str] = []                            # names of the sweeps that are going
-        self._readings: dict[str, float] = {}                   # controller -> what the instrument last said
-        self._reached: dict[str, float] = {}                    # controller -> the set value a reading agreed with
+        self._readings: dict = {}                   # controller -> what the instrument last said
+        self._reached: dict = {}                    # controller -> the set value a reading agreed with
 
     # ── what the runner calls ─────────────────────────────────────────
 
@@ -86,17 +91,23 @@ class BenchControl:
         sweeps = self._sweeps[-1:]
         return f"Sweep ‘{sweeps[0]}’ is running. The controls are locked until it ends." if sweeps else None
 
-    def set(self, name: str, value: float) -> float:
+    def set(self, name: str, value):
         """Set a controller; returns the value it got (limits may have changed it)."""
-        value = float(value)
-        if not math.isfinite(value):
-            raise ControlRefused(f"{name} was not changed: {value} is not a value to set")
+        ctrl = self._bench.controllers[name]
+        if is_number(ctrl):
+            value = float(value)
+            if not math.isfinite(value):
+                raise ControlRefused(f"{name} was not changed: {value} is not a value to set")
+        else:
+            value = ctrl.check(value)
         with self._panel_turn("set"):
             return self._apply(name, value)
 
     def step(self, name: str, delta: float) -> float:
         """Move a controller by ``delta`` from where it is now; stays within its limits. Returns the new value."""
         ctrl = self._bench.controllers[name]
+        if not is_number(ctrl):
+            raise ControlRefused(f"{name} was not changed: it is a {ctrl.kind}, which has no steps")
         with self._panel_turn("set"):
             if is_readable(ctrl):
                 self._read(name)
@@ -108,10 +119,10 @@ class BenchControl:
                 target = max(ctrl.limits[0], min(ctrl.limits[1], target))
             return self._apply(name, target)
 
-    def read(self, names) -> dict[str, float | None]:
+    def read(self, names) -> dict:
         """What the instruments say now, None for a controller that could not be read. Those not read because a
         sweep started are left out."""
-        values: dict[str, float | None] = {}
+        values: dict = {}
         todo = [n for n in names if is_readable(self._bench.controllers[n])]
         while todo:
             try:
@@ -128,7 +139,7 @@ class BenchControl:
                 break
         return values
 
-    def current(self, name: str) -> float | None:
+    def current(self, name: str):
         """Where a controller is, as far as is known without asking the instrument; None if nothing is known.
 
         This is the value last set, by whoever set it. A reading replaces it only once a reading had agreed with that
@@ -143,7 +154,7 @@ class BenchControl:
             return was_set
         return reading
 
-    def differs(self, name: str, a: float | None, b: float | None) -> bool:
+    def differs(self, name: str, a, b) -> bool:
         """True if two values of a controller are more than a reading's noise apart."""
         if a is None or b is None:
             return a is not b
@@ -151,23 +162,29 @@ class BenchControl:
 
     # ── internals ─────────────────────────────────────────────────────
 
-    def _apply(self, name: str, value: float) -> float:
+    def _apply(self, name: str, value):
         self._bench[name] = value                               # through the bench: a monitor records the change
         applied = self._bench.controllers[name].last_set
         return value if applied is None else applied
 
-    def _read(self, name: str) -> float:
+    def _read(self, name: str):
         ctrl = self._bench.controllers[name]
-        value = float(ctrl.get())
-        if not math.isfinite(value):
-            raise ValueError(f"{name} reads {value}")
+        value = ctrl.get()
+        if is_number(ctrl):
+            value = float(value)
+            if not math.isfinite(value):
+                raise ValueError(f"{name} reads {value}")
+        elif value is None:
+            raise ValueError(f"{name} reads nothing")
         self._readings[name] = value
         if ctrl.last_set is not None and self._agree(ctrl, value, ctrl.last_set):
             self._reached[name] = ctrl.last_set
         return value
 
     @staticmethod
-    def _agree(ctrl: ControllerBase, a: float, b: float) -> bool:
+    def _agree(ctrl: ControllerBase, a, b) -> bool:
+        if not is_number(ctrl):
+            return a == b
         span = ctrl.limits[1] - ctrl.limits[0] if ctrl.limits is not None else math.inf
         tolerance = span / 2000 if math.isfinite(span) else 1e-3 * max(abs(a), abs(b))
         return abs(a - b) <= tolerance

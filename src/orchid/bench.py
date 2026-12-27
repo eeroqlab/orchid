@@ -15,7 +15,7 @@ from zarro import TrailingDim
 from .instrument import InstrumentAdapter
 from .controller import (
     DataKind, Controller, ControllerBase, PhysicalController, VirtualController,
-    LimitPolicy, Readout, PhysicalReadout, VirtualReadout,
+    ControllerKind, LimitPolicy, Readout, PhysicalReadout, VirtualReadout, require_numbers,
 )
 
 
@@ -38,6 +38,21 @@ def _func_source(func) -> str | None:
         return func.__qualname__
     except AttributeError:
         return repr(func)
+
+
+_CHOICES_NOTE = "What the instrument gets for each choice cannot be saved; re-register manually after load."
+
+
+def _choices_for_yaml(ctrl) -> list | dict | None:
+    """A toggle's or a choice's ``choices`` as plain YAML, or None if the instrument gets something YAML cannot hold
+    (an enum of its driver, say)."""
+    if ctrl.choices is None:
+        return None
+    if not all(isinstance(sent, (str, int, float, bool)) for sent in ctrl.choices.values()):
+        return None
+    if ctrl.kind == ControllerKind.CHOICE and all(type(value) is type(sent) and value == sent for value, sent in ctrl.choices.items()):
+        return list(ctrl.choices)
+    return dict(ctrl.choices)
 
 
 def _dims_for_yaml(dims: list[TrailingDim] | None) -> list[dict] | None:
@@ -119,11 +134,15 @@ class Bench:
         The fridge (or setup) this bench measures on, e.g. ``"iceox"``. Every run records it in
         ``procedure.yaml`` and ``metadata.yaml``. Data usually lives in a folder per fridge
         (``data_root="data/2026-12-06/iceox"``); the runner does not build that path itself.
+    save_controllers : bool
+        Whether every saved run reads all controllers once as it starts and keeps their values in ``metadata.yaml``
+        (default ``True``). Turn it off if reading them all takes too long.
     """
 
     data_root: str | Path = "./data"
     metadata: dict = field(default_factory=dict)
     fridge: str | None = None
+    save_controllers: bool = True
 
     instruments: dict[str, InstrumentAdapter] = field(default_factory=dict, init=False)
     controllers: dict[str, ControllerBase] = field(default_factory=dict, init=False)
@@ -249,8 +268,16 @@ class Bench:
         unit: str | None = None,
         limits: tuple[float, float] | None = None,
         limit_policy: LimitPolicy = LimitPolicy.WARN,
+        kind: ControllerKind | str = ControllerKind.NUMBER,
+        choices: list | dict | None = None,
     ):
-        """Register a control parameter.
+        """Register a control parameter: a number, a toggle (on / off) or a choice from a list.
+
+        Usage::
+
+            bench.add_controller("Vgt", instrument="yoko", attr="voltage", unit="V", limits=(-1, 1))
+            bench.add_controller("RF", kind="toggle", instrument="vna", attr="rf_output")
+            bench.add_controller("coupling", kind="choice", choices=["AC", "DC"], instrument="lockin", attr="coupling")
 
         Parameters
         ----------
@@ -268,6 +295,12 @@ class Bench:
             Inclusive bounds for the controller.
         limit_policy : LimitPolicy
             How to handle controller limit violations.
+        kind : {"number", "toggle", "choice"}
+            What the value is. A toggle is set with True / False (or "on" / "off"), a choice with one of ``choices``.
+            Neither has limits, and neither can be swept.
+        choices : list or dict, optional
+            For a choice: the values, or ``{value: what the instrument gets}``. For a toggle whose instrument does not
+            take True and False: ``{True: "ON", False: "OFF"}``.
         """
         if isinstance(instrument, str):
             instrument = self.instruments[instrument]
@@ -280,6 +313,8 @@ class Bench:
             unit=unit,
             limits=limits,
             limit_policy=limit_policy,
+            kind=kind,
+            choices=choices,
         )
         self.controllers[name] = ctrl
 
@@ -343,6 +378,7 @@ class Bench:
                     f"add_virtual_controller {name!r}: unknown targets {missing}"
                 )
             self._check_no_cycle(name, target_names)
+            require_numbers("a virtual controller can only move numbers", [self.controllers[n] for n in target_names])
 
         if unit is None and not callable(binding):
             units = list(dict.fromkeys(
@@ -665,7 +701,10 @@ class Bench:
             bench["Vgt"] = 0.4   # sets voltage on instrument
         """
         if name in self.controllers:
-            self.controllers[name].set(value)
+            ctrl = self.controllers[name]
+            ctrl.set(value)
+            if ctrl.kind != ControllerKind.NUMBER:
+                value = ctrl.last_set       # "on" is recorded as True
             if self._event_log is not None and not self._suppress_events:
                 entry = {
                     "time": _time.time(),
@@ -830,8 +869,9 @@ class Bench:
                     val = p.get()
                 except Exception as e:
                     val = f"ERR: {e}"
-                kind = "ctrl"
-                rows.append([name, kind, val, p.unit or "", p.limits or ""])
+                kind = "ctrl" if p.kind == ControllerKind.NUMBER else str(p.kind)
+                among = " | ".join(map(str, p.choices)) if p.kind == ControllerKind.CHOICE else ""
+                rows.append([name, kind, val, p.unit or "", p.limits or among])
             elif name in self.readouts:
                 r = self.readouts[name]
                 if isinstance(r, VirtualReadout):
@@ -886,6 +926,7 @@ class Bench:
                 "data_root": str(self.data_root),
                 "fridge": self.fridge,
                 "metadata": dict(self.metadata),
+                **({} if self.save_controllers else {"save_controllers": False}),
             },
             "instruments": {},
             "controllers": {},
@@ -926,6 +967,10 @@ class Bench:
                 "limits": lim,
                 "limit_policy": str(ctrl.limit_policy),
             }
+            if ctrl.kind != ControllerKind.NUMBER:
+                base_meta["kind"] = str(ctrl.kind)
+                if ctrl.choices is not None:
+                    base_meta["choices"] = _choices_for_yaml(ctrl)
 
             if isinstance(ctrl, VirtualController):
                 if callable(ctrl._binding):
@@ -953,6 +998,17 @@ class Bench:
                     if not _math.isnan(ctrl._last_value):
                         entry["last_value"] = ctrl._last_value
                 config["controllers"][cname] = entry
+
+            elif base_meta.get("choices", ()) is None:
+                config["controllers"][cname] = {
+                    "instrument": None,
+                    "attr": None,
+                    **base_meta,
+                    "choices": list(ctrl.choices),
+                    "_note": _CHOICES_NOTE,
+                }
+                _warnings.warn(f"Bench.save: what {cname!r} sends for its choices cannot be saved. A stub will be saved.",
+                               stacklevel=2)
 
             elif ctrl.instrument is not None and ctrl.attr is not None:
                 instr_name = next(
@@ -1068,6 +1124,7 @@ class Bench:
             data_root=bench_cfg.get("data_root", "./data"),
             metadata=bench_cfg.get("metadata", {}),
             fridge=bench_cfg.get("fridge"),
+            save_controllers=bench_cfg.get("save_controllers", True),
         )
 
         failed_instruments: set[str] = set()
@@ -1114,6 +1171,10 @@ class Bench:
         physical_cfgs = {n: c for n, c in all_ctrl_cfgs.items() if not c.get("virtual")}
         virtual_cfgs  = {n: c for n, c in all_ctrl_cfgs.items() if c.get("virtual")}
 
+        def _what(ccfg) -> dict:
+            """The kind and choices of a stub that is a toggle or a choice."""
+            return {"controller_kind": ccfg["kind"], "choices": ccfg.get("choices")} if ccfg.get("kind") else {}
+
         # Physical controllers first
         for cname, ccfg in physical_cfgs.items():
             instr_name = ccfg.get("instrument")
@@ -1123,12 +1184,13 @@ class Bench:
             if not instr_name or not attr:
                 bench._stubs[cname] = {
                     "kind": "controller",
-                    "reason": "custom get_func/set_func",
+                    "reason": "choices could not be saved" if ccfg.get("_note") == _CHOICES_NOTE else "custom get_func/set_func",
                     "unit": ccfg.get("unit"),
                     "limits": raw_limits,
                     "limit_policy": ccfg.get("limit_policy", "warn"),
                     "get_func_src": ccfg.get("get_func_src"),
                     "set_func_src": ccfg.get("set_func_src"),
+                    **_what(ccfg),
                 }
                 continue
             if instr_name in failed_instruments:
@@ -1138,6 +1200,7 @@ class Bench:
                     "unit": ccfg.get("unit"),
                     "limits": raw_limits,
                     "limit_policy": ccfg.get("limit_policy", "warn"),
+                    **_what(ccfg),
                 }
                 continue
             bench.add_controller(
@@ -1147,6 +1210,8 @@ class Bench:
                 unit=ccfg.get("unit"),
                 limits=tuple(raw_limits) if raw_limits is not None else None,
                 limit_policy=LimitPolicy(ccfg.get("limit_policy", "warn")),
+                kind=ccfg.get("kind", "number"),
+                choices=ccfg.get("choices"),
             )
 
         # Virtual controllers second — dependency-ordered so chains load correctly.
@@ -1336,7 +1401,9 @@ class Bench:
                 rows.append([name, kind, reason, "—", "—"])
 
             elif kind == "controller":
-                meta_parts = []
+                meta_parts = [stub["controller_kind"]] if stub.get("controller_kind") else []
+                if stub.get("choices"):
+                    meta_parts.append(f"choices={stub['choices']}")
                 if stub.get("unit"):
                     meta_parts.append(stub["unit"])
                 lims = stub.get("limits")
