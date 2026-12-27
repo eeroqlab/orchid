@@ -1334,3 +1334,20 @@ Layouts saved before are translated when loaded.
       data had the planned value. The sweep now sets that controller back when the hook ends.
     src/orchid: controller, bench, runner, procedure, gate_array, bench_control, control_panel, assets/style.css.
     docs/orchid.md, tests/test_controller_kinds.py (new), tests/test_control_panel.py.
+
+109. Actions: named commands of the bench without a value to read back.
+    - @bench.action("load electrons") above a function, or bench.add_action(name, func), defines one; bench.do(name) runs it
+      from a notebook or a hook. Normal or async, no arguments; it may call another action but not start a run.
+    - Each time one runs during a run, events.yaml gets one entry: done or failed, how long it took, every value it set
+      through the bench and, in a sweep, at which point. Sweeps had no events.yaml until now; there it holds actions only.
+      In a monitor this entry replaces the single changes the action made. The actions' code is in procedure.yaml.
+      A command sent straight to an instrument is not listed.
+    - Control panel: a button for each action, with when it ran last and whether it failed. While one runs the other
+      controls are locked. ask_first=True makes the button ask. New: panel.do(name).
+    - Live viewer: during a monitor an action is a square marker and a row in the Events card.
+    - bench.save() keeps the names and the code as a reminder; define the actions again after Bench.load().
+    - Fixed: a monitor in which a controller was set to a numpy number (bench["Vgt"] = values[3]) failed when it saved
+      events.yaml.
+    src/orchid: actions.py (new), bench, bench_control, runner, procedure, control_panel, assets/style.css, live/publisher,
+    live/state, live/viewer: events, events_ui, figures. docs/orchid.md, tests/test_actions.py (new),
+    tests/test_control_panel.py.

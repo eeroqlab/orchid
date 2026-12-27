@@ -285,6 +285,51 @@ body {
 .panel-notice.notice-error {
     border-left-color: var(--over);
 }
+/* Actions: one button each, and how it went the last time */
+.action-bar:empty {
+    display: none;
+}
+.action-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 20px;
+    padding: 12px 18px 0;
+}
+.action {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.action-btn {
+    padding: 8px 14px;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    background: var(--strip-bg-grad-bot);
+    color: var(--text);
+    font-family: ui-monospace, Menlo, monospace;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.action-btn:is(:hover, :focus-visible) {
+    border-color: var(--accent);
+}
+.action-bar.is-locked .action-btn {
+    opacity: 0.35;
+    pointer-events: none;
+}
+.action-state {
+    min-width: 13ch;                /* "done 14:02:11": the next button stays where it is */
+    font-family: ui-monospace, Menlo, monospace;
+    font-size: 12px;
+    color: var(--muted);
+}
+.action-state.is-running {
+    color: var(--text);
+}
+.action-state.is-failed {
+    color: var(--over);
+}
 .strip-group {
     display: flex;
     gap: 10px;

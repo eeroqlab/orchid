@@ -189,11 +189,13 @@ def read_limit_log(data_dir: str | Path) -> list[dict]:
 
 
 def read_events(data_dir: str | Path) -> list[dict]:
-    """Read controller change events recorded during a monitor run.
+    """Read the events of a run: controller changes during a monitor, and actions that ran during any run.
 
     Returns a list of event dicts, each with keys:
     ``time`` (Unix timestamp), ``elapsed`` (seconds from start),
     ``param`` (controller name), ``value`` (value that was set).
+    An action has ``kind: "action"``, its name as ``param``, ``"done"`` or ``"failed"`` as ``value``, and also
+    ``duration``, ``set`` (the ``[controller, value]`` pairs it set), in a sweep ``point``, and ``error`` if it failed.
     Returns an empty list if no events were recorded.
 
     Parameters
@@ -210,7 +212,7 @@ def read_events(data_dir: str | Path) -> list[dict]:
     path = Path(data_dir) / "events.yaml"
     if not path.exists():
         return []
-    return yaml.safe_load(path.read_text()) or []
+    return yaml.safe_load(path.read_text(encoding="utf-8", errors="replace")) or []
 
 
 def _format_duration(seconds: float) -> str:

@@ -330,11 +330,16 @@ class LiveRun:
             new[: self._n] = old[: self._n]
             self._buffers[name] = new
 
-    def add_event(self, timestamp: float, param: str, value, unit: str | None = None) -> None:
-        """Record a controller change (shown as a marker on monitor plots). ``unit`` is the controller's unit, if it has one."""
+    def add_event(self, timestamp: float, param: str, value, unit: str | None = None, kind: str | None = None,
+                  set: list | None = None) -> None:
+        """Record a controller change (shown as a marker on monitor plots). ``unit`` is the controller's unit, if it has one.
+        For an action that ran, ``kind`` is ``"action"``, ``param`` its name, ``value`` ``"done"`` or ``"failed"`` and
+        ``set`` the ``[controller, value]`` pairs it set (viewers get the last 50)."""
         event = {"time": float(timestamp), "param": str(param), "value": value}
         if isinstance(unit, str) and unit:
             event["unit"] = unit
+        if kind == "action":
+            event.update(kind=kind, set=[list(pair) for pair in (set or [])[-50:]])
         with self.lock:
             self.events.append(event)
             self.version += 1
@@ -583,6 +588,8 @@ class LiveRun:
         event = {"time": f["time"], "param": f["param"], "value": f["value"]}
         if isinstance(f.get("unit"), str) and f["unit"]:
             event["unit"] = f["unit"]
+        if f.get("kind") == "action":
+            event.update(kind="action", set=f["set"] if isinstance(f.get("set"), list) else [])
         self.events.append(event)
 
     def _apply_finished(self, message: Message) -> None:

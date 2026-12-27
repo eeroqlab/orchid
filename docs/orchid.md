@@ -31,6 +31,7 @@ Orchid provides a clean pipeline for running automated lab experiments:
   - [Controller Event Logging](#controller-event-logging)
   - [Background Monitoring](#background-monitoring)
   - [Custom Hooks](#custom-hooks)
+  - [Actions](#actions)
   - [Mixed Readouts (Scalar + Trace)](#mixed-readouts-scalar--trace)
   - [Async Usage](#async-usage)
   - [Inspecting a Procedure](#inspecting-a-procedure)
@@ -1205,7 +1206,7 @@ List the image too (`readouts=["S21", "S21_min"]`): a virtual readout's sources 
 
 During a monitor run, every controller change you make (`bench["Vgt"] = 0.5`, from a hook or from the next notebook cell) is an **event**. The viewer shows them in two places:
 
-* a **strip above every line against time**: one marker per event (a diamond for a setpoint, ▲ for ON, ▽ for OFF), one colour per controller; hover for the value and time;
+* a **strip above every line against time**: one marker per event (a diamond for a setpoint, ▲ for ON, ▽ for OFF, a square for an [action](#actions)), one colour per controller or action; hover for the value and time, and for what an action set;
 * the **Events card** in the sidebar: the log, newest first, with a filter *All / Setpoints / Toggles*.
 
 | Gesture | Effect |
@@ -1743,6 +1744,8 @@ Each event dict contains:
 
 In the live viewer each change is a marker above the plots against time and a row in the **Events** card; see [Monitor runs: the Events card](#monitor-runs-the-events-card).
 
+An [action](#actions) that runs meanwhile is one event with more fields (`kind: action`, and `set` with what it changed). A sweep has an `events.yaml` too if an action ran in it; it holds actions only.
+
 If no events occurred during the run, no `events.yaml` is written.
 
 ---
@@ -1847,6 +1850,63 @@ The data and the plots have a `V_load` axis. Use `before_sweep` for this: the ro
 To do something different in each row, step a number the same way and let the hook choose, for example `recipes[int(bench["recipe"])]()` with `recipes = [load_short, load_long, load_twice]` and `Sweep("recipe", [0, 1, 2])`.
 
 **A `before_sweep` hook may move a controller that is swept further out.** Orchid sets it back to the sweep's value when the hook ends, so the row is measured where the data says. It notices changes made with `bench["Vbg"] = ...` or a gate array, not commands sent straight to the instrument: put those back in the hook. The other hooks are left alone: what `before_point` or `after_point` sets stays until the sweep next sets that controller.
+
+### Actions
+
+An action is a named command that has no value to read back: fire a pulse, load electrons, bring some gates to zero. Define it once on the bench, then run it by name from a notebook, from a hook or with a button on the [control panel](#actions-on-the-panel):
+
+```python
+# doc-test
+@bench.action("load electrons")
+def load():
+    bench["Vbg"] = bench["V_load"]
+    fire_pulse()
+    bench["Vbg"] = 0.35
+
+bench.do("load electrons")               # load() does the same
+
+def load_before_rows(axis):
+    if axis == 1:                        # the inner sweep: once before each row
+        bench.do("load electrons")
+
+loading.before_sweep = load_before_rows
+data_dir = ExperimentRunner().run(loading)
+```
+
+For a function you already have, use `bench.add_action("fire", awg.trigger)`. The names are in `bench.actions`, and `bench.remove_action(name)` removes one.
+
+- The function takes no arguments. Keep a value that changes in a controller, like `V_load` above; then it can also be swept.
+- It can be `async`. `bench.do` waits for it; in async code, `await bench.ado(name)` waits without blocking.
+- An action may call another one. It can't start a run; use it in the hooks of a run instead.
+- An action and a controller can't have the same name. Defining a name again replaces the action.
+- If it fails, the error is raised where it was called. In a hook that stops the sweep, and the data so far is kept. Values the action had already set stay as they are.
+- `bench.do` in a notebook runs at once, also while a run is going, like `bench["Vgt"] = 1`.
+
+#### What a run writes down
+
+Each time an action runs during a sweep, a monitor or `record()`, one entry goes into `events.yaml` of that run:
+
+```yaml
+- kind: action
+  param: load electrons
+  value: done            # or: failed
+  time: 1798412531.2
+  elapsed: 14.6          # seconds since the run started
+  duration: 0.8
+  point: [3, 0]          # sweeps only: the point being measured, or the next one
+  set:
+  - [Vbg, 0.5]
+  - [Vbg, 0.35]
+```
+
+- `set` lists every value the action set through the bench, in order and after limits. A gate array ramp is listed as its final values only; a loop of your own is listed step by step.
+- A failed action also has `error`, and `set` then ends where it failed. An action that called others has `calls` with their names; there is one entry, for the outer one.
+- `point` is a position in the saved data, also on the reversed rows of a snake scan. It is left out in `before_experiment` and `after_experiment`.
+- In a monitor `elapsed` counts from the first sample, so it is negative for an action in `before_experiment`.
+- In a monitor this entry takes the place of the single changes the action made. What someone else changes meanwhile, on the panel or in another thread, stays an event of its own.
+- The code of all the bench's actions is in `procedure.yaml`, under `actions`.
+
+**What is not written down.** A command sent straight to an instrument, such as `awg.trigger()`, is not in `set`; you only see it in the saved code. In a sweep, values that a hook sets outside an action are not logged either: put them in an action if you want them in the file.
 
 ### Mixed Readouts (Scalar + Trace)
 
@@ -1973,6 +2033,7 @@ Source extraction works for functions defined in `.py` files and in Jupyter note
 | Controllers (`instrument + attr`) | ✅ | Fully wired |
 | Readouts (`instrument + attr`) | ✅ | Fully wired |
 | Custom `get_func` / `set_func` | ⚠️ source hint | Collected as stub — re-register manually |
+| [Actions](#actions) | ⚠️ source hint | Collected as stub — define them again |
 | `__main__` instruments | ⚠️ stub | Collected as stub — update YAML `class` field |
 | Failed connections | ⚠️ stub | Collected as stub — fix address and reload |
 
@@ -2188,6 +2249,15 @@ The slider, the field and the setpoint follow the controller, whoever sets it: a
 | Monitor | Works. The panel and the run take turns: a change waits until the sample being measured is finished, and the next sample waits for the change. Every change is in the run's event log. |
 
 This holds for the panel only. A notebook line such as `bench["Vgt"] = 1` still sets the controller at once, also during a sweep.
+
+#### Actions on the panel
+
+Each [action](#actions) of the bench is a button in a row above the strips. Beside it is how it went: `running`, `done 14:02:11` or `failed 14:02:11`. The line under the header says why it failed, and later the pointer on `failed` does.
+
+- While an action runs, whoever started it, the other controls are locked. There is no Stop button.
+- `bench.add_action(name, func, ask_first=True)`, or `@bench.action(name, ask_first=True)`, makes the button ask before it runs the action. `bench.do` never asks.
+- During a sweep the buttons are locked too. During a monitor an action waits for the sample being measured, and the next sample waits for the action: one that takes 2 s leaves a gap of 2 s in the data.
+- Actions you define in the notebook later appear by themselves. A `read_only` panel has no buttons.
 
 #### Step sizes
 
@@ -2601,6 +2671,22 @@ Remove a controller. Raises `KeyError` if not found.
 
 Remove a readout. Raises `KeyError` if not found.
 
+**`add_action(name, func, *, ask_first=False) -> None`**
+
+Define a named command without a value; see [Actions](#actions). `func` takes no arguments and may be async. `ask_first` makes the control panel ask before it runs it. Raises `ValueError` if `name` is a controller or `func` needs arguments.
+
+**`@bench.action(name, *, ask_first=False)`**
+
+The same as a decorator. Calling the function then runs the action.
+
+**`do(name)`**, **`await ado(name)`**
+
+Run an action, wait until it is done and return what its function returns. An error in it is raised. `KeyError` if there is no such action, `RuntimeError` if the action tries to start a run.
+
+**`remove_action(name) -> None`**
+
+Remove an action. Raises `KeyError` if not found.
+
 **`bench[name]`** — Get current value (calls `parameter.get()` or `readout.read()`).
 
 **`bench[name] = value`** — Set parameter value (calls `parameter.set(value)`).
@@ -2630,7 +2716,7 @@ bench = Bench.load("bench.yaml")
 
 **`show_stubs(*, full_source=False) -> None`**
 
-Print a compact table of all entries that need manual re-registration after `load()`. Each row shows the name, kind (`instrument` / `controller` / `readout`), reason it was skipped, metadata (unit, limits, shape), and a source hint. Source strings are truncated to the first line by default; pass `full_source=True` to print them in full.
+Print a compact table of all entries that need manual re-registration after `load()`. Each row shows the name, kind (`instrument` / `controller` / `readout` / `action`), reason it was skipped, metadata (unit, limits, shape), and a source hint. Source strings are truncated to the first line by default; pass `full_source=True` to print them in full.
 
 ```python
 bench.show_stubs()                 # compact — first line of source only
@@ -2887,6 +2973,7 @@ panel.stop()
 | `stop()`            | Drain the setter queue and shut down the server           |
 | `set(name, value)`  | Queue a controller write. Safe to call from any thread. Raises `ControlRefused` during a sweep or if `read_only`. |
 | `step(name, delta)` | Queue a move by `delta` from the controller's present value; same rules as `set`. Returns a future with the new value. |
+| `do(name)`          | Queue an [action](#actions) of the bench; same rules as `set`. The future raises the action's error. |
 | `is_running`        | `True` while the Dash server thread is alive              |
 
 #### UI behaviour
@@ -3215,7 +3302,7 @@ for e in entries:
 
 **`read_events(data_dir) -> list[dict]`**
 
-Read parameter change events recorded during a monitor run. Returns a list of dicts with keys `time`, `elapsed`, `param`, `value`. Returns `[]` if no events were recorded or `events.yaml` does not exist.
+Read the events of a run: the changes made during a monitor, and the [actions](#what-a-run-writes-down) that ran during a monitor or a sweep. Returns a list of dicts with keys `time`, `elapsed`, `param`, `value`; actions have more. Returns `[]` if no events were recorded or `events.yaml` does not exist.
 
 ```python
 events = read_events("./data/0005")
@@ -3264,7 +3351,7 @@ data/0001/
     S21/                 # trace data
   metadata.yaml          # status, date, schema, tags, user metadata
   procedure.yaml         # full procedure spec: sweeps, readouts, settings, hook source
-  events.yaml            # parameter changes during monitor runs (only if any occurred)
+  events.yaml            # changes during a monitor, and actions during any run (only if any occurred)
   limit_log.yaml         # controller limit violations (only if any occurred)
 ```
 

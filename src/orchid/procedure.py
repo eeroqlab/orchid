@@ -51,6 +51,13 @@ def _describe_hook(fn) -> dict | None:
     return result
 
 
+def _describe_actions(bench) -> dict:
+    """``{"actions": {name: its code}}`` for procedure.yaml: a hook only says ``bench.do("load electrons")``."""
+    if not bench.actions:
+        return {}
+    return {"actions": {name: _describe_hook(action.func) for name, action in bench.actions.items()}}
+
+
 class ErrorPolicy(StrEnum):
     """How to handle errors during a sweep."""
     STOP_AND_SAVE = "stop_and_save"
@@ -393,6 +400,7 @@ class Procedure:
                 "max_retries": self.max_retries,
             },
             "hooks": hooks,
+            **_describe_actions(self.bench),
             "estimated_duration_s": round(total_points * (self.settle_time + self.readout_time), 2),
         }
 
@@ -493,6 +501,7 @@ class MonitorProcedure:
                 "chunk_size": self.chunk_size,
             },
             "hooks": hooks,
+            **_describe_actions(self.bench),
         }
 
     def summary(self) -> None:

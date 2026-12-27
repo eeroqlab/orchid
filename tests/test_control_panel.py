@@ -2,6 +2,8 @@
 (How a panel and a run share the instruments is in test_bench_control.py.)"""
 
 import json
+import re
+import threading
 import time
 from types import SimpleNamespace
 
@@ -20,6 +22,10 @@ def key(cid):
 
 def at(role, ch, **more):
     return {"role": role, "ch": ch, **more}
+
+
+def at_action(role, name):
+    return {"role": role, "action": name}
 
 
 def walk(node):
@@ -111,7 +117,7 @@ def bench(tmp_path, inst):
 @pytest.fixture
 def start(monkeypatch):
     panels = []
-    monkeypatch.setattr("orchid.control_panel.time", SimpleNamespace(sleep=lambda s: None, monotonic=time.monotonic))   # no pause
+    monkeypatch.setattr("orchid.control_panel.time", SimpleNamespace(**{**vars(time), "sleep": lambda s: None}))   # no pause
 
     def start(bench, **options):
         panel = ControlPanel(bench, port=0, **options)
@@ -399,6 +405,86 @@ class TestTogglesAndChoices:
             panel.set("coupling", "GND")
         with pytest.raises(ControlRefused, match="it is a toggle, which has no steps"):
             panel.step("RF", 1).result(timeout=2)
+
+
+class TestActions:
+    @staticmethod
+    def state(page, name):
+        return page[at_action("action-state", name), "children"]
+
+    def test_a_button_runs_it_and_says_how_it_went(self, bench, inst, start):
+        bench.add_action("load", lambda: bench.__setitem__("Vgt", 0.5))
+        bench.add_action("bad", lambda: 1 / 0)
+        panel = start(bench)
+        page = Page(panel)
+        assert self.state(page, "load") == ""
+        page.fire(at_action("do", "load"), "n_clicks", 1)
+        settle(panel)
+        page.tick()
+        assert inst.log == [("Vgt", 0.5)] and re.fullmatch(r"done \d\d:\d\d:\d\d", self.state(page, "load"))
+        assert page.shows("Vgt")[0] == 0.5                              # the page follows what it set
+        page.fire(at_action("do", "bad"), "n_clicks", 1)
+        settle(panel)
+        page.tick()
+        assert self.state(page, "bad").startswith("failed ") and "is-failed" in page[at_action("action-state", "bad"), "className"]
+        assert page["panel-notice", "children"] == "‘bad’ failed: division by zero"
+        assert page[at_action("action-state", "bad"), "title"] == "ZeroDivisionError: division by zero"
+
+    def test_while_one_runs_everything_else_is_locked(self, bench, inst, start):
+        go = threading.Event()
+        bench.add_action("slow", lambda: go.wait(5))
+        ran = []
+        bench.add_action("other", lambda: ran.append(1))
+        panel = start(bench)
+        page = Page(panel)
+        page.fire(at_action("do", "slow"), "n_clicks", 1)
+        wait_until(lambda: bench._control.running_actions)
+        page.tick()
+        assert self.state(page, "slow") == "running" and "is-locked" in page["action-bar", "className"]
+        assert "‘slow’ is running" in page["panel-notice", "children"] and "is-locked" in page["strip-rack", "className"]
+        page.fire(at("slider", "Vgt"), "value", 1.0)
+        page.fire(at_action("do", "other"), "n_clicks", 1)
+        page.fire(at_action("do", "slow"), "n_clicks", 2)
+        go.set()
+        settle(panel)
+        page.tick()
+        assert inst.log == [] and not ran and "is-locked" not in page["action-bar", "className"]
+
+    def test_one_that_asks_first(self, bench, inst, start):
+        bench.add_action("zero", lambda: bench.__setitem__("Vgt", 0.0), ask_first=True)
+        panel = start(bench)
+        page = Page(panel)
+        assert key(at_action("do", "zero")) not in page.props and page[at_action("ask", "zero"), "message"] == "Run ‘zero’?"
+        page.fire(at_action("ask", "zero"), "submit_n_clicks", 1)
+        settle(panel)
+        assert inst.log == [("Vgt", 0.0)]
+
+    def test_new_buttons_when_the_notebook_defines_others(self, bench, start):
+        panel = start(bench)
+        page = Page(panel)
+        assert not page["action-bar", "children"]
+        bench.add_action("load", lambda: None)
+        page.tick()
+        assert "load" in json.dumps(page["action-bar", "children"])
+        bench.remove_action("load")
+        with pytest.raises(KeyError, match="No action named 'load'"):
+            panel.do("load")
+
+    def test_locked_during_a_sweep_and_none_when_read_only(self, bench, start):
+        ran = []
+        bench.add_action("load", lambda: ran.append(1))
+        panel = start(bench)
+        page = Page(panel)
+        with bench._control.sweep("scan"):
+            page.fire(at_action("do", "load"), "n_clicks", 1)
+            with pytest.raises(ControlRefused, match="Sweep ‘scan’"):
+                panel.do("load")
+        read_only = start(bench, read_only=True)
+        assert key(at_action("do", "load")) not in Page(read_only).props
+        with pytest.raises(ControlRefused, match="read-only"):
+            read_only.do("load")
+        settle(panel)
+        assert not ran
 
 
 class TestQueue:

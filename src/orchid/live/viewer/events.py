@@ -18,7 +18,7 @@ from ..state import LiveRun
 
 __all__ = [
     "CompareRow", "DARK_PALETTE", "Event", "EventsView", "LIGHT_PALETTE", "Placement", "Selection", "chip_layout", "clear_selection", "compare_rows",
-    "event_origin", "event_records", "fmt_t", "fmt_value", "kind_label", "palette_for", "select", "selected_ids",
+    "event_origin", "event_records", "fmt_set", "fmt_t", "fmt_value", "kind_label", "palette_for", "select", "selected_ids",
     "visible_ids",
 ]
 
@@ -47,6 +47,8 @@ class Event:
     toggle: bool                 # True for an on/off event
     on: bool | None              # the new state of a toggle
     color: str
+    action: bool = False         # True if an action ran; ``value`` is then "done" or "failed"
+    set: tuple = ()              # the (controller, value) pairs the action set, in order
 
 
 def event_origin(run: LiveRun) -> float:
@@ -76,7 +78,8 @@ def event_records(run: LiveRun | None, palette: list[str]) -> list[Event]:
         value = event["value"]
         toggle = isinstance(value, bool)
         records.append(Event(i, event["time"] - origin, param, value, event.get("unit"), toggle,
-                             value if toggle else None, colours[param]))
+                             value if toggle else None, colours[param], event.get("kind") == "action",
+                             tuple(tuple(pair) for pair in event.get("set") or ())))
     return records
 
 
@@ -113,7 +116,18 @@ def fmt_value(event: Event, short: bool = False) -> str:
     return str(value)
 
 
+def fmt_set(event: Event, most: int = 6) -> list[str]:
+    """What an action set, one ``Vbg = 0.35`` each; the last ``most`` of them."""
+    def text(value) -> str:
+        return ("ON" if value else "OFF") if isinstance(value, bool) else f"{value:.4g}" if isinstance(value, (int, float)) else str(value)
+
+    lines = [f"{name} = {text(value)}" for name, value in event.set]
+    return lines if len(lines) <= most else [f"… {len(lines) - most} more", *lines[-most:]]
+
+
 def kind_label(event: Event) -> str:
+    if event.action:
+        return "action"
     return ("enabled" if event.on else "disabled") if event.toggle else "setpoint"
 
 
@@ -171,7 +185,7 @@ def select(selection: Selection | None, run_id: str | None, clicked: int, *, shi
 
 def visible_ids(records: list[Event], filter_key: str) -> list[int]:
     """The ids the log shows for a filter (``all``, ``num`` or ``toggle``), in time order."""
-    keep = {"num": lambda e: not e.toggle, "toggle": lambda e: e.toggle}.get(filter_key, lambda e: True)
+    keep = {"num": lambda e: not e.toggle and not e.action, "toggle": lambda e: e.toggle}.get(filter_key, lambda e: True)
     return [e.id for e in sorted(records, key=lambda e: e.t) if keep(e)]
 
 

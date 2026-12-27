@@ -7,7 +7,7 @@ only their contents are updated.
 
 from __future__ import annotations
 
-from .events import CompareRow, Event, fmt_t, fmt_value, kind_label
+from .events import CompareRow, Event, fmt_set, fmt_t, fmt_value, kind_label
 
 __all__ = ["compare_children", "events_card", "rows_children"]
 
@@ -67,7 +67,7 @@ def rows_children(records: list[Event], selected: set[int], visible: list[int]) 
                 html.Span(className="vev-row-check", children=[html.Span(className="vev-row-check-mark")] if chosen else []),
                 html.Span(fmt_t(event.t), className="vev-row-t"),
                 html.Div(className="vev-row-meta", children=[
-                    html.Div(event.param, className="vev-row-name", title=event.param),
+                    html.Div(event.param, className="vev-row-name", title="\n".join([event.param, *fmt_set(event)])),
                     html.Div(kind_label(event), className="vev-row-kind"),
                 ]),
                 html.Span(fmt_value(event), className=value_cls),

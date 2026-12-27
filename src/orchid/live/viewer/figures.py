@@ -20,7 +20,7 @@ from _plotly_utils.utils import to_typed_array_spec
 
 from ..state import LiveRun
 from .themes import THEMES, plotly_template
-from .events import EventsView, chip_layout, event_origin, event_records, fmt_t, fmt_value, palette_for
+from .events import EventsView, chip_layout, event_origin, event_records, fmt_set, fmt_t, fmt_value, palette_for
 from dataclasses import replace
 
 from .model import (
@@ -987,13 +987,14 @@ def _monitor(run: LiveRun, panel: PanelSpec, theme: dict, view: EventsView | Non
     fig.add_scatter(
         x=[e.t for e in shown], y=[0.5] * len(shown), mode="markers", name="events",
         marker=dict(
-            symbol=["triangle-up" if e.toggle and e.on else "triangle-down" if e.toggle else "diamond" for e in shown],
+            symbol=["triangle-up" if e.toggle and e.on else "triangle-down" if e.toggle else "square" if e.action else "diamond"
+                    for e in shown],
             color=[e.color for e in shown], size=[13 if e.id in selected else 10 for e in shown],
             opacity=[1.0 if e.id in selected else 0.55 for e in shown],
             line=dict(width=[1.2 if e.id in selected else 0 for e in shown], color=theme["ink"]),
         ),
         customdata=[e.id for e in shown],
-        text=[f"<b>{e.param}</b><br>{fmt_value(e)}<br>t = {fmt_t(e.t)}" for e in shown],
+        text=["<br>".join([f"<b>{e.param}</b>", fmt_value(e), *fmt_set(e), f"t = {fmt_t(e.t)}"]) for e in shown],
         hovertemplate="%{text}<extra></extra>", row=1, col=1,
     )
     if t.size:

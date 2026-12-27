@@ -49,6 +49,7 @@ class BenchControl:
         self._last = None                                       # who had them last
         self._waiting = {"run": 0, "set": 0, "read": 0}
         self._sweeps: list[str] = []                            # names of the sweeps that are going
+        self._actions: list[str] = []                           # names of the actions that are running
         self._readings: dict = {}                   # controller -> what the instrument last said
         self._reached: dict = {}                    # controller -> the set value a reading agreed with
 
@@ -68,6 +69,19 @@ class BenchControl:
             with self._turn:
                 self._sweeps.remove(name)
 
+    @contextmanager
+    def action(self, name: str):
+        """An action is running, whoever started it: panels are refused, and what a panel had already asked for waits."""
+        with self._turn:
+            self._actions.append(name)
+            self._turn.notify_all()
+        try:
+            yield
+        finally:
+            with self._turn:
+                self._actions.remove(name)
+                self._turn.notify_all()
+
     @asynccontextmanager
     async def sample(self):
         """One sample of a monitor: a panel waits until it is finished."""
@@ -86,10 +100,19 @@ class BenchControl:
 
     # ── what a panel calls ────────────────────────────────────────────
 
+    @property
+    def running_actions(self) -> list[str]:
+        return list(self._actions)
+
     def refusal(self) -> str | None:
         """Why a panel cannot change anything now, or None if it can."""
-        sweeps = self._sweeps[-1:]
-        return f"Sweep ‘{sweeps[0]}’ is running. The controls are locked until it ends." if sweeps else None
+        what = [f"Sweep ‘{name}’" for name in self._sweeps[-1:]] or [f"‘{name}’" for name in self._actions[:1]]
+        return f"{what[0]} is running. The controls are locked until it ends." if what else None
+
+    def do(self, name: str) -> None:
+        """Run an action of the bench. Like a change: refused during a sweep, and between two samples of a monitor."""
+        with self._panel_turn("set"):
+            self._bench.do(name)
 
     def set(self, name: str, value):
         """Set a controller; returns the value it got (limits may have changed it)."""
@@ -121,7 +144,7 @@ class BenchControl:
 
     def read(self, names) -> dict:
         """What the instruments say now, None for a controller that could not be read. Those not read because a
-        sweep started are left out."""
+        sweep or an action started are left out."""
         values: dict = {}
         todo = [n for n in names if is_readable(self._bench.controllers[n])]
         while todo:
@@ -215,10 +238,11 @@ class BenchControl:
         with self._turn:
             self._waiting[who] += 1
             try:
-                self._turn.wait_for(lambda: self._sweeps or self._may_go(who))
+                # an action may be a quick one in a hook: a change waits for it, readings can come later
+                self._turn.wait_for(lambda: self._sweeps or (who == "read" if self._actions else self._may_go(who)))
             finally:
                 self._waiting[who] -= 1
-            if self._sweeps:
+            if self._sweeps or self._actions:
                 raise ControlRefused(self.refusal())
             self._busy, self._last = True, who
         try:

@@ -118,6 +118,10 @@ def _fmt_lcd(v: float | None) -> str:
     return "---" if v is None else f"{v:.4g}"
 
 
+def time_of_day(epoch: float) -> str:
+    return time.strftime("%H:%M:%S", time.localtime(epoch))
+
+
 def _fmt_state(v) -> str:
     """A toggle's or a choice's value: ON, OFF or the choice."""
     return "—" if v is None else ("ON" if v else "OFF") if isinstance(v, bool) else str(v)
@@ -144,7 +148,7 @@ def _limit_warning(v: float | None, lo: float, hi: float) -> tuple[str, str]:
 
 
 class _Change:
-    """What is still to be done to one controller: set it to ``amount``, or move it by ``amount``."""
+    """What is still to be done: set a controller to ``amount``, move it by ``amount``, or (``do``) run an action."""
 
     def __init__(self, kind: str, amount) -> None:
         self.kind, self.amount = kind, amount
@@ -179,6 +183,12 @@ class _SetterQueue:
                 return self._add(name, _Change("step", delta))
             waiting.amount += delta
             return waiting.done
+
+    def do(self, name: str) -> Future:
+        """Queue an action; one that waits already runs once."""
+        with self._cond:
+            waiting = self._pending.get(name)
+            return waiting.done if waiting is not None else self._add(name, _Change("do", None))
 
     def _add(self, name: str, change: _Change) -> Future:
         replaced = self._pending.get(name)
@@ -326,12 +336,21 @@ class ControlPanel:
         self._check(name)
         return self._queue.step(name, float(delta))
 
+    def do(self, name: str) -> Future:
+        """Queue an action of the bench.  The future is done when the action is, and raises its error."""
+        self.bench._action(name)
+        self._check_locked()
+        return self._queue.do(name)
+
     def _check(self, name: str) -> None:
         if name not in self._ctrl_names:
             raise KeyError(
                 f"Controller {name!r} is not in this panel. "
                 f"Available: {self._ctrl_names}"
             )
+        self._check_locked()
+
+    def _check_locked(self) -> None:
         why = self._locked()
         if why is not None:
             raise ControlRefused(why)
@@ -356,11 +375,17 @@ class ControlPanel:
             while (item := self._queue.take()) is not None:
                 name, change = item
                 try:
-                    value = (control.set if change.kind == "set" else control.step)(name, change.amount)
+                    if change.kind == "do":
+                        value = control.do(name)
+                    else:
+                        value = (control.set if change.kind == "set" else control.step)(name, change.amount)
                     self._last_error = None
                     change.done.set_result(value)
                 except Exception as exc:
-                    self._last_error = str(exc) if name in str(exc) else f"{name} was not changed: {exc}"
+                    if change.kind == "do":
+                        self._last_error = f"‘{name}’ failed: {exc}"
+                    else:
+                        self._last_error = str(exc) if name in str(exc) else f"{name} was not changed: {exc}"
                     print(f"ControlPanel: {self._last_error}")
                     change.done.set_exception(exc)
 
@@ -736,6 +761,39 @@ class ControlPanel:
                 children += [_strip_group(g) for g in ga_groups]
             return children
 
+        # ── Actions ────────────────────────────────────────────────────
+
+        def _action_state(name: str) -> tuple[str, str, str]:
+            """What the page says beside an action's button, its class, and why it failed (shown on hover)."""
+            action = bench.actions.get(name)
+            if name in control.running_actions or panel._queue.is_busy(name):
+                return "running", "action-state is-running", ""
+            if action is None or action.last is None:
+                return "", "action-state", ""
+            at = time_of_day(action.last["time"] + action.last["duration"])
+            if action.last["error"]:
+                return f"failed {at}", "action-state is-failed", action.last["error"]
+            return f"done {at}", "action-state", ""
+
+        def _action_buttons() -> list:
+            if panel.read_only:
+                return []
+            out = []
+            for name, action in bench.actions.items():
+                text, cls, why = _action_state(name)
+                if action.ask_first:
+                    button = dcc.ConfirmDialogProvider(html.Button(f"{name}…", className="action-btn"),
+                                                       id={"role": "ask", "action": name}, message=f"Run ‘{name}’?")
+                else:
+                    button = html.Button(name, id={"role": "do", "action": name}, className="action-btn", n_clicks=0)
+                out.append(html.Div(className="action", children=[
+                    button, html.Span(text, id={"role": "action-state", "action": name}, className=cls, title=why, role="status")]))
+            return out
+
+        def _action_key() -> list:
+            """Changes when the buttons have to be drawn again."""
+            return [[name, action.ask_first] for name, action in bench.actions.items()]
+
         # ── Full layout ────────────────────────────────────────────────
         tab_buttons = [
             html.Button(
@@ -820,6 +878,9 @@ class ControlPanel:
                 ),
                 dcc.Store(id="page-id", data=panel._new_page()),
                 html.Div(id="panel-notice", className="panel-notice", role="status"),
+                html.Div(_action_buttons(), id="action-bar", className="action-bar"),
+                dcc.Store(id="action-key", data=_action_key()),
+                dcc.Store(id="action-asked"),
                 html.Div(
                     id="strip-rack",
                     className="strip-rack",
@@ -859,9 +920,11 @@ class ControlPanel:
             Output("panel-notice", "children"),
             Output("panel-notice", "className"),
             Output("strip-rack", "className"),
+            Output("action-bar", "className"),
             Input("status-interval", "n_intervals"),
         )
         def _update_status(_n):
+            # sweep: or an action, which locks the panel the same way
             pending, error, sweep = panel._queue.depth, panel._last_error, control.refusal()
             return (
                 "led led-amber pulse" if pending else "led led-green pulse",
@@ -869,7 +932,45 @@ class ControlPanel:
                 sweep or error or "",
                 "panel-notice" + (" notice-lock" if sweep else " notice-error" if error else ""),
                 "strip-rack" + (" is-locked" if sweep else ""),
+                "action-bar" + (" is-locked" if sweep else ""),
             )
+
+        # Actions: how they are doing, new buttons when the notebook defined others, and a click on one
+        @app.callback(
+            Output({"role": "action-state", "action": ALL}, "children"),
+            Output({"role": "action-state", "action": ALL}, "className"),
+            Output({"role": "action-state", "action": ALL}, "title"),
+            Output("action-bar", "children"),
+            Output("action-key", "data"),
+            Input("status-interval", "n_intervals"),
+            State({"role": "action-state", "action": ALL}, "id"),
+            State("action-key", "data"),
+        )
+        def _follow_actions(_n, ids, key):
+            now = _action_key()
+            if now != key:
+                same = [no_update] * len(ids)
+                return same, same, same, _action_buttons(), now
+            states = [_action_state(i["action"]) for i in ids]
+            return *([state[k] for state in states] for k in range(3)), no_update, no_update
+
+        @app.callback(
+            Output("action-asked", "data"),
+            Input({"role": "do", "action": ALL}, "n_clicks"),
+            Input({"role": "ask", "action": ALL}, "submit_n_clicks"),
+            prevent_initial_call=True,
+        )
+        def _do_action(_clicks, _confirmed):
+            for prop, cid in ctx.triggered_prop_ids.items():
+                if not next(t["value"] for t in ctx.triggered if t["prop_id"] == prop):
+                    continue                                    # a button that has just been drawn
+                try:
+                    panel.do(cid["action"])
+                except ControlRefused:
+                    pass                                        # the line under the header says why
+                except KeyError:
+                    panel._last_error = f"‘{cid['action']}’ was not run: the notebook has no such action now"
+            return no_update
 
         # A value changed somewhere else (a notebook, a sweep, another page, the instrument): tell this page.
         # Asks no instrument: it uses the last readings.

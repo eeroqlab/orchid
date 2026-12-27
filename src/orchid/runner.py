@@ -8,12 +8,14 @@ import inspect
 import threading
 import time
 import warnings
+from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 import yaml
 
+from .actions import refuse_run
 from .bench_control import is_readable
 from .controller import DataKind, VirtualController, VirtualReadout
 from .procedure import ErrorPolicy, MonitorProcedure, MultiSweep, Procedure, WriteMode
@@ -209,6 +211,49 @@ def _end(publisher, status: str) -> None:
         publisher.end(status)
 
 
+class _Pair(list):
+    """``[controller, value]``, written on one line."""
+
+
+class _EventsDumper(yaml.SafeDumper):
+    pass
+
+
+_EventsDumper.add_representer(_Pair, lambda dumper, pair: dumper.represent_sequence("tag:yaml.org,2002:seq", pair, flow_style=True))
+
+
+def _events_yaml(entries: list[dict]) -> str:
+    """Entries of events.yaml: controller changes (``time``, ``elapsed``, ``param``, ``value``) and actions."""
+    plain = []
+    for entry in entries:
+        entry = dict(entry)
+        if "set" in entry:
+            entry["set"] = [_Pair(pair) for pair in entry["set"]]
+        if "point" in entry:
+            entry["point"] = _Pair(entry["point"])
+        plain.append(entry)
+    return yaml.dump(plain, Dumper=_EventsDumper, sort_keys=True, allow_unicode=True)
+
+
+def _save_events(data_dir: Path, entries: list[dict], start_time: float) -> None:
+    """Write a monitor's events.yaml, if a controller was set or an action ran."""
+    entries = sorted(entries, key=lambda entry: entry["time"])
+    for entry in entries:
+        entry["elapsed"] = round(entry["time"] - start_time, 3)
+    if entries:
+        (data_dir / "events.yaml").write_text(_events_yaml(entries), encoding="utf-8")
+
+
+@contextmanager
+def _action_log(bench, log):
+    """Call ``log(entry)`` for every action that runs meanwhile."""
+    bench._action_logs.append(log)
+    try:
+        yield
+    finally:
+        bench._action_logs.remove(log)
+
+
 def _status_of(exc: BaseException) -> str:
     return "interrupted" if isinstance(exc, (KeyboardInterrupt, asyncio.CancelledError)) else "error"
 
@@ -232,6 +277,7 @@ class WriteStrategy(abc.ABC):
         # querying instruments (which may be slow GPIB/USB round-trips).
         self._current_indices: dict[int, int] = {}
         self._current_reversed_map: dict[int, bool] = {}
+        self._at: tuple = (0,) * proc.ndim          # the point being measured, or the next one (loop counters)
         self._swept_at: dict = {}        # where the sweep last set its controllers (see _before_sweep)
         self.given: dict = {}          # readout -> value to save instead of reading it (runner.record)
         self.points_done = 0           # points measured so far (saved with the run as points_written)
@@ -290,6 +336,7 @@ class WriteStrategy(abc.ABC):
         self._current_reversed_map[axis] = reversed_
         # Full index up to and including this axis — used by limit logging
         full_index = tuple(self._current_indices.get(ax, 0) for ax in range(axis + 1))
+        self._at = full_index + (0,) * (self.proc.ndim - axis - 1)
         if isinstance(sweep, MultiSweep):
             for ctrl, vals in zip(sweep.controllers, sweep.all_values):
                 actual = vals[::-1] if reversed_ else vals
@@ -326,6 +373,11 @@ class WriteStrategy(abc.ABC):
         if any(self._swept_at.get(key) != value for key, value in self._where(outer).items()):
             for k in outer:
                 await self._aset_sweep_point(k, self.proc.sweeps[k], self._current_indices[k], self._current_reversed_map[k])
+
+    @property
+    def point(self) -> list[int]:
+        """Where in the saved data the point being measured is; before the first of a row is set, that one."""
+        return list(self._pos(self._at))
 
     def _sweep_current_values(self) -> dict:
         """Return {param_name: current_value} for all sweep parameters.
@@ -858,6 +910,7 @@ class ExperimentRunner:
             Data directory path, or None if interrupted before any data
             directory was created.
         """
+        refuse_run()
         # Store references so the interrupt handler can do cleanup
         # even when asyncio.run() kills arun() before it can clean up.
         self._run_state = {
@@ -937,6 +990,7 @@ class ExperimentRunner:
 
     async def arun(self, proc: Procedure, *, print_summary: bool = False) -> Path:
         """Run a sweep experiment asynchronously."""
+        refuse_run()
         publisher = _publisher(proc)
         try:
             with proc.bench._control.sweep(proc.name):      # a control panel is locked until the run ends
@@ -999,6 +1053,22 @@ class ExperimentRunner:
         if hasattr(self, "_run_state"):
             self._run_state.update(writer=writer, pbar=pbar, data_dir=data_dir, start=None if no_save else start)
 
+        going = {"strategy": None}               # the strategy while it measures: only then is there a point
+
+        def _log(entry):
+            entry["elapsed"] = round(entry["time"] - start[0].timestamp(), 3)
+            if going["strategy"] is not None and proc.sweeps:
+                entry["point"] = going["strategy"].point
+            with open(data_dir / "events.yaml", "a", encoding="utf-8") as f:     # at once: a run that dies has it
+                f.write(_events_yaml([entry]))
+
+        with nullcontext() if no_save else _action_log(proc.bench, _log):
+            return await self._sweep(proc, writer, pbar, publisher, data_dir, None if no_save else start, given, going)
+
+    async def _sweep(self, proc, writer, pbar, publisher, data_dir, start, given, going) -> Path:
+        """The part of a sweep that measures, from its first hook to its last. ``data_dir`` and ``start`` are None if
+        nothing is saved."""
+        record, no_save = given is not None, data_dir is None
         await _acall_hook(proc.before_experiment)
         await _save_controllers(proc, data_dir)
 
@@ -1010,6 +1080,7 @@ class ExperimentRunner:
             self._run_state["strategy"] = strategy
 
         stopped_early = False
+        going["strategy"] = strategy
         try:
             await strategy.execute()
         except _StopRequested:
@@ -1026,6 +1097,7 @@ class ExperimentRunner:
                 pbar.close()
             raise
 
+        going["strategy"] = None
         if pbar:
             pbar.close()
 
@@ -1089,6 +1161,7 @@ class ExperimentRunner:
         ValueError
             Nothing to record, an unknown readout, or a value whose shape does not match.
         """
+        refuse_run()
         given = _checked_values(bench, values or {})
         names = list(dict.fromkeys([*readouts, *given]))
         if not names:
@@ -1151,6 +1224,7 @@ class ExperimentRunner:
             immediately; the path is available via ``runner.stop_monitor()``
             after stopping.
         """
+        refuse_run()
         if background:
             return self._run_monitor_background(procedure)
 
@@ -1212,6 +1286,7 @@ class ExperimentRunner:
 
     async def arun_monitor(self, proc: MonitorProcedure, *, print_summary: bool = False) -> Path:
         """Run time-series monitoring asynchronously."""
+        refuse_run()
         publisher = _publisher(proc)
         try:
             return await self._arun_monitor(proc, publisher, print_summary)
@@ -1249,7 +1324,23 @@ class ExperimentRunner:
         if hasattr(self, "_run_state"):
             self._run_state.update(data_dir=data_dir)
 
-        await _acall_hook(proc.before_experiment)
+        ran: list[dict] = []                    # the actions, from the first hook to the last
+
+        def _on_action(entry):
+            ran.append(entry)
+            if publisher is not None:
+                publisher.notify_event(entry["time"], entry["param"], entry["value"], kind="action", set=entry["set"])
+
+        with _action_log(proc.bench, _on_action):
+            return await self._monitor(proc, writer, publisher, data_dir, start, ran)
+
+    async def _monitor(self, proc, writer, publisher, data_dir, start, ran: list[dict]) -> Path:
+        """The part of a monitor that measures, from its first hook to its last. ``ran`` collects the actions."""
+        try:
+            await _acall_hook(proc.before_experiment)
+        except BaseException:
+            _save_events(data_dir, ran, time.time())
+            raise
         async with proc.bench._control.sample():            # a control panel waits until they are read
             await _save_controllers(proc, data_dir)
 
@@ -1350,20 +1441,18 @@ class ExperimentRunner:
         meta = _run_metadata(proc, status, start)
         writer.close(meta=meta, status=status)   # zarro sets status itself (default "completed"), after meta
 
-        # Write events.yaml if any parameter changes were recorded
-        if event_log:
-            for entry in event_log:
-                entry["elapsed"] = round(entry["time"] - start_time, 3)
-            (data_dir / "events.yaml").write_text(
-                yaml.safe_dump(event_log, sort_keys=True, allow_unicode=True)
-            )
-
+        _save_events(data_dir, [*event_log, *ran], start_time)
         _end(publisher, status)
 
         if failure is not None:
             raise failure
 
-        await _acall_hook(proc.after_experiment)
+        so_far = len(ran)
+        try:
+            await _acall_hook(proc.after_experiment)
+        finally:
+            if len(ran) > so_far:
+                _save_events(data_dir, [*event_log, *ran], start_time)
 
         self._save_limit_log(proc, data_dir)
 

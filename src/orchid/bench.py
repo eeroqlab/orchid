@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import inspect
 import textwrap
 import time as _time
@@ -12,6 +13,7 @@ from typing import Any, Callable
 import numpy as np
 from zarro import TrailingDim
 
+from . import actions as _actions
 from .instrument import InstrumentAdapter
 from .controller import (
     DataKind, Controller, ControllerBase, PhysicalController, VirtualController,
@@ -170,6 +172,10 @@ class Bench:
     # Gate arrays registered via add_gate_array()
     _gate_arrays: dict = field(default_factory=dict, init=False, repr=False)
 
+    # Named commands (see actions.py), and the runs that want to know when one has run
+    actions: dict[str, _actions.Action] = field(default_factory=dict, init=False)
+    _action_logs: list = field(default_factory=list, init=False, repr=False)
+
     # The runner warns once per bench when a saved run has no fridge to record
     _fridge_warned: bool = field(default=False, init=False, repr=False)
 
@@ -316,6 +322,7 @@ class Bench:
             kind=kind,
             choices=choices,
         )
+        self._not_an_action(name)
         self.controllers[name] = ctrl
 
     def add_virtual_controller(
@@ -388,6 +395,7 @@ class Bench:
             ))
             unit = units[0] if units else None
 
+        self._not_an_action(name)
         self.controllers[name] = VirtualController(
             name=name,
             binding=binding,
@@ -703,21 +711,14 @@ class Bench:
         if name in self.controllers:
             ctrl = self.controllers[name]
             ctrl.set(value)
+            action = _actions.current(self)
+            if action is not None:          # part of what the action did, not an event of its own
+                action.note(name, ctrl.last_set)
+                return
             if ctrl.kind != ControllerKind.NUMBER:
                 value = ctrl.last_set       # "on" is recorded as True
-            if self._event_log is not None and not self._suppress_events:
-                entry = {
-                    "time": _time.time(),
-                    "param": name,
-                    "value": value,
-                }
-                self._event_log.append(entry)
-                if self._event_callback is not None:
-                    try:
-                        self._event_callback(entry)
-                    except Exception as e:
-                        import warnings
-                        warnings.warn(f"Event callback error for {name!r}: {e}")
+            if not self._suppress_events:
+                self._log_event({"time": _time.time(), "param": name, "value": value})
         else:
             raise KeyError(f"No controller named {name!r}")
 
@@ -758,6 +759,11 @@ class Bench:
 
         @contextmanager
         def _ctx():
+            action = _actions.current(self)
+            if action is not None:          # the action writes down where the ramp ended
+                with action.quiet():
+                    yield
+                return
             prev = self._suppress_events
             self._suppress_events = True
             try:
@@ -776,16 +782,118 @@ class Bench:
         Used by :class:`~orchid.gate_array.GateArray` to emit a single
         summary event per channel after a ramp completes.
         """
+        if _actions.current(self) is None:
+            self._log_event({"time": _time.time(), "param": param, "value": value})
+
+    def _log_event(self, entry: dict) -> None:
+        """Add an entry to the event log and tell the viewers; does nothing when no monitor is running."""
         if self._event_log is None:
             return
-        entry = {"time": _time.time(), "param": param, "value": value}
+        if isinstance(entry["value"], np.generic):      # YAML and JSON only take plain numbers
+            entry["value"] = entry["value"].item()
         self._event_log.append(entry)
         if self._event_callback is not None:
             try:
                 self._event_callback(entry)
             except Exception as e:
                 import warnings
-                warnings.warn(f"Event callback error for {param!r}: {e}")
+                warnings.warn(f"Event callback error for {entry['param']!r}: {e}")
+
+    # ── Actions ───────────────────────────────────────────────────────
+
+    def add_action(self, name: str, func: Callable[[], Any], *, ask_first: bool = False) -> None:
+        """Define a named command that has no value to read back, such as a pulse or a short sequence.
+
+        Usage::
+
+            bench.add_action("load electrons", awg.trigger)
+            bench.do("load electrons")
+
+        A run that is going writes down each time the action runs (``events.yaml``). Defining a name again replaces
+        the action.
+
+        Parameters
+        ----------
+        name : str
+            Name of the action. It can't be the name of a controller.
+        func : callable
+            The function to run, normal or async. It takes no arguments; keep a value that changes in a controller.
+        ask_first : bool
+            If True, the control panel asks before it runs the action. ``bench.do`` never asks.
+        """
+        action = _actions.Action(name, func, ask_first=bool(ask_first))
+        if name in self.controllers:
+            raise ValueError(f"{name!r} is a controller; an action needs a name of its own")
+        self.actions[name] = action
+
+    def action(self, name: str, *, ask_first: bool = False):
+        """Decorator: define the function below as an action (see :meth:`add_action`).
+
+        Usage::
+
+            @bench.action("load electrons")
+            def load():
+                bench["Vbg"] = bench["V_load"]
+                awg.trigger()
+                bench["Vbg"] = 0.35
+
+        Calling ``load()`` is then the same as ``bench.do("load electrons")``.
+        """
+        if not isinstance(name, str):
+            raise ValueError('an action needs a name: @bench.action("load electrons")')
+
+        def define(func):
+            self.add_action(name, func, ask_first=ask_first)
+            if inspect.iscoroutinefunction(func):
+                @functools.wraps(func)
+                async def run():
+                    return await self.ado(name)
+            else:
+                @functools.wraps(func)
+                def run():
+                    return self.do(name)
+            return run
+
+        return define
+
+    def do(self, name: str):
+        """Run an action and wait until it is done. An error in it is raised here, after it was written down; what the
+        action had set by then stays as it is. Returns what the action's function returns."""
+        action = self._action(name)
+        with self._control.action(name), _actions.running(self, action):
+            result = action.func()
+            return _actions.finish(result) if inspect.isawaitable(result) else result
+
+    async def ado(self, name: str):
+        """:meth:`do` for async code: an async action does not block the event loop."""
+        action = self._action(name)
+        with self._control.action(name), _actions.running(self, action):
+            result = action.func()
+            return await result if inspect.isawaitable(result) else result
+
+    def remove_action(self, name: str) -> None:
+        """Remove an action."""
+        self._action(name)
+        del self.actions[name]
+
+    def _action(self, name: str) -> _actions.Action:
+        if name not in self.actions:
+            have = ", ".join(repr(n) for n in self.actions) or "none"
+            raise KeyError(f"No action named {name!r}. Defined: {have}")
+        return self.actions[name]
+
+    def _not_an_action(self, name: str) -> None:
+        if name in self.actions:
+            raise ValueError(f"{name!r} is an action; a controller needs a name of its own")
+
+    def _log_action(self, entry: dict) -> None:
+        """An action has run: tell the runs that are going."""
+        for log in list(self._action_logs):
+            try:
+                log(dict(entry))
+            except Exception as e:
+                import warnings
+                warnings.warn(f"Could not write down that {entry['param']!r} ran: {e}", stacklevel=2)
 
     # ── Gate arrays ───────────────────────────────────────────────────
 
@@ -1089,6 +1197,13 @@ class Bench:
                 for name, ga in self._gate_arrays.items()
             }
 
+        if self.actions:
+            config["actions"] = {
+                name: {"ask_first": action.ask_first, "func_src": _func_source(action.func),
+                       "_note": "Define the action again after load."}
+                for name, action in self.actions.items()
+            }
+
         path = Path(path)
         with open(path, "w") as f:
             yaml.dump(config, f, default_flow_style=False,
@@ -1350,6 +1465,14 @@ class Bench:
                     "channels": channels,
                 }
 
+        for aname, acfg in (config.get("actions") or {}).items():
+            bench._stubs[aname] = {
+                "kind": "action",
+                "reason": "define it again",
+                "ask_first": acfg.get("ask_first", False),
+                "func_src": acfg.get("func_src"),
+            }
+
         n_stubs = len(bench._stubs)
         stub_hint = f"  ·  {n_stubs} stub{'s' if n_stubs != 1 else ''} — call bench.show_stubs()" if n_stubs else ""
         print(f"Bench loaded ← {path}{stub_hint}")
@@ -1429,12 +1552,15 @@ class Bench:
                 meta = f"{len(channels)} ch: {channels}"
                 rows.append([name, kind, reason, meta, "—"])
 
+            elif kind == "action":
+                rows.append([name, kind, reason, "asks first" if stub.get("ask_first") else "—", _fmt_src(stub.get("func_src"))])
+
         print(_tabulate(rows,
                         headers=["Name", "Kind", "Reason", "Info", "Source (hint)"],
                         tablefmt="simple",
                         maxcolwidths=[None, None, None, None, 72]))
         if not full_source and any(
-            (s.get("get_func_src") or "") + (s.get("set_func_src") or "")
+            (s.get("get_func_src") or "") + (s.get("set_func_src") or "") + (s.get("func_src") or "")
             for s in self._stubs.values()
         ):
             print("  (pass full_source=True to see complete source)")
