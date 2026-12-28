@@ -1355,3 +1355,14 @@ Layouts saved before are translated when loaded.
 110. New example: python examples/monitor_with_actions.py. A simulated monitor with the control panel, to try toggles, choices
     and actions and see them in the live viewer; --demo makes the changes by itself. examples/README.md, docs/orchid.md,
     tests/test_examples.py.
+
+111. Gate arrays: presets are saved with the bench, and a ramp speed.
+    - bench.save() writes the presets of every gate array, and Bench.load() brings them back; until now only the channel list
+      was kept. Call bench.save() again after changing a preset. If controllers have to be added again by hand after loading,
+      add_gate_array() gives the array its presets back. Running add_gate_array() again also keeps them; it emptied them.
+    - bench.add_gate_array("gates", [...], ramp=0.1): its ramps go at 0.1 V per second, set by the channel that moves
+      furthest, and apply_preset() ramps instead of jumping (ramp=False jumps). steps= and dt= work as before. Without
+      ramp= nothing changes. gates.ramp_speed changes it later.
+    - A ramp ends exactly at the target; it could be off by a rounding error. A ramp from an unknown value (a virtual
+      controller never set) is an error before anything moves; it sent the gates nan, or jumped them to their upper limit.
+    src/orchid: gate_array, bench. docs/orchid.md, tests/test_gate_array.py (new).

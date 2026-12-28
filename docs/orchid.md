@@ -1622,6 +1622,19 @@ gates.ramp({"P1": -0.5}, log_events=False)
 
 If the ramp is interrupted (`Ctrl+C`), channels stay at their last completed step.
 
+**Ramp speed.** Without `steps` and `dt`, a ramp takes 100 steps of 10 ms however far the channels move. Give the array a speed to have it depend on the distance:
+
+```python
+gates = bench.add_gate_array("gates", ["P1", "B1", "B2", "ST", "ACC"], ramp=0.1)   # 0.1 V per second
+gates.ramp_speed = 0.05                                                           # change it later; None for no speed
+```
+
+- The channel that moves furthest goes at this speed. The others start and arrive with it.
+- Every ramp of the array uses it unless you pass `steps` or `dt`, and `apply_preset` ramps instead of jumping. `gates.set(...)`, `bench["P1"] = ...` and sweeps are not affected.
+- The channels move in steps of 50 ms. If setting them all takes longer than that, the ramp is slower than the speed, never faster.
+- The speed is in the channels' own unit, so put only channels with the same unit in an array with a speed.
+- If the present value of a channel is not known (a virtual controller that was never set), the ramp raises an error and nothing moves.
+
 #### Named presets
 
 ```python
@@ -1639,7 +1652,8 @@ gates.list_presets()             # ["pinchoff", "wide_open", "near_pinchoff"]
 gates.get_preset("near_pinchoff")   # returns dict without applying
 
 # Apply (jump or ramp)
-gates.apply_preset("pinchoff")
+gates.apply_preset("pinchoff")              # ramps if the array has a ramp speed, else jumps
+gates.apply_preset("pinchoff", ramp=False)  # always jumps
 gates.apply_preset("pinchoff", ramp=True, steps=150)
 gates.ramp_to_preset("near_pinchoff", steps=100, dt=0.01)
 
@@ -1648,6 +1662,29 @@ gates.delete_preset("wide_open")
 ```
 
 Presets are **partial by design** — a preset that specifies only `P1` will only touch `P1` when applied; all other channels are left unchanged.
+
+**Presets and actions.** A preset holds values, an [action](#actions) does steps in order. Let the action use presets by name: when you tune the gates and save the preset again, the action uses the new values.
+
+```python
+# doc-test
+dots = bench.add_gate_array("dots", ["Vgt", "Vbg"], ramp=5.0)
+dots.add_preset("measure", {"Vgt": 0.0, "Vbg": 0.35})
+dots.add_preset("loading", {"Vgt": 0.2, "Vbg": 0.5})
+
+dots.apply_preset("loading")     # go there, then tune and watch the signal
+bench["Vbg"] = 0.55
+dots.add_preset("loading")       # it worked: save all gates of the array as they are now
+
+@bench.action("load and return")
+def load_and_return():
+    dots.apply_preset("loading")
+    # fire the pulse here, e.g. awg.trigger()
+    dots.apply_preset("measure")
+
+bench.do("load and return")
+```
+
+Saving under a name that exists replaces its values. Use another name to keep both.
 
 #### Sweep integration
 
@@ -1687,7 +1724,7 @@ gates.summary()
 
 #### Persisting presets
 
-Presets are kept in memory and are **not** written to `bench.yaml` (which only stores the channel list). Save and reload them explicitly:
+`bench.save()` writes the presets and the ramp speed to `bench.yaml`, and `Bench.load()` brings them back. They are not saved by themselves: call `bench.save()` again after you changed one. To keep the presets of one array in a file of their own, or to take them to another bench:
 
 ```python
 gates.save("gates_presets.yaml")   # write to file
@@ -1696,14 +1733,15 @@ gates.load("gates_presets.yaml")   # merge into existing presets
 
 #### Bench registration and save/load
 
-`bench.add_gate_array()` registers the array; `bench.gate_arrays` gives access to all registered arrays. The channel list is saved in `bench.yaml` and restored on `Bench.load()` with empty presets:
+`bench.add_gate_array()` registers the array; `bench.gate_arrays` gives access to all registered arrays. The channels, the presets and the ramp speed are saved in `bench.yaml` and restored on `Bench.load()`:
 
 ```python
 bench.save("bench.yaml")
 bench = Bench.load("bench.yaml")
-gates = bench.gate_arrays["gates"]  # channels restored, presets empty
-gates.load("gates_presets.yaml")    # reload presets separately
+gates = bench.gate_arrays["gates"]  # with its presets
 ```
+
+If some of its controllers have to be added again by hand (those with a `get_func` or `set_func`), add them and then the array, `bench.add_gate_array("gates", [...], ramp=0.1)`: it gets its presets back. Adding an array a second time, for example by running a notebook cell again, keeps its presets too.
 
 ---
 
@@ -2035,6 +2073,7 @@ Source extraction works for functions defined in `.py` files and in Jupyter note
 | Controllers (`instrument + attr`) | ✅ | Fully wired |
 | Readouts (`instrument + attr`) | ✅ | Fully wired |
 | Custom `get_func` / `set_func` | ⚠️ source hint | Collected as stub — re-register manually |
+| [Gate arrays](#gate-arrays) with their presets | ✅ | Restored; if a controller is missing, add it and the array again |
 | [Actions](#actions) | ⚠️ source hint | Collected as stub — define them again |
 | `__main__` instruments | ⚠️ stub | Collected as stub — update YAML `class` field |
 | Failed connections | ⚠️ stub | Collected as stub — fix address and reload |
@@ -2748,6 +2787,7 @@ Named group of bench controllers with compound operations and config presets. Do
 | `bench`    | `Bench`     | required   | Bench whose controllers this array manages |
 | `channels` | `list[str]` | required   | Ordered list of bench controller names     |
 | `name`     | `str`       | `"gates"`  | Display name                               |
+| `ramp`     | `float` or `None` | `None` | Speed of the array's ramps in the channels' unit per second; `ramp_speed` changes it later |
 
 #### Methods
 
@@ -2755,11 +2795,11 @@ Named group of bench controllers with compound operations and config presets. Do
 |--------|-----------|-------------|
 | `get` | `(names=None) -> dict[str, float]` | Read all or a subset of channels from bench |
 | `set` | `(values: dict) -> None` | Set channels immediately; events fire normally; limits checked |
-| `ramp` | `(targets, *, steps=100, dt=0.01, log_events=True, start=None) -> None` | Interleaved linear ramp; events suppressed during ramp, one summary event per channel emitted at end |
+| `ramp` | `(targets, *, steps=None, dt=None, log_events=True, start=None) -> None` | Interleaved linear ramp, at `ramp_speed` unless `steps` or `dt` is given (without a speed: 100 steps, 0.01 s); events suppressed during ramp, one summary event per channel emitted at end |
 | `aramp` | same args, `async def` | Async version; uses `asyncio.sleep` |
 | `add_preset` | `(name, values=None, *, base=None, **overrides) -> None` | Store a preset — from explicit dict, inherited preset, or current state; per-channel keyword overrides applied last |
 | `get_preset` | `(name) -> dict[str, float]` | Return a copy of a preset without applying it |
-| `apply_preset` | `(name, *, ramp=False, **ramp_kwargs) -> None` | Apply a preset by setting or ramping |
+| `apply_preset` | `(name, *, ramp=None, **ramp_kwargs) -> None` | Apply a preset by setting or ramping; `ramp=None` ramps if the array has a `ramp_speed` |
 | `ramp_to_preset` | `(name, **ramp_kwargs) -> None` | Shorthand for `apply_preset(name, ramp=True)` |
 | `list_presets` | `() -> list[str]` | Preset names in insertion order |
 | `show_presets` | `() -> None` | Print a comparison table: channels × presets, with current bench values in the first column |
@@ -2779,12 +2819,12 @@ Named group of bench controllers with compound operations and config presets. Do
 
 | Method / Property | Description |
 |-------------------|-------------|
-| `bench.add_gate_array(name, channels)` | Create, register, and return a `GateArray` |
+| `bench.add_gate_array(name, channels, *, ramp=None)` | Create, register, and return a `GateArray`; one of the same name passes its presets on |
 | `bench.gate_arrays` | `dict[str, GateArray]` of all registered arrays |
 | `bench.suppress_events()` | Context manager to silence event logging for any bulk operation |
 | `bench._fire_event(param, value)` | Fire one event entry unconditionally (for post-ramp summary) |
 
-The channel list is written to `bench.yaml` under a `gate_arrays:` key on `bench.save()` and restored on `Bench.load()` with empty configs. Configs are saved separately with `gate_array.save(path)`.
+The channels, presets and ramp speed are written to `bench.yaml` under a `gate_arrays:` key on `bench.save()` and restored on `Bench.load()`. `gate_array.save(path)` writes the presets of one array to a file of their own.
 
 ---
 

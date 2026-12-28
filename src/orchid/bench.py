@@ -902,7 +902,7 @@ class Bench:
         """Registered :class:`~orchid.gate_array.GateArray` instances."""
         return self._gate_arrays
 
-    def add_gate_array(self, name: str, channels: list[str]) -> "GateArray":
+    def add_gate_array(self, name: str, channels: list[str], *, ramp: float | None = None) -> "GateArray":
         """Register a gate array and return it.
 
         Parameters
@@ -912,6 +912,12 @@ class Bench:
         channels : list[str]
             Ordered list of controller names to include.  All must already be
             registered on this bench.
+        ramp : float, optional
+            Speed of this array's ramps, in the channels' unit per second (``0.1`` is 0.1 V/s for voltages). The channel
+            that moves furthest goes at this speed, the others arrive with it. With a speed, ``apply_preset`` ramps
+            instead of jumping. Change it later with ``gates.ramp_speed``.
+
+        Adding an array again, or after :meth:`load` could not restore it, keeps the presets it had.
 
         Returns
         -------
@@ -936,9 +942,18 @@ class Bench:
                 f"Controller(s) not found in bench: {missing}. "
                 "Register them with add_controller() first."
             )
-        ga = GateArray(self, channels, name=name)
+        ga = GateArray(self, channels, name=name, ramp=ramp)
+        known = self._gate_arrays[name]._presets if name in self._gate_arrays else self._stub_array(name).get("presets")
+        if known:
+            ga._presets.update(known)
+            print(f"GateArray {name!r}: kept its {len(known)} preset(s)")
         self._gate_arrays[name] = ga
         return ga
+
+    def _stub_array(self, name: str) -> dict:
+        """What :meth:`load` found out about a gate array that it could not (fully) restore."""
+        stub = self._stubs.get(name, {})
+        return stub if stub.get("kind") == "gate_array" else {}
 
     def snapshot(
         self,
@@ -1190,12 +1205,15 @@ class Bench:
                     ro_entry["get_func_src"] = src_get
                 config["readouts"][rname] = ro_entry
 
-        # ── gate arrays (channel list only; configs saved separately) ─────
-        if self._gate_arrays:
-            config["gate_arrays"] = {
-                name: {"channels": list(ga._channels)}
-                for name, ga in self._gate_arrays.items()
-            }
+        # ── gate arrays with their presets ─────
+        arrays = {name: {"channels": list(ga._channels), "ramp": ga.ramp_speed,
+                         "presets": {p: dict(values) for p, values in ga._presets.items()}}
+                  for name, ga in self._gate_arrays.items()}
+        for name in self._stubs:            # not added again since load(): do not lose its presets
+            if name not in arrays and self._stub_array(name).get("presets"):
+                arrays[name] = {key: self._stubs[name][key] for key in ("channels", "ramp", "presets")}
+        if arrays:
+            config["gate_arrays"] = arrays
 
         if self.actions:
             config["actions"] = {
@@ -1455,14 +1473,17 @@ class Bench:
         for ga_name, ga_cfg in config.get("gate_arrays", {}).items():
             channels = ga_cfg.get("channels", [])
             valid = [c for c in channels if c in bench.controllers]
+            ramp, presets = ga_cfg.get("ramp"), ga_cfg.get("presets") or {}
             if valid:
-                bench.add_gate_array(ga_name, valid)
+                bench.add_gate_array(ga_name, valid, ramp=ramp)._presets.update(presets)
             if len(valid) < len(channels):
                 missing = [c for c in channels if c not in bench.controllers]
                 bench._stubs[ga_name] = {
                     "kind": "gate_array",
                     "reason": f"missing controller(s): {missing}",
                     "channels": channels,
+                    "ramp": ramp,
+                    "presets": presets,
                 }
 
         for aname, acfg in (config.get("actions") or {}).items():
@@ -1550,6 +1571,10 @@ class Bench:
             elif kind == "gate_array":
                 channels = stub.get("channels", [])
                 meta = f"{len(channels)} ch: {channels}"
+                if stub.get("ramp"):
+                    meta += f"  ramp={stub['ramp']}"
+                if stub.get("presets"):
+                    meta += f"  {len(stub['presets'])} preset(s)"
                 rows.append([name, kind, reason, meta, "—"])
 
             elif kind == "action":
