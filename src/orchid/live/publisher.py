@@ -89,9 +89,9 @@ class Publisher:
     def update_monitor(self, sample_idx, data, timestamp) -> None:
         self._write(lambda run: run.append(timestamp, data))
 
-    def notify_event(self, timestamp, param, value) -> None:
+    def notify_event(self, timestamp, param, value, kind=None, set=None) -> None:
         unit = self._units.get(param)
-        self._write(lambda run: run.add_event(timestamp, param, value, unit=unit))
+        self._write(lambda run: run.add_event(timestamp, param, value, unit=unit, kind=kind, set=set))
 
     def end(self, status: str) -> None:
         """The run is over (``completed``, ``stopped``, ``error`` or ``interrupted``)."""

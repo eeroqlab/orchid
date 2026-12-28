@@ -135,6 +135,24 @@ def test_a_busy_port_is_reported_not_raised(tmp_path, capsys):
         bench.stop_serving()
 
 
+def test_the_monitor_with_actions(tmp_path, monkeypatch, capsys):
+    from orchid import read_events
+    from test_docs import free_port
+
+    source = PATH.with_name("monitor_with_actions.py")
+    spec = importlib.util.spec_from_file_location("monitor_with_actions", source)
+    example = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(example)
+    path = example.main(["--demo", "--every", "0.1", "--duration", "6", "--no-browser", "--panel-port", str(free_port()),
+                         "--port", str(free_port()), "--data-root", str(tmp_path / "data")])
+    events = read_events(path)
+    assert [(e["param"], e["value"]) for e in events] == [
+        (value, "failed" if value == "check level meter" else "done") if name == "do" else (name, value)
+        for name, value in example.DEMO]
+    assert events[0]["set"] == [["Vbg", 0.6], ["Vbg", 0.35]]
+    assert "12 events saved" in capsys.readouterr().out
+
+
 def test_a_whole_playlist_run_switches_runs(tmp_path):
     bench, sim, client = serve(tmp_path)
     try:

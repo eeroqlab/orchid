@@ -5,6 +5,7 @@ from __future__ import annotations
 import abc
 import asyncio
 import inspect
+import math
 import warnings
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
@@ -28,6 +29,37 @@ class LimitPolicy(StrEnum):
     WARN  = "warn"
     RAISE = "raise"
     LOG   = "log"
+
+
+class ControllerKind(StrEnum):
+    """What a controller's value is.
+
+    NUMBER : a number, with an optional unit and limits (the default).
+    TOGGLE : on or off (``True`` / ``False``).
+    CHOICE : one of a fixed list.
+    """
+    NUMBER = "number"
+    TOGGLE = "toggle"
+    CHOICE = "choice"
+
+
+_ON, _OFF = ("on", "true", "1"), ("off", "false", "0")
+
+
+def _unwrap(value):
+    """A numpy number, string or bool as the Python one."""
+    return value.item() if isinstance(value, np.generic) else value
+
+
+def _same(a, b) -> bool:
+    """True if an instrument's answer ``a`` means ``b``: numbers may differ by rounding, text by spaces around it."""
+    a, b = _unwrap(a), _unwrap(b)
+    if isinstance(a, str) and isinstance(b, str):
+        return a.strip() == b.strip()
+    numbers = [isinstance(v, (int, float)) and not isinstance(v, bool) for v in (a, b)]
+    if all(numbers):
+        return math.isclose(a, b, rel_tol=1e-6)
+    return type(a) is type(b) and a == b
 
 
 class LimitEntry(NamedTuple):
@@ -61,6 +93,8 @@ class ControllerBase(abc.ABC):
     controllers (:class:`VirtualController`).
     """
 
+    kind: ControllerKind = ControllerKind.NUMBER
+
     def __init__(
         self,
         name: str,
@@ -74,8 +108,14 @@ class ControllerBase(abc.ABC):
         self.limit_policy = limit_policy
         # Runtime state — not included in repr/eq
         self._limit_hit: bool = False
+        self._last_set: float | None = None     # the value last applied, by whoever set it
         self._limit_log: list[LimitEntry] = []
         self._sweep_index: tuple = ()   # set by runner before each aset()
+
+    @property
+    def last_set(self) -> float | bool | str | None:
+        """The value last set through orchid (after limits), or None if it was never set."""
+        return self._last_set
 
     # ── Limit helpers ─────────────────────────────────────────────────
 
@@ -184,8 +224,15 @@ class PhysicalController(ControllerBase):
         unit: str | None = None,
         limits: tuple[float, float] | None = None,
         limit_policy: LimitPolicy = LimitPolicy.WARN,
+        kind: ControllerKind | str = ControllerKind.NUMBER,
+        choices: list | dict | None = None,
     ) -> None:
         super().__init__(name, unit=unit, limits=limits, limit_policy=limit_policy)
+        try:
+            self.kind = ControllerKind(kind)
+        except ValueError:
+            raise ValueError(f"Controller {name!r}: kind must be 'number', 'toggle' or 'choice', not {kind!r}") from None
+        self.choices = self._checked_choices(choices)
         if instrument is None and get_func is None and set_func is None:
             raise ValueError(
                 f"PhysicalController {name!r}: provide instrument+attr or get_func/set_func"
@@ -195,51 +242,141 @@ class PhysicalController(ControllerBase):
         self.get_func = get_func
         self.set_func = set_func
 
+    # ── Toggles and choices ───────────────────────────────────────────
+
+    def _checked_choices(self, choices) -> dict | None:
+        """``{value: what the instrument gets}``, or None (a number, or a toggle whose instrument takes True / False).
+        Arguments that mean nothing for the kind are errors, so that none is silently ignored."""
+        if self.kind is ControllerKind.NUMBER:
+            if choices is not None:
+                raise ValueError(f"{self.name} is a number: choices need kind=\"choice\"")
+            return None
+        if self.limits is not None or self.limit_policy != LimitPolicy.WARN:
+            raise ValueError(f"{self.name} is a {self.kind}: limits don't apply")
+        if self.kind is ControllerKind.TOGGLE:
+            if self.unit is not None:
+                raise ValueError(f"{self.name} is a toggle: it has no unit")
+            if choices is None:
+                return None
+            if not isinstance(choices, dict) or [type(k) for k in choices] != [bool, bool]:
+                raise ValueError(f"{self.name} is a toggle: choices say what the instrument gets, "
+                                 'e.g. {True: "ON", False: "OFF"}')
+            return dict(choices)
+        if choices is None or isinstance(choices, (str, bytes)) or len(choices) == 0:
+            raise ValueError(f"{self.name} is a choice: give the values to choose from, e.g. choices=[\"AC\", \"DC\"]")
+        pairs = choices.items() if isinstance(choices, dict) else [(c, c) for c in choices]
+        checked = {}
+        for value, sent in pairs:
+            value = _unwrap(value)
+            if not isinstance(value, (str, int, float, bool)):
+                raise ValueError(f"{self.name}: a choice must be text or a number, not {value!r}")
+            if value in checked:
+                raise ValueError(f"{self.name}: {value!r} is in choices twice")
+            checked[value] = _unwrap(sent)
+        return checked
+
+    def check(self, value):
+        """The value as this controller holds it: a number within the limits, True / False, or one of the choices.
+        Raises ValueError for anything else."""
+        if self.kind is ControllerKind.NUMBER:
+            return self._clamp(float(value))
+        value = _unwrap(value)
+        if self.kind is ControllerKind.TOGGLE:
+            state = self._on_or_off(value)
+            if state is None:
+                raise ValueError(f"{self.name} is a toggle: set it to True or False (or \"on\" / \"off\"), not {value!r}")
+            return state
+        for choice in self.choices:
+            if _same(value, choice):
+                return choice
+        raise ValueError(f"{self.name} can be {', '.join(repr(c) for c in self.choices)}; not {value!r}")
+
+    @staticmethod
+    def _on_or_off(value) -> bool | None:
+        if isinstance(value, (bool, int, float)):
+            return bool(value) if value in (0, 1) else None
+        text = value.strip().lower() if isinstance(value, str) else None
+        return True if text in _ON else False if text in _OFF else None
+
+    def _to_instrument(self, value):
+        return value if self.choices is None else self.choices[value]
+
+    def _from_instrument(self, answer):
+        """What the instrument's answer means. A choice that is not in the list (picked at the instrument) is returned
+        as the instrument gave it."""
+        if self.kind is ControllerKind.NUMBER:
+            return answer
+        for value, sent in (self.choices or {}).items():
+            if _same(answer, sent):
+                return value
+        answer = _unwrap(answer)
+        if self.kind is ControllerKind.CHOICE:
+            return answer
+        state = self._on_or_off(answer)
+        if state is None:
+            raise ValueError(f"{self.name} reads {answer!r}, which is neither on nor off; "
+                             'say what the instrument answers with choices={True: ..., False: ...}')
+        return state
+
     # ── Public API ────────────────────────────────────────────────────
 
     def get(self) -> Any:
         """Read current value from instrument or get_func."""
         if self.get_func is not None:
-            return self.get_func()
+            return self._from_instrument(self.get_func())
         if self.instrument is not None:
-            return self.instrument.get(self.attr)
+            return self._from_instrument(self.instrument.get(self.attr))
         raise RuntimeError(f"Controller {self.name!r} is set-only (no getter)")
 
-    def set(self, value: float) -> None:
-        """Clamp value to limits (if set) and apply."""
-        value = self._clamp(float(value))
+    def set(self, value) -> None:
+        """Check the value (clamp it to the limits, if any) and apply it."""
+        value = self.check(value)
+        sent = self._to_instrument(value)
         if self.set_func is not None:
-            self.set_func(value)
+            self.set_func(sent)
         elif self.instrument is not None and self.attr is not None:
-            self.instrument.set(self.attr, value)
+            self.instrument.set(self.attr, sent)
         else:
             raise RuntimeError(f"Controller {self.name!r} is read-only (no setter)")
+        self._last_set = value
 
     async def aget(self) -> Any:
         """Read current value asynchronously."""
         if self.get_func is not None:
             if inspect.iscoroutinefunction(self.get_func):
-                return await self.get_func()
-            return await asyncio.to_thread(self.get_func)
-        return await self.instrument.aget(self.attr)
+                return self._from_instrument(await self.get_func())
+            return self._from_instrument(await asyncio.to_thread(self.get_func))
+        return self._from_instrument(await self.instrument.aget(self.attr))
 
-    async def aset(self, value: float) -> None:
-        """Clamp value to limits (if set) and apply asynchronously."""
-        value = self._clamp(float(value))
+    async def aset(self, value) -> None:
+        """Check the value (clamp it to the limits, if any) and apply it asynchronously."""
+        value = self.check(value)
+        sent = self._to_instrument(value)
         if self.set_func is not None:
             if inspect.iscoroutinefunction(self.set_func):
-                await self.set_func(value)
+                await self.set_func(sent)
             else:
-                await asyncio.to_thread(self.set_func, value)
+                await asyncio.to_thread(self.set_func, sent)
         elif self.instrument is not None and self.attr is not None:
-            await self.instrument.aset(self.attr, value)
+            await self.instrument.aset(self.attr, sent)
         else:
             raise RuntimeError(f"Controller {self.name!r} is read-only (no setter)")
+        self._last_set = value
 
     def __repr__(self) -> str:
         src = self.attr or "callable"
+        if self.kind is not ControllerKind.NUMBER:
+            among = f", choices={list(self.choices)}" if self.kind is ControllerKind.CHOICE else ""
+            return f"PhysicalController({self.name!r}, {src}, kind={str(self.kind)!r}{among})"
         lim = f", limits={self.limits}" if self.limits is not None else ""
         return f"PhysicalController({self.name!r}, {src}, unit={self.unit!r}{lim})"
+
+
+def require_numbers(where: str, controllers) -> None:
+    """Raise ValueError if one of the controllers is a toggle or a choice: ``where`` only works with numbers."""
+    for ctrl in controllers:
+        if getattr(ctrl, "kind", ControllerKind.NUMBER) != ControllerKind.NUMBER:
+            raise ValueError(f"{ctrl.name} is a {ctrl.kind}: {where}")
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -317,6 +454,11 @@ class VirtualController(ControllerBase):
         self._binding = binding
         self._registry = registry   # live reference — not a copy
         self._last_value: float = float(initial)
+
+    @property
+    def last_set(self) -> float | None:
+        """The value last set (or ``initial``), or None if there is none."""
+        return None if np.isnan(self._last_value) else self._last_value
 
     # ── Internal ──────────────────────────────────────────────────────
 

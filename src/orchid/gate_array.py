@@ -16,9 +16,13 @@ Example
 from __future__ import annotations
 
 import asyncio
+import math
+import numbers
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+from .controller import require_numbers
 
 if TYPE_CHECKING:
     from .bench import Bench
@@ -29,6 +33,9 @@ def _print_table(rows: list[list[str]], headers: list[str]) -> None:
     """Print a simple table via tabulate."""
     from tabulate import tabulate as _tabulate
     print(_tabulate(rows, headers=headers, tablefmt="simple"))
+
+
+RAMP_STEP = 0.05        # seconds between the steps of a ramp that goes at the array's speed
 
 
 class GateArray:
@@ -42,6 +49,9 @@ class GateArray:
         Ordered list of bench controller names included in this array.
     name : str
         Display name used in repr, YAML files, and error messages.
+    ramp : float or None
+        Speed of ramps in the channels' unit per second (``ramp_speed``). With a speed, :meth:`ramp` uses it unless it
+        is given ``steps`` or ``dt``, and :meth:`apply_preset` ramps instead of jumping.
 
     Notes
     -----
@@ -64,11 +74,27 @@ class GateArray:
         channels: list[str],
         *,
         name: str = "gates",
+        ramp: float | None = None,
     ) -> None:
+        require_numbers("a gate array only takes numbers", [bench.controllers[c] for c in channels if c in bench.controllers])
         self._bench = bench
         self._channels: list[str] = list(channels)
         self.name = name
+        self.ramp_speed = ramp
         self._presets: dict[str, dict[str, float]] = {}
+
+    @property
+    def ramp_speed(self) -> float | None:
+        """Speed of this array's ramps, in the channels' unit per second; None for none."""
+        return self._ramp_speed
+
+    @ramp_speed.setter
+    def ramp_speed(self, speed: float | None) -> None:
+        if speed is not None:
+            if isinstance(speed, bool) or not isinstance(speed, numbers.Real) or not (0 < speed < math.inf):
+                raise ValueError(f"GateArray '{self.name}': ramp is a speed in units per second, such as 0.1, not {speed!r}")
+            speed = float(speed)
+        self._ramp_speed = speed
 
     # ── Validation helpers ────────────────────────────────────────────────────
 
@@ -146,15 +172,26 @@ class GateArray:
         for k in targets:
             if k not in starts:
                 starts[k] = self._bench[k]
+        unknown = [k for k in targets if starts[k] is None or not math.isfinite(starts[k])]
+        if unknown:
+            raise ValueError(f"GateArray '{self.name}': cannot ramp, the present value of {', '.join(unknown)} is not known. "
+                             "Set it once first, or give start=")
         return starts
+
+    def _ramp_pace(self, targets, starts, steps: int | None, dt: float | None) -> tuple[int, float, bool]:
+        """The number of steps, the seconds for each, and whether the time the instruments take is part of them."""
+        if steps is None and dt is None and self.ramp_speed is not None:
+            furthest = max((abs(targets[k] - starts[k]) for k in targets), default=0.0)
+            return max(1, math.ceil(furthest / (self.ramp_speed * RAMP_STEP) - 1e-9)), RAMP_STEP, True
+        return 100 if steps is None else steps, 0.01 if dt is None else dt, False
 
     def _ramp_step(
         self, targets: dict[str, float], starts: dict[str, float], i: int, steps: int
     ) -> None:
-        """Set every channel to its interpolated value at step ``i``."""
+        """Set every channel to its interpolated value at step ``i``; the last step is the target itself."""
         frac = i / steps
         for k in targets:
-            self._bench[k] = starts[k] + (targets[k] - starts[k]) * frac
+            self._bench[k] = targets[k] if i == steps else starts[k] + (targets[k] - starts[k]) * frac
 
     def _ramp_finish(self, targets: dict[str, float], log_events: bool) -> None:
         """Emit one summary bench event per ramped channel, if requested."""
@@ -166,8 +203,8 @@ class GateArray:
         self,
         targets: dict[str, float],
         *,
-        steps: int = 100,
-        dt: float = 0.01,
+        steps: int | None = None,
+        dt: float | None = None,
         log_events: bool = True,
         start: dict[str, float] | None = None,
     ) -> None:
@@ -185,10 +222,11 @@ class GateArray:
         ----------
         targets : dict[str, float]
             ``{channel_name: target_value}``.  Partial dicts are fine.
-        steps : int
-            Number of interpolation steps (default 100).
-        dt : float
-            Seconds between steps (default 0.01 s).
+        steps : int, optional
+            Number of interpolation steps. If neither ``steps`` nor ``dt`` is given, the ramp goes at the array's
+            ``ramp_speed``; without a speed the defaults are 100 steps and 0.01 s.
+        dt : float, optional
+            Seconds between steps, on top of the time the instruments take.
         log_events : bool
             Emit a bench event for each ramped channel when the ramp
             completes (default ``True``).
@@ -198,18 +236,20 @@ class GateArray:
             cached last-set value.
         """
         starts = self._ramp_prepare(targets, start)
+        steps, dt, timed = self._ramp_pace(targets, starts, steps, dt)
         with self._bench.suppress_events():
             for i in range(1, steps + 1):
+                began = time.monotonic()
                 self._ramp_step(targets, starts, i, steps)
-                time.sleep(dt)
+                time.sleep(max(0.0, dt - (time.monotonic() - began)) if timed else dt)
         self._ramp_finish(targets, log_events)
 
     async def aramp(
         self,
         targets: dict[str, float],
         *,
-        steps: int = 100,
-        dt: float = 0.01,
+        steps: int | None = None,
+        dt: float | None = None,
         log_events: bool = True,
         start: dict[str, float] | None = None,
     ) -> None:
@@ -221,10 +261,11 @@ class GateArray:
         ----------
         targets : dict[str, float]
             ``{channel_name: target_value}``.  Partial dicts are fine.
-        steps : int
-            Number of interpolation steps (default 100).
-        dt : float
-            Seconds between steps (default 0.01 s).
+        steps : int, optional
+            Number of interpolation steps. If neither ``steps`` nor ``dt`` is given, the ramp goes at the array's
+            ``ramp_speed``; without a speed the defaults are 100 steps and 0.01 s.
+        dt : float, optional
+            Seconds between steps, on top of the time the instruments take.
         log_events : bool
             Emit a bench event for each ramped channel when the ramp
             completes (default ``True``).
@@ -232,10 +273,12 @@ class GateArray:
             Explicit starting values.  ``None`` reads via ``bench[name]``.
         """
         starts = self._ramp_prepare(targets, start)
+        steps, dt, timed = self._ramp_pace(targets, starts, steps, dt)
         with self._bench.suppress_events():
             for i in range(1, steps + 1):
+                began = time.monotonic()
                 self._ramp_step(targets, starts, i, steps)
-                await asyncio.sleep(dt)
+                await asyncio.sleep(max(0.0, dt - (time.monotonic() - began)) if timed else dt)
         self._ramp_finish(targets, log_events)
 
     # ── Configs ───────────────────────────────────────────────────────────────
@@ -294,7 +337,7 @@ class GateArray:
 
         if config:
             self._validate_names(config)
-        self._presets[name] = config
+        self._presets[name] = {k: float(v) for k, v in config.items()}      # plain numbers, so that they can be saved
 
     def get_preset(self, name: str) -> dict[str, float]:
         """Return a copy of a named preset without applying it.
@@ -320,7 +363,7 @@ class GateArray:
         self,
         name: str,
         *,
-        ramp: bool = False,
+        ramp: bool | None = None,
         **ramp_kwargs,
     ) -> None:
         """Apply a named preset by setting or ramping to it.
@@ -329,13 +372,13 @@ class GateArray:
         ----------
         name : str
             Preset name to apply.
-        ramp : bool
-            If ``True``, ramp to the preset values instead of jumping.
+        ramp : bool, optional
+            ``True`` ramps to the preset values, ``False`` jumps. Not given: ramp if the array has a ``ramp_speed``.
         **ramp_kwargs
             Passed to :meth:`ramp` (``steps``, ``dt``, ``log_events``).
         """
         values = self.get_preset(name)
-        if ramp:
+        if self.ramp_speed is not None if ramp is None else ramp:
             self.ramp(values, **ramp_kwargs)
         else:
             self.set(values)

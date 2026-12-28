@@ -259,6 +259,77 @@ body {
     overflow-x: auto;
     overflow-y: hidden;
 }
+/* While a sweep runs: the values stay readable, the controls do not answer */
+.strip-rack.is-locked .strip {
+    pointer-events: none;
+}
+.strip-rack.is-locked .vslider,
+.strip-rack.is-locked .sci-input,
+.strip-rack.is-locked .step-chips,
+.strip-rack.is-locked .nudge-row,
+.strip-rack.is-locked .switch,
+.strip-rack.is-locked .choice {
+    opacity: 0.35;
+}
+/* One line under the header: why the controls are locked, or what went wrong */
+.panel-notice:empty {
+    display: none;
+}
+.panel-notice {
+    padding: 8px 18px;
+    font-size: 13px;
+    color: var(--text);
+    background: var(--surface-alt);
+    border-left: 4px solid var(--warn);
+}
+.panel-notice.notice-error {
+    border-left-color: var(--over);
+}
+/* Actions: one button each, and how it went the last time */
+.action-bar:empty {
+    display: none;
+}
+.action-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 20px;
+    padding: 12px 18px 0;
+}
+.action {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.action-btn {
+    padding: 8px 14px;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    background: var(--strip-bg-grad-bot);
+    color: var(--text);
+    font-family: ui-monospace, Menlo, monospace;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.action-btn:is(:hover, :focus-visible) {
+    border-color: var(--accent);
+}
+.action-bar.is-locked .action-btn {
+    opacity: 0.35;
+    pointer-events: none;
+}
+.action-state {
+    min-width: 13ch;                /* "done 14:02:11": the next button stays where it is */
+    font-family: ui-monospace, Menlo, monospace;
+    font-size: 12px;
+    color: var(--muted);
+}
+.action-state.is-running {
+    color: var(--text);
+}
+.action-state.is-failed {
+    color: var(--over);
+}
 .strip-group {
     display: flex;
     gap: 10px;
@@ -336,6 +407,12 @@ body {
     letter-spacing: 0.04em;
     text-shadow: 0 0 8px color-mix(in srgb, var(--accent) 55%, transparent);
     font-variant-numeric: tabular-nums;
+}
+.lcd-value.lcd-state {
+    font-family: ui-monospace, Menlo, monospace;
+    font-weight: 700;
+    font-size: 18px;
+    overflow-wrap: anywhere;
 }
 .lcd-unit {
     font-size: 10px;
@@ -636,6 +713,86 @@ html[data-theme="light"] .sci-input {
 .nudge-btn:active {
     transform: translateY(1px);
     box-shadow: none;
+}
+
+/* Toggle: OFF | ON, one of them lit. Choice: a list. (Dash draws both; its own look is replaced here.) */
+.switch.dash-options-list {
+    display: flex;
+    gap: 0;
+    padding: 0;
+}
+.switch .dash-options-list-option {
+    flex: 1 1 0;
+    margin: 0;
+    padding: 0;
+    cursor: pointer;
+}
+.switch .dash-options-list-option-wrapper {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+}
+.switch .switch-side {
+    flex: 1;
+    display: flex;
+    justify-content: center;
+    padding: 9px 0;
+    border: 1px solid var(--border);
+    background: var(--strip-bg-grad-bot);
+    color: var(--muted);
+    font-family: ui-monospace, Menlo, monospace;
+    font-size: 13px;
+    font-weight: 700;
+}
+.switch .dash-options-list-option:first-child .switch-side {
+    border-radius: 3px 0 0 3px;
+}
+.switch .dash-options-list-option:last-child .switch-side {
+    border-left: none;
+    border-radius: 0 3px 3px 0;
+}
+.switch .dash-options-list-option:hover .switch-side {
+    color: var(--text);
+}
+.switch .dash-options-list-option.selected .switch-side {
+    background: color-mix(in srgb, var(--accent) 22%, var(--strip-bg-grad-bot));
+    box-shadow: inset 0 0 0 1px var(--accent);
+    color: var(--text);
+}
+.switch .dash-options-list-option:has(input:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+.dash-dropdown.choice,
+.dash-dropdown-content {
+    background: var(--strip-bg-grad-bot);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    color: var(--text);
+    font-family: ui-monospace, Menlo, monospace;
+    font-size: 13px;
+}
+.dash-dropdown.choice {
+    width: 100%;
+    font-weight: 700;
+}
+.dash-dropdown.choice:is(:focus-visible, [data-state="open"]) {
+    border-color: var(--accent);
+    outline: 1px solid var(--accent);
+}
+.dash-dropdown.choice:focus:not(:focus-visible, [data-state="open"]) {
+    border-color: var(--border);
+    outline: none;
+}
+.dash-dropdown.choice .dash-dropdown-placeholder,
+.dash-dropdown.choice .dash-dropdown-trigger-icon {
+    color: var(--muted);
+}
+.dash-dropdown-content :is(.dash-options-list-option, .dash-options-list-option-text) {
+    color: var(--text);
+}
+.dash-dropdown-content .dash-options-list-option:is(:hover, :focus-within, .selected) {
+    background: color-mix(in srgb, var(--accent) 22%, var(--strip-bg-grad-bot));
 }
 
 /* ── Status bar ───────────────────────────────────────────── */

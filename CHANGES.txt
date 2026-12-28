@@ -1308,3 +1308,61 @@ Layouts saved before are translated when loaded.
     what it does, one file per part of the page with the same name in both; viewer/viewing.py says which run a tab
     looks at. Code that imported a helper from orchid.live.viewer.app finds it in one of those; create_app stays there.
     src/orchid/live/viewer: app, viewing, page/, callbacks/, assets/viewer.js (a comment). docs/orchid.md, tests (imports).
+107. Control panel, made safe to use next to runs:
+    - − and + step from the value the controller has now, not from what the page showed; fast clicks all count. The slider,
+      the field and the setpoint follow values changed elsewhere (notebook, sweep, another page, the instrument).
+    - During a sweep or record() the panel is locked: changes are refused with a message and no instrument is read.
+    - During a monitor the panel and the samples take turns on the instruments. The panel reads one controller at a time
+      (it read them all at once).
+    - read_only=True refuses every change; before, it only hid the controls. A line under the header says why a change was
+      not made. The value field is a text field without buttons of its own; controllers without limits have − and + below.
+    - New: panel.step(name, delta), controller.last_set. panel.set() raises ControlRefused during a sweep or if read_only.
+    bench["Vgt"] = 1 in a notebook works as before, also during a sweep.
+    src/orchid: bench_control.py (new), control_panel, bench, controller, runner, assets/style.css. docs/orchid.md,
+    tests/test_bench_control.py, tests/test_control_panel.py (new).
+
+108. Toggles and choices, controller values saved with every run, swept gates put back after a hook:
+    - bench.add_controller("RF", kind="toggle", ...) is on or off: bench["RF"] = True, or "on" / "off".
+      bench.add_controller("coupling", kind="choice", choices=["AC", "DC"], ...) is one of a list; anything else is refused.
+      choices can be a dict with what the instrument gets: {True: "ON", False: "OFF"}, {"AC": 0, "DC": 1}.
+      They can't be swept, or be in a virtual controller or a gate array; that is an error when it is defined.
+      bench.save() and Bench.load() keep them. The control panel shows a switch or a list. Numbers are unchanged.
+    - Every saved sweep and monitor now has the value of every controller in metadata.yaml (`controllers`), read once as
+      the run starts, after before_experiment; until now only record() did. This takes the time of reading them all:
+      Bench(save_controllers=False) turns it off, also for record(). A set-only controller has the value last set.
+    - A before_sweep hook that moved an outer swept controller (to load electrons, say) shifted the whole row, while the
+      data had the planned value. The sweep now sets that controller back when the hook ends.
+    src/orchid: controller, bench, runner, procedure, gate_array, bench_control, control_panel, assets/style.css.
+    docs/orchid.md, tests/test_controller_kinds.py (new), tests/test_control_panel.py.
+
+109. Actions: named commands of the bench without a value to read back.
+    - @bench.action("load electrons") above a function, or bench.add_action(name, func), defines one; bench.do(name) runs it
+      from a notebook or a hook. Normal or async, no arguments; it may call another action but not start a run.
+    - Each time one runs during a run, events.yaml gets one entry: done or failed, how long it took, every value it set
+      through the bench and, in a sweep, at which point. Sweeps had no events.yaml until now; there it holds actions only.
+      In a monitor this entry replaces the single changes the action made. The actions' code is in procedure.yaml.
+      A command sent straight to an instrument is not listed.
+    - Control panel: a button for each action, with when it ran last and whether it failed. While one runs the other
+      controls are locked. ask_first=True makes the button ask. New: panel.do(name).
+    - Live viewer: during a monitor an action is a square marker and a row in the Events card.
+    - bench.save() keeps the names and the code as a reminder; define the actions again after Bench.load().
+    - Fixed: a monitor in which a controller was set to a numpy number (bench["Vgt"] = values[3]) failed when it saved
+      events.yaml.
+    src/orchid: actions.py (new), bench, bench_control, runner, procedure, control_panel, assets/style.css, live/publisher,
+    live/state, live/viewer: events, events_ui, figures. docs/orchid.md, tests/test_actions.py (new),
+    tests/test_control_panel.py.
+
+110. New example: python examples/monitor_with_actions.py. A simulated monitor with the control panel, to try toggles, choices
+    and actions and see them in the live viewer; --demo makes the changes by itself. examples/README.md, docs/orchid.md,
+    tests/test_examples.py.
+
+111. Gate arrays: presets are saved with the bench, and a ramp speed.
+    - bench.save() writes the presets of every gate array, and Bench.load() brings them back; until now only the channel list
+      was kept. Call bench.save() again after changing a preset. If controllers have to be added again by hand after loading,
+      add_gate_array() gives the array its presets back. Running add_gate_array() again also keeps them; it emptied them.
+    - bench.add_gate_array("gates", [...], ramp=0.1): its ramps go at 0.1 V per second, set by the channel that moves
+      furthest, and apply_preset() ramps instead of jumping (ramp=False jumps). steps= and dt= work as before. Without
+      ramp= nothing changes. gates.ramp_speed changes it later.
+    - A ramp ends exactly at the target; it could be off by a rounding error. A ramp from an unknown value (a virtual
+      controller never set) is an error before anything moves; it sent the gates nan, or jumped them to their upper limit.
+    src/orchid: gate_array, bench. docs/orchid.md, tests/test_gate_array.py (new).

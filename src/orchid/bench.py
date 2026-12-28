@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import inspect
 import textwrap
 import time as _time
@@ -12,10 +13,11 @@ from typing import Any, Callable
 import numpy as np
 from zarro import TrailingDim
 
+from . import actions as _actions
 from .instrument import InstrumentAdapter
 from .controller import (
     DataKind, Controller, ControllerBase, PhysicalController, VirtualController,
-    LimitPolicy, Readout, PhysicalReadout, VirtualReadout,
+    ControllerKind, LimitPolicy, Readout, PhysicalReadout, VirtualReadout, require_numbers,
 )
 
 
@@ -38,6 +40,21 @@ def _func_source(func) -> str | None:
         return func.__qualname__
     except AttributeError:
         return repr(func)
+
+
+_CHOICES_NOTE = "What the instrument gets for each choice cannot be saved; re-register manually after load."
+
+
+def _choices_for_yaml(ctrl) -> list | dict | None:
+    """A toggle's or a choice's ``choices`` as plain YAML, or None if the instrument gets something YAML cannot hold
+    (an enum of its driver, say)."""
+    if ctrl.choices is None:
+        return None
+    if not all(isinstance(sent, (str, int, float, bool)) for sent in ctrl.choices.values()):
+        return None
+    if ctrl.kind == ControllerKind.CHOICE and all(type(value) is type(sent) and value == sent for value, sent in ctrl.choices.items()):
+        return list(ctrl.choices)
+    return dict(ctrl.choices)
 
 
 def _dims_for_yaml(dims: list[TrailingDim] | None) -> list[dict] | None:
@@ -119,11 +136,15 @@ class Bench:
         The fridge (or setup) this bench measures on, e.g. ``"iceox"``. Every run records it in
         ``procedure.yaml`` and ``metadata.yaml``. Data usually lives in a folder per fridge
         (``data_root="data/2026-12-06/iceox"``); the runner does not build that path itself.
+    save_controllers : bool
+        Whether every saved run reads all controllers once as it starts and keeps their values in ``metadata.yaml``
+        (default ``True``). Turn it off if reading them all takes too long.
     """
 
     data_root: str | Path = "./data"
     metadata: dict = field(default_factory=dict)
     fridge: str | None = None
+    save_controllers: bool = True
 
     instruments: dict[str, InstrumentAdapter] = field(default_factory=dict, init=False)
     controllers: dict[str, ControllerBase] = field(default_factory=dict, init=False)
@@ -142,17 +163,27 @@ class Bench:
     _publisher: Any = field(default=None, init=False, repr=False)
     _server: Any = field(default=None, init=False, repr=False)
 
+    # What a control panel sets and reads through (see bench_control.py); the runner tells it about its runs
+    _control: Any = field(default=None, init=False, repr=False, compare=False)
+
     # Event suppression flag — set by suppress_events() during bulk operations
     _suppress_events: bool = field(default=False, init=False, repr=False)
 
     # Gate arrays registered via add_gate_array()
     _gate_arrays: dict = field(default_factory=dict, init=False, repr=False)
 
+    # Named commands (see actions.py), and the runs that want to know when one has run
+    actions: dict[str, _actions.Action] = field(default_factory=dict, init=False)
+    _action_logs: list = field(default_factory=list, init=False, repr=False)
+
     # The runner warns once per bench when a saved run has no fridge to record
     _fridge_warned: bool = field(default=False, init=False, repr=False)
 
     def __post_init__(self):
+        from .bench_control import BenchControl
+
         self.data_root = Path(self.data_root)
+        self._control = BenchControl(self)
         if self.fridge is not None:
             if not isinstance(self.fridge, str) or not self.fridge.strip():
                 raise ValueError(f"fridge must be a non-empty name, not {self.fridge!r}")
@@ -243,8 +274,16 @@ class Bench:
         unit: str | None = None,
         limits: tuple[float, float] | None = None,
         limit_policy: LimitPolicy = LimitPolicy.WARN,
+        kind: ControllerKind | str = ControllerKind.NUMBER,
+        choices: list | dict | None = None,
     ):
-        """Register a control parameter.
+        """Register a control parameter: a number, a toggle (on / off) or a choice from a list.
+
+        Usage::
+
+            bench.add_controller("Vgt", instrument="yoko", attr="voltage", unit="V", limits=(-1, 1))
+            bench.add_controller("RF", kind="toggle", instrument="vna", attr="rf_output")
+            bench.add_controller("coupling", kind="choice", choices=["AC", "DC"], instrument="lockin", attr="coupling")
 
         Parameters
         ----------
@@ -262,6 +301,12 @@ class Bench:
             Inclusive bounds for the controller.
         limit_policy : LimitPolicy
             How to handle controller limit violations.
+        kind : {"number", "toggle", "choice"}
+            What the value is. A toggle is set with True / False (or "on" / "off"), a choice with one of ``choices``.
+            Neither has limits, and neither can be swept.
+        choices : list or dict, optional
+            For a choice: the values, or ``{value: what the instrument gets}``. For a toggle whose instrument does not
+            take True and False: ``{True: "ON", False: "OFF"}``.
         """
         if isinstance(instrument, str):
             instrument = self.instruments[instrument]
@@ -274,7 +319,10 @@ class Bench:
             unit=unit,
             limits=limits,
             limit_policy=limit_policy,
+            kind=kind,
+            choices=choices,
         )
+        self._not_an_action(name)
         self.controllers[name] = ctrl
 
     def add_virtual_controller(
@@ -337,6 +385,7 @@ class Bench:
                     f"add_virtual_controller {name!r}: unknown targets {missing}"
                 )
             self._check_no_cycle(name, target_names)
+            require_numbers("a virtual controller can only move numbers", [self.controllers[n] for n in target_names])
 
         if unit is None and not callable(binding):
             units = list(dict.fromkeys(
@@ -346,6 +395,7 @@ class Bench:
             ))
             unit = units[0] if units else None
 
+        self._not_an_action(name)
         self.controllers[name] = VirtualController(
             name=name,
             binding=binding,
@@ -659,20 +709,16 @@ class Bench:
             bench["Vgt"] = 0.4   # sets voltage on instrument
         """
         if name in self.controllers:
-            self.controllers[name].set(value)
-            if self._event_log is not None and not self._suppress_events:
-                entry = {
-                    "time": _time.time(),
-                    "param": name,
-                    "value": value,
-                }
-                self._event_log.append(entry)
-                if self._event_callback is not None:
-                    try:
-                        self._event_callback(entry)
-                    except Exception as e:
-                        import warnings
-                        warnings.warn(f"Event callback error for {name!r}: {e}")
+            ctrl = self.controllers[name]
+            ctrl.set(value)
+            action = _actions.current(self)
+            if action is not None:          # part of what the action did, not an event of its own
+                action.note(name, ctrl.last_set)
+                return
+            if ctrl.kind != ControllerKind.NUMBER:
+                value = ctrl.last_set       # "on" is recorded as True
+            if not self._suppress_events:
+                self._log_event({"time": _time.time(), "param": name, "value": value})
         else:
             raise KeyError(f"No controller named {name!r}")
 
@@ -713,6 +759,11 @@ class Bench:
 
         @contextmanager
         def _ctx():
+            action = _actions.current(self)
+            if action is not None:          # the action writes down where the ramp ended
+                with action.quiet():
+                    yield
+                return
             prev = self._suppress_events
             self._suppress_events = True
             try:
@@ -731,16 +782,118 @@ class Bench:
         Used by :class:`~orchid.gate_array.GateArray` to emit a single
         summary event per channel after a ramp completes.
         """
+        if _actions.current(self) is None:
+            self._log_event({"time": _time.time(), "param": param, "value": value})
+
+    def _log_event(self, entry: dict) -> None:
+        """Add an entry to the event log and tell the viewers; does nothing when no monitor is running."""
         if self._event_log is None:
             return
-        entry = {"time": _time.time(), "param": param, "value": value}
+        if isinstance(entry["value"], np.generic):      # YAML and JSON only take plain numbers
+            entry["value"] = entry["value"].item()
         self._event_log.append(entry)
         if self._event_callback is not None:
             try:
                 self._event_callback(entry)
             except Exception as e:
                 import warnings
-                warnings.warn(f"Event callback error for {param!r}: {e}")
+                warnings.warn(f"Event callback error for {entry['param']!r}: {e}")
+
+    # ── Actions ───────────────────────────────────────────────────────
+
+    def add_action(self, name: str, func: Callable[[], Any], *, ask_first: bool = False) -> None:
+        """Define a named command that has no value to read back, such as a pulse or a short sequence.
+
+        Usage::
+
+            bench.add_action("load electrons", awg.trigger)
+            bench.do("load electrons")
+
+        A run that is going writes down each time the action runs (``events.yaml``). Defining a name again replaces
+        the action.
+
+        Parameters
+        ----------
+        name : str
+            Name of the action. It can't be the name of a controller.
+        func : callable
+            The function to run, normal or async. It takes no arguments; keep a value that changes in a controller.
+        ask_first : bool
+            If True, the control panel asks before it runs the action. ``bench.do`` never asks.
+        """
+        action = _actions.Action(name, func, ask_first=bool(ask_first))
+        if name in self.controllers:
+            raise ValueError(f"{name!r} is a controller; an action needs a name of its own")
+        self.actions[name] = action
+
+    def action(self, name: str, *, ask_first: bool = False):
+        """Decorator: define the function below as an action (see :meth:`add_action`).
+
+        Usage::
+
+            @bench.action("load electrons")
+            def load():
+                bench["Vbg"] = bench["V_load"]
+                awg.trigger()
+                bench["Vbg"] = 0.35
+
+        Calling ``load()`` is then the same as ``bench.do("load electrons")``.
+        """
+        if not isinstance(name, str):
+            raise ValueError('an action needs a name: @bench.action("load electrons")')
+
+        def define(func):
+            self.add_action(name, func, ask_first=ask_first)
+            if inspect.iscoroutinefunction(func):
+                @functools.wraps(func)
+                async def run():
+                    return await self.ado(name)
+            else:
+                @functools.wraps(func)
+                def run():
+                    return self.do(name)
+            return run
+
+        return define
+
+    def do(self, name: str):
+        """Run an action and wait until it is done. An error in it is raised here, after it was written down; what the
+        action had set by then stays as it is. Returns what the action's function returns."""
+        action = self._action(name)
+        with self._control.action(name), _actions.running(self, action):
+            result = action.func()
+            return _actions.finish(result) if inspect.isawaitable(result) else result
+
+    async def ado(self, name: str):
+        """:meth:`do` for async code: an async action does not block the event loop."""
+        action = self._action(name)
+        with self._control.action(name), _actions.running(self, action):
+            result = action.func()
+            return await result if inspect.isawaitable(result) else result
+
+    def remove_action(self, name: str) -> None:
+        """Remove an action."""
+        self._action(name)
+        del self.actions[name]
+
+    def _action(self, name: str) -> _actions.Action:
+        if name not in self.actions:
+            have = ", ".join(repr(n) for n in self.actions) or "none"
+            raise KeyError(f"No action named {name!r}. Defined: {have}")
+        return self.actions[name]
+
+    def _not_an_action(self, name: str) -> None:
+        if name in self.actions:
+            raise ValueError(f"{name!r} is an action; a controller needs a name of its own")
+
+    def _log_action(self, entry: dict) -> None:
+        """An action has run: tell the runs that are going."""
+        for log in list(self._action_logs):
+            try:
+                log(dict(entry))
+            except Exception as e:
+                import warnings
+                warnings.warn(f"Could not write down that {entry['param']!r} ran: {e}", stacklevel=2)
 
     # ── Gate arrays ───────────────────────────────────────────────────
 
@@ -749,7 +902,7 @@ class Bench:
         """Registered :class:`~orchid.gate_array.GateArray` instances."""
         return self._gate_arrays
 
-    def add_gate_array(self, name: str, channels: list[str]) -> "GateArray":
+    def add_gate_array(self, name: str, channels: list[str], *, ramp: float | None = None) -> "GateArray":
         """Register a gate array and return it.
 
         Parameters
@@ -759,6 +912,12 @@ class Bench:
         channels : list[str]
             Ordered list of controller names to include.  All must already be
             registered on this bench.
+        ramp : float, optional
+            Speed of this array's ramps, in the channels' unit per second (``0.1`` is 0.1 V/s for voltages). The channel
+            that moves furthest goes at this speed, the others arrive with it. With a speed, ``apply_preset`` ramps
+            instead of jumping. Change it later with ``gates.ramp_speed``.
+
+        Adding an array again, or after :meth:`load` could not restore it, keeps the presets it had.
 
         Returns
         -------
@@ -783,9 +942,18 @@ class Bench:
                 f"Controller(s) not found in bench: {missing}. "
                 "Register them with add_controller() first."
             )
-        ga = GateArray(self, channels, name=name)
+        ga = GateArray(self, channels, name=name, ramp=ramp)
+        known = self._gate_arrays[name]._presets if name in self._gate_arrays else self._stub_array(name).get("presets")
+        if known:
+            ga._presets.update(known)
+            print(f"GateArray {name!r}: kept its {len(known)} preset(s)")
         self._gate_arrays[name] = ga
         return ga
+
+    def _stub_array(self, name: str) -> dict:
+        """What :meth:`load` found out about a gate array that it could not (fully) restore."""
+        stub = self._stubs.get(name, {})
+        return stub if stub.get("kind") == "gate_array" else {}
 
     def snapshot(
         self,
@@ -824,8 +992,9 @@ class Bench:
                     val = p.get()
                 except Exception as e:
                     val = f"ERR: {e}"
-                kind = "ctrl"
-                rows.append([name, kind, val, p.unit or "", p.limits or ""])
+                kind = "ctrl" if p.kind == ControllerKind.NUMBER else str(p.kind)
+                among = " | ".join(map(str, p.choices)) if p.kind == ControllerKind.CHOICE else ""
+                rows.append([name, kind, val, p.unit or "", p.limits or among])
             elif name in self.readouts:
                 r = self.readouts[name]
                 if isinstance(r, VirtualReadout):
@@ -880,6 +1049,7 @@ class Bench:
                 "data_root": str(self.data_root),
                 "fridge": self.fridge,
                 "metadata": dict(self.metadata),
+                **({} if self.save_controllers else {"save_controllers": False}),
             },
             "instruments": {},
             "controllers": {},
@@ -920,6 +1090,10 @@ class Bench:
                 "limits": lim,
                 "limit_policy": str(ctrl.limit_policy),
             }
+            if ctrl.kind != ControllerKind.NUMBER:
+                base_meta["kind"] = str(ctrl.kind)
+                if ctrl.choices is not None:
+                    base_meta["choices"] = _choices_for_yaml(ctrl)
 
             if isinstance(ctrl, VirtualController):
                 if callable(ctrl._binding):
@@ -947,6 +1121,17 @@ class Bench:
                     if not _math.isnan(ctrl._last_value):
                         entry["last_value"] = ctrl._last_value
                 config["controllers"][cname] = entry
+
+            elif base_meta.get("choices", ()) is None:
+                config["controllers"][cname] = {
+                    "instrument": None,
+                    "attr": None,
+                    **base_meta,
+                    "choices": list(ctrl.choices),
+                    "_note": _CHOICES_NOTE,
+                }
+                _warnings.warn(f"Bench.save: what {cname!r} sends for its choices cannot be saved. A stub will be saved.",
+                               stacklevel=2)
 
             elif ctrl.instrument is not None and ctrl.attr is not None:
                 instr_name = next(
@@ -1020,11 +1205,21 @@ class Bench:
                     ro_entry["get_func_src"] = src_get
                 config["readouts"][rname] = ro_entry
 
-        # ── gate arrays (channel list only; configs saved separately) ─────
-        if self._gate_arrays:
-            config["gate_arrays"] = {
-                name: {"channels": list(ga._channels)}
-                for name, ga in self._gate_arrays.items()
+        # ── gate arrays with their presets ─────
+        arrays = {name: {"channels": list(ga._channels), "ramp": ga.ramp_speed,
+                         "presets": {p: dict(values) for p, values in ga._presets.items()}}
+                  for name, ga in self._gate_arrays.items()}
+        for name in self._stubs:            # not added again since load(): do not lose its presets
+            if name not in arrays and self._stub_array(name).get("presets"):
+                arrays[name] = {key: self._stubs[name][key] for key in ("channels", "ramp", "presets")}
+        if arrays:
+            config["gate_arrays"] = arrays
+
+        if self.actions:
+            config["actions"] = {
+                name: {"ask_first": action.ask_first, "func_src": _func_source(action.func),
+                       "_note": "Define the action again after load."}
+                for name, action in self.actions.items()
             }
 
         path = Path(path)
@@ -1062,6 +1257,7 @@ class Bench:
             data_root=bench_cfg.get("data_root", "./data"),
             metadata=bench_cfg.get("metadata", {}),
             fridge=bench_cfg.get("fridge"),
+            save_controllers=bench_cfg.get("save_controllers", True),
         )
 
         failed_instruments: set[str] = set()
@@ -1108,6 +1304,10 @@ class Bench:
         physical_cfgs = {n: c for n, c in all_ctrl_cfgs.items() if not c.get("virtual")}
         virtual_cfgs  = {n: c for n, c in all_ctrl_cfgs.items() if c.get("virtual")}
 
+        def _what(ccfg) -> dict:
+            """The kind and choices of a stub that is a toggle or a choice."""
+            return {"controller_kind": ccfg["kind"], "choices": ccfg.get("choices")} if ccfg.get("kind") else {}
+
         # Physical controllers first
         for cname, ccfg in physical_cfgs.items():
             instr_name = ccfg.get("instrument")
@@ -1117,12 +1317,13 @@ class Bench:
             if not instr_name or not attr:
                 bench._stubs[cname] = {
                     "kind": "controller",
-                    "reason": "custom get_func/set_func",
+                    "reason": "choices could not be saved" if ccfg.get("_note") == _CHOICES_NOTE else "custom get_func/set_func",
                     "unit": ccfg.get("unit"),
                     "limits": raw_limits,
                     "limit_policy": ccfg.get("limit_policy", "warn"),
                     "get_func_src": ccfg.get("get_func_src"),
                     "set_func_src": ccfg.get("set_func_src"),
+                    **_what(ccfg),
                 }
                 continue
             if instr_name in failed_instruments:
@@ -1132,6 +1333,7 @@ class Bench:
                     "unit": ccfg.get("unit"),
                     "limits": raw_limits,
                     "limit_policy": ccfg.get("limit_policy", "warn"),
+                    **_what(ccfg),
                 }
                 continue
             bench.add_controller(
@@ -1141,6 +1343,8 @@ class Bench:
                 unit=ccfg.get("unit"),
                 limits=tuple(raw_limits) if raw_limits is not None else None,
                 limit_policy=LimitPolicy(ccfg.get("limit_policy", "warn")),
+                kind=ccfg.get("kind", "number"),
+                choices=ccfg.get("choices"),
             )
 
         # Virtual controllers second — dependency-ordered so chains load correctly.
@@ -1269,15 +1473,26 @@ class Bench:
         for ga_name, ga_cfg in config.get("gate_arrays", {}).items():
             channels = ga_cfg.get("channels", [])
             valid = [c for c in channels if c in bench.controllers]
+            ramp, presets = ga_cfg.get("ramp"), ga_cfg.get("presets") or {}
             if valid:
-                bench.add_gate_array(ga_name, valid)
+                bench.add_gate_array(ga_name, valid, ramp=ramp)._presets.update(presets)
             if len(valid) < len(channels):
                 missing = [c for c in channels if c not in bench.controllers]
                 bench._stubs[ga_name] = {
                     "kind": "gate_array",
                     "reason": f"missing controller(s): {missing}",
                     "channels": channels,
+                    "ramp": ramp,
+                    "presets": presets,
                 }
+
+        for aname, acfg in (config.get("actions") or {}).items():
+            bench._stubs[aname] = {
+                "kind": "action",
+                "reason": "define it again",
+                "ask_first": acfg.get("ask_first", False),
+                "func_src": acfg.get("func_src"),
+            }
 
         n_stubs = len(bench._stubs)
         stub_hint = f"  ·  {n_stubs} stub{'s' if n_stubs != 1 else ''} — call bench.show_stubs()" if n_stubs else ""
@@ -1330,7 +1545,9 @@ class Bench:
                 rows.append([name, kind, reason, "—", "—"])
 
             elif kind == "controller":
-                meta_parts = []
+                meta_parts = [stub["controller_kind"]] if stub.get("controller_kind") else []
+                if stub.get("choices"):
+                    meta_parts.append(f"choices={stub['choices']}")
                 if stub.get("unit"):
                     meta_parts.append(stub["unit"])
                 lims = stub.get("limits")
@@ -1354,14 +1571,21 @@ class Bench:
             elif kind == "gate_array":
                 channels = stub.get("channels", [])
                 meta = f"{len(channels)} ch: {channels}"
+                if stub.get("ramp"):
+                    meta += f"  ramp={stub['ramp']}"
+                if stub.get("presets"):
+                    meta += f"  {len(stub['presets'])} preset(s)"
                 rows.append([name, kind, reason, meta, "—"])
+
+            elif kind == "action":
+                rows.append([name, kind, reason, "asks first" if stub.get("ask_first") else "—", _fmt_src(stub.get("func_src"))])
 
         print(_tabulate(rows,
                         headers=["Name", "Kind", "Reason", "Info", "Source (hint)"],
                         tablefmt="simple",
                         maxcolwidths=[None, None, None, None, 72]))
         if not full_source and any(
-            (s.get("get_func_src") or "") + (s.get("set_func_src") or "")
+            (s.get("get_func_src") or "") + (s.get("set_func_src") or "") + (s.get("func_src") or "")
             for s in self._stubs.values()
         ):
             print("  (pass full_source=True to see complete source)")

@@ -12,7 +12,7 @@ from typing import Any, Callable
 import numpy as np
 
 from .bench import Bench
-from .controller import ControllerBase, Controller
+from .controller import ControllerBase, Controller, require_numbers
 from .vault import comes_back
 
 
@@ -49,6 +49,13 @@ def _describe_hook(fn) -> dict | None:
             result["module"] = module
 
     return result
+
+
+def _describe_actions(bench) -> dict:
+    """``{"actions": {name: its code}}`` for procedure.yaml: a hook only says ``bench.do("load electrons")``."""
+    if not bench.actions:
+        return {}
+    return {"actions": {name: _describe_hook(action.func) for name, action in bench.actions.items()}}
 
 
 class ErrorPolicy(StrEnum):
@@ -301,6 +308,8 @@ class Procedure:
                 ]
             elif isinstance(sweep.controller, str):
                 sweep.controller = self.bench.controllers[sweep.controller]
+            require_numbers("only numbers can be swept. Set it before the run, or in a hook",
+                            sweep.controllers if isinstance(sweep, MultiSweep) else [sweep.controller])
         # Validate readout names
         for rname in self.readouts:
             if rname not in self.bench.readouts:
@@ -391,6 +400,7 @@ class Procedure:
                 "max_retries": self.max_retries,
             },
             "hooks": hooks,
+            **_describe_actions(self.bench),
             "estimated_duration_s": round(total_points * (self.settle_time + self.readout_time), 2),
         }
 
@@ -491,6 +501,7 @@ class MonitorProcedure:
                 "chunk_size": self.chunk_size,
             },
             "hooks": hooks,
+            **_describe_actions(self.bench),
         }
 
     def summary(self) -> None:

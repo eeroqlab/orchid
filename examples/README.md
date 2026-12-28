@@ -5,6 +5,7 @@ Run everything from the repository root, with orchid installed (`pip install -e 
 | File | What it is |
 |------|------------|
 | `live_viewer_scenarios.py` | Simulated experiments for trying the **live viewer**: 1D, 2D (snake), 3D with sliders, parametric axes, traces, images with components, camera frames, monitors with events, Stop, failures, a stress test. `python examples/live_viewer_scenarios.py list`, then run one and start `orchid-viewer` in a second terminal. |
+| `monitor_with_actions.py` | **Toggles, choices and actions** in a monitor run: click them in the control panel and watch the signal and the Events card in the viewer. `python examples/monitor_with_actions.py`, and `orchid-viewer` in a second terminal; `--demo` makes the changes by itself. |
 | `example_1d_sweep.py` | The smallest complete example: a mock instrument, a bench, a 1D sweep, reading the data back. |
 | `demo_dummy.ipynb` | A notebook tour: sweeps, monitors, the live viewer, the control panel. |
 

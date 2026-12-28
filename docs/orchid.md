@@ -31,6 +31,7 @@ Orchid provides a clean pipeline for running automated lab experiments:
   - [Controller Event Logging](#controller-event-logging)
   - [Background Monitoring](#background-monitoring)
   - [Custom Hooks](#custom-hooks)
+  - [Actions](#actions)
   - [Mixed Readouts (Scalar + Trace)](#mixed-readouts-scalar--trace)
   - [Async Usage](#async-usage)
   - [Inspecting a Procedure](#inspecting-a-procedure)
@@ -318,6 +319,32 @@ bench.add_controller(
 )
 ```
 
+#### Toggles and choices
+
+A controller is a number unless you say otherwise. `kind="toggle"` is on or off, `kind="choice"` is one of a list:
+
+```python
+bench.add_controller("RF", kind="toggle", instrument="vna", attr="rf_output")
+bench.add_controller("coupling", kind="choice", choices=["AC", "DC"], instrument="lockin", attr="coupling")
+
+bench["RF"] = True            # or "on" / "off", 1 / 0
+bench["coupling"] = "DC"
+bench["coupling"] = "GND"     # ValueError: coupling can be 'AC', 'DC'; not 'GND'
+```
+
+If the instrument uses other words or codes, `choices` says what it gets for each value. Readings are translated back the same way:
+
+```python
+bench.add_controller("RF", kind="toggle", choices={True: "ON", False: "OFF"}, instrument="vna", attr="output")
+bench.add_controller("filter", kind="choice", choices={"off": 0, "50 Hz": 1, "50 and 100 Hz": 2},
+                     instrument="lockin", attr="notch")
+```
+
+- `get_func` and `set_func` work as for a number. A toggle without a getter is unknown until it is first set.
+- A choice that was picked at the instrument and is not in the list is returned as the instrument gives it.
+- Toggles and choices have no limits, and a toggle has no unit. They can't be swept, or be part of a virtual controller or a gate array: each of these is an error when you define it. Set them before a run or in a hook.
+- During a monitor their changes are events, like those of a number, and the control panel shows a switch or a list.
+
 #### Summary: which approach to use
 
 | Situation                              | Approach                                    |
@@ -329,6 +356,8 @@ bench.add_controller(
 | Non-standard access pattern            | `get_func=..., set_func=...`                |
 | Read-only value                        | `get_func=...` (no `set_func`)              |
 | Computed / derived quantity            | `get_func=..., set_func=...` with logic     |
+| On / off                               | `kind="toggle"`                             |
+| One of a fixed list                    | `kind="choice", choices=[...]`              |
 | Cross-capacitance virtual gate (linear) | `add_virtual_controller("name", binding={...})` |
 | Non-linear virtual gate (callable)     | `add_virtual_controller("name", binding=fn)` |
 | Fan-out to multiple channels equally   | `add_controller_binding("name", [...])`     |
@@ -837,7 +866,7 @@ runner.record(bench, values={"S21": data}, name="vna_check",
 
 - Each readout is saved whole, with its units and trailing dimensions: `S21` above is one `(2, 801)` array over `component` × `freq`, so there is no need to split it into magnitude and phase or to save the frequencies yourself.
 - `values` takes `{readout name: value}`; each value must have the readout's shape (`()` for a scalar), in the order of its dimensions, or `record` refuses it before writing anything. A virtual readout listed next to a given value is computed from it.
-- `metadata.yaml` gets the bench's metadata, `controllers` (the value and unit of every controller at that moment; `null` for one that cannot be read) and then `meta`, whose keys win. `procedure.yaml` says `kind: record`.
+- `metadata.yaml` gets the bench's metadata, `controllers` (the value and unit of every controller at that moment, [as for any run](#controller-values-saved-with-a-run)) and then `meta`, whose keys win. `procedure.yaml` says `kind: record`.
 - It returns the run folder. With `bench.serve()` the live viewer shows it like any run.
 
 Read it back like any run:
@@ -896,6 +925,22 @@ points_written: 41                       # sweeps: grid points measured; monitor
 `points_written` against `total_points` in `procedure.yaml` says how far a stopped or failed sweep got; the [Data Browser](#data-browser-orchid-databrowser) shows it as "stopped · 20%". Runs from before it was recorded don't have it.
 
 `open_run(path)` reads them back as `run.started` and `run.finished` (timezone-aware `datetime`s), `run.duration` (seconds), `run.status` and `run.fridge`. All but `fridge` come from zarro's reader (zarro 0.2.6 or newer); `duration` is `duration_s`, else `finished` − `started`. A run that never recorded its end has `started` (from `metadata.yaml`, which zarro writes as the run starts, else from `procedure.yaml`) and `finished = None`; runs from before these were recorded have `None` for all four. (The vault's own `date` attribute is when its metadata was last written, which is the end of the run, not its start.)
+
+#### Controller values saved with a run
+
+Every saved run (sweep, monitor and `record()`) reads all controllers of the bench once as it starts, after the `before_experiment` hook, and keeps them in `metadata.yaml`. So a run also says where the gates were that it did not sweep:
+
+```yaml
+controllers:
+  Vgt: {value: 0.35, unit: V}
+  RF: {value: true, unit: null}
+  coupling: {value: DC, unit: null}
+  atten: {value: null, unit: dB}        # not known
+```
+
+`read_metadata(path)["controllers"]` gives them back. A controller that can't be read back (set-only or virtual) has the value last set through orchid. `null` means that the value is not known or that the instrument did not answer; this never stops a run. A `controllers` entry of your own in the procedure's `metadata` is kept instead.
+
+The controllers are read one after the other, so many slow instruments delay the start of the run. `Bench(save_controllers=False)`, or `bench.save_controllers = False` later, turns this off.
 
 #### Reading procedure info
 
@@ -1161,7 +1206,7 @@ List the image too (`readouts=["S21", "S21_min"]`): a virtual readout's sources 
 
 During a monitor run, every controller change you make (`bench["Vgt"] = 0.5`, from a hook or from the next notebook cell) is an **event**. The viewer shows them in two places:
 
-* a **strip above every line against time**: one marker per event (a diamond for a setpoint, ▲ for ON, ▽ for OFF), one colour per controller; hover for the value and time;
+* a **strip above every line against time**: one marker per event (a diamond for a setpoint, ▲ for ON, ▽ for OFF, a square for an [action](#actions)), one colour per controller or action; hover for the value and time, and for what an action set;
 * the **Events card** in the sidebar: the log, newest first, with a filter *All / Setpoints / Toggles*.
 
 | Gesture | Effect |
@@ -1201,6 +1246,8 @@ python examples/live_viewer_scenarios.py events        # or: cube, heatmap, long
 ```
 
 and `orchid-viewer` in another. Options: `--repeat`, `--speed 0.2`, `--quick`, `--stop-after 5`, `--wait 10`.
+
+`examples/monitor_with_actions.py` is a monitor to play with: it opens the control panel with [toggles, choices](#toggles-and-choices) and [actions](#actions), and the simulated signal reacts to each of them. Run it, start `orchid-viewer` and click; `--demo` makes the changes by itself.
 
 #### Limits and troubleshooting
 
@@ -1575,6 +1622,19 @@ gates.ramp({"P1": -0.5}, log_events=False)
 
 If the ramp is interrupted (`Ctrl+C`), channels stay at their last completed step.
 
+**Ramp speed.** Without `steps` and `dt`, a ramp takes 100 steps of 10 ms however far the channels move. Give the array a speed to have it depend on the distance:
+
+```python
+gates = bench.add_gate_array("gates", ["P1", "B1", "B2", "ST", "ACC"], ramp=0.1)   # 0.1 V per second
+gates.ramp_speed = 0.05                                                           # change it later; None for no speed
+```
+
+- The channel that moves furthest goes at this speed. The others start and arrive with it.
+- Every ramp of the array uses it unless you pass `steps` or `dt`, and `apply_preset` ramps instead of jumping. `gates.set(...)`, `bench["P1"] = ...` and sweeps are not affected.
+- The channels move in steps of 50 ms. If setting them all takes longer than that, the ramp is slower than the speed, never faster.
+- The speed is in the channels' own unit, so put only channels with the same unit in an array with a speed.
+- If the present value of a channel is not known (a virtual controller that was never set), the ramp raises an error and nothing moves.
+
 #### Named presets
 
 ```python
@@ -1592,7 +1652,8 @@ gates.list_presets()             # ["pinchoff", "wide_open", "near_pinchoff"]
 gates.get_preset("near_pinchoff")   # returns dict without applying
 
 # Apply (jump or ramp)
-gates.apply_preset("pinchoff")
+gates.apply_preset("pinchoff")              # ramps if the array has a ramp speed, else jumps
+gates.apply_preset("pinchoff", ramp=False)  # always jumps
 gates.apply_preset("pinchoff", ramp=True, steps=150)
 gates.ramp_to_preset("near_pinchoff", steps=100, dt=0.01)
 
@@ -1601,6 +1662,29 @@ gates.delete_preset("wide_open")
 ```
 
 Presets are **partial by design** — a preset that specifies only `P1` will only touch `P1` when applied; all other channels are left unchanged.
+
+**Presets and actions.** A preset holds values, an [action](#actions) does steps in order. Let the action use presets by name: when you tune the gates and save the preset again, the action uses the new values.
+
+```python
+# doc-test
+dots = bench.add_gate_array("dots", ["Vgt", "Vbg"], ramp=5.0)
+dots.add_preset("measure", {"Vgt": 0.0, "Vbg": 0.35})
+dots.add_preset("loading", {"Vgt": 0.2, "Vbg": 0.5})
+
+dots.apply_preset("loading")     # go there, then tune and watch the signal
+bench["Vbg"] = 0.55
+dots.add_preset("loading")       # it worked: save all gates of the array as they are now
+
+@bench.action("load and return")
+def load_and_return():
+    dots.apply_preset("loading")
+    # fire the pulse here, e.g. awg.trigger()
+    dots.apply_preset("measure")
+
+bench.do("load and return")
+```
+
+Saving under a name that exists replaces its values. Use another name to keep both.
 
 #### Sweep integration
 
@@ -1640,7 +1724,7 @@ gates.summary()
 
 #### Persisting presets
 
-Presets are kept in memory and are **not** written to `bench.yaml` (which only stores the channel list). Save and reload them explicitly:
+`bench.save()` writes the presets and the ramp speed to `bench.yaml`, and `Bench.load()` brings them back. They are not saved by themselves: call `bench.save()` again after you changed one. To keep the presets of one array in a file of their own, or to take them to another bench:
 
 ```python
 gates.save("gates_presets.yaml")   # write to file
@@ -1649,14 +1733,15 @@ gates.load("gates_presets.yaml")   # merge into existing presets
 
 #### Bench registration and save/load
 
-`bench.add_gate_array()` registers the array; `bench.gate_arrays` gives access to all registered arrays. The channel list is saved in `bench.yaml` and restored on `Bench.load()` with empty presets:
+`bench.add_gate_array()` registers the array; `bench.gate_arrays` gives access to all registered arrays. The channels, the presets and the ramp speed are saved in `bench.yaml` and restored on `Bench.load()`:
 
 ```python
 bench.save("bench.yaml")
 bench = Bench.load("bench.yaml")
-gates = bench.gate_arrays["gates"]  # channels restored, presets empty
-gates.load("gates_presets.yaml")    # reload presets separately
+gates = bench.gate_arrays["gates"]  # with its presets
 ```
+
+If some of its controllers have to be added again by hand (those with a `get_func` or `set_func`), add them and then the array, `bench.add_gate_array("gates", [...], ramp=0.1)`: it gets its presets back. Adding an array a second time, for example by running a notebook cell again, keeps its presets too.
 
 ---
 
@@ -1698,6 +1783,8 @@ Each event dict contains:
 | `value`   | Value that was set                   |
 
 In the live viewer each change is a marker above the plots against time and a row in the **Events** card; see [Monitor runs: the Events card](#monitor-runs-the-events-card).
+
+An [action](#actions) that runs meanwhile is one event with more fields (`kind: action`, and `set` with what it changed). A sweep has an `events.yaml` too if an action ran in it; it holds actions only.
 
 If no events occurred during the run, no `events.yaml` is written.
 
@@ -1766,6 +1853,100 @@ Available hooks:
 | `after_point`       | After each measurement       | `(index_tuple) -> None`      |
 
 All hooks support both sync and async callables.
+
+#### Stepping a value that only a hook uses
+
+To load electrons before every row with a different voltage each time, step a *parameter*: a controller that only stores a number. Setting it moves nothing; the hook reads it and does the work.
+
+```python
+# doc-test
+params = {"V_load": 0.0}
+bench.add_controller("V_load", unit="V",
+                     get_func=lambda: params["V_load"],
+                     set_func=lambda v: params.update(V_load=v))
+
+def fire_pulse():
+    """Your own trigger, e.g. awg.trigger()."""
+
+def load_electrons(axis):
+    if axis == 1:                        # the inner sweep: once before each row
+        bench["Vbg"] = bench["V_load"]   # this row's loading voltage
+        fire_pulse()
+        bench["Vbg"] = 0.35              # back to the value to measure at
+
+loading = Procedure(
+    name="loading",
+    bench=bench,
+    sweeps=[Sweep("V_load", np.linspace(0.2, 0.8, 7)),
+            Sweep("Vgt", np.linspace(-0.5, 0.5, 11))],
+    readouts=["signal"],
+    before_sweep=load_electrons,
+)
+data_dir = ExperimentRunner().run(loading)
+```
+
+The data and the plots have a `V_load` axis. Use `before_sweep` for this: the row's `V_load` is already set when it runs, while `after_sweep` still sees the value of the row that just ended.
+
+To do something different in each row, step a number the same way and let the hook choose, for example `recipes[int(bench["recipe"])]()` with `recipes = [load_short, load_long, load_twice]` and `Sweep("recipe", [0, 1, 2])`.
+
+**A `before_sweep` hook may move a controller that is swept further out.** Orchid sets it back to the sweep's value when the hook ends, so the row is measured where the data says. It notices changes made with `bench["Vbg"] = ...` or a gate array, not commands sent straight to the instrument: put those back in the hook. The other hooks are left alone: what `before_point` or `after_point` sets stays until the sweep next sets that controller.
+
+### Actions
+
+An action is a named command that has no value to read back: fire a pulse, load electrons, bring some gates to zero. Define it once on the bench, then run it by name from a notebook, from a hook or with a button on the [control panel](#actions-on-the-panel):
+
+```python
+# doc-test
+@bench.action("load electrons")
+def load():
+    bench["Vbg"] = bench["V_load"]
+    fire_pulse()
+    bench["Vbg"] = 0.35
+
+bench.do("load electrons")               # load() does the same
+
+def load_before_rows(axis):
+    if axis == 1:                        # the inner sweep: once before each row
+        bench.do("load electrons")
+
+loading.before_sweep = load_before_rows
+data_dir = ExperimentRunner().run(loading)
+```
+
+For a function you already have, use `bench.add_action("fire", awg.trigger)`. The names are in `bench.actions`, and `bench.remove_action(name)` removes one.
+
+- The function takes no arguments. Keep a value that changes in a controller, like `V_load` above; then it can also be swept.
+- It can be `async`. `bench.do` waits for it; in async code, `await bench.ado(name)` waits without blocking.
+- An action may call another one. It can't start a run; use it in the hooks of a run instead.
+- An action and a controller can't have the same name. Defining a name again replaces the action.
+- If it fails, the error is raised where it was called. In a hook that stops the sweep, and the data so far is kept. Values the action had already set stay as they are.
+- `bench.do` in a notebook runs at once, also while a run is going, like `bench["Vgt"] = 1`.
+
+#### What a run writes down
+
+Each time an action runs during a sweep, a monitor or `record()`, one entry goes into `events.yaml` of that run:
+
+```yaml
+- kind: action
+  param: load electrons
+  value: done            # or: failed
+  time: 1798412531.2
+  elapsed: 14.6          # seconds since the run started
+  duration: 0.8
+  point: [3, 0]          # sweeps only: the point being measured, or the next one
+  set:
+  - [Vbg, 0.5]
+  - [Vbg, 0.35]
+```
+
+- `set` lists every value the action set through the bench, in order and after limits. A gate array ramp is listed as its final values only; a loop of your own is listed step by step.
+- A failed action also has `error`, and `set` then ends where it failed. An action that called others has `calls` with their names; there is one entry, for the outer one.
+- `point` is a position in the saved data, also on the reversed rows of a snake scan. It is left out in `before_experiment` and `after_experiment`.
+- In a monitor `elapsed` counts from the first sample, so it is negative for an action in `before_experiment`.
+- In a monitor this entry takes the place of the single changes the action made. What someone else changes meanwhile, on the panel or in another thread, stays an event of its own.
+- The code of all the bench's actions is in `procedure.yaml`, under `actions`.
+
+**What is not written down.** A command sent straight to an instrument, such as `awg.trigger()`, is not in `set`; you only see it in the saved code. In a sweep, values that a hook sets outside an action are not logged either: put them in an action if you want them in the file.
 
 ### Mixed Readouts (Scalar + Trace)
 
@@ -1892,6 +2073,8 @@ Source extraction works for functions defined in `.py` files and in Jupyter note
 | Controllers (`instrument + attr`) | ✅ | Fully wired |
 | Readouts (`instrument + attr`) | ✅ | Fully wired |
 | Custom `get_func` / `set_func` | ⚠️ source hint | Collected as stub — re-register manually |
+| [Gate arrays](#gate-arrays) with their presets | ✅ | Restored; if a controller is missing, add it and the array again |
+| [Actions](#actions) | ⚠️ source hint | Collected as stub — define them again |
 | `__main__` instruments | ⚠️ stub | Collected as stub — update YAML `class` field |
 | Failed connections | ⚠️ stub | Collected as stub — fix address and reload |
 
@@ -2067,9 +2250,11 @@ Each controller gets a vertical strip containing (top to bottom):
 - **SP row** — current setpoint with `+`/`−` sign prefix
 - **Vertical slider** — for controllers with `limits`; sets on mouse release only
 - **Limit warning** — `⚠ NEAR LIMIT` / `⚠ OUT OF LIMIT` when close to or beyond bounds
-- **Numeric input** — free-type value, respects `min`/`max` when limits are set
-- **Step chips** — click to change the active step size (auto-computed from range)
-- **Nudge buttons** — `−` / `+` bump the value by the active step
+- **Value field** — type a value and press Enter; values beyond the limits are clamped
+- **Step chips** — click to change the active step size (auto-computed from range), for controllers with `limits`
+- **Nudge buttons** — `−` / `+` move the controller by the active step, from the value it has now
+
+A [toggle or a choice](#toggles-and-choices) has an OFF / ON switch or a list instead of everything from the slider down. Neither side of the switch is lit while the state is not known.
 
 Strips are grouped by instrument. A separator line divides groups in the rack.
 
@@ -2092,6 +2277,28 @@ panel = ControlPanel(bench)
 # Show a specific subset
 panel = ControlPanel(bench, controllers=["Vgt", "Vbg", "fac"])
 ```
+
+#### Values changed elsewhere
+
+The slider, the field and the setpoint follow the controller, whoever sets it: a notebook line, a sweep, another open page, or, with readback on, someone at the instrument itself. `−` and `+` first read the instrument and step from there, not from what the page shows. Two cases go by the value last set through orchid instead: a controller that cannot be read, and one whose reading has not reached the set value yet (a magnet still ramping), so steps add up to the target. If neither is known, a step is refused until you set a value.
+
+#### While a run goes
+
+| Run | The panel |
+|-----|-----------|
+| Sweep, `record()` | Locked: every change is refused with a message, and the instruments are not read. The values the sweep sets are still shown. It unlocks when the run ends, also after an error or an interrupt. |
+| Monitor | Works. The panel and the run take turns: a change waits until the sample being measured is finished, and the next sample waits for the change. Every change is in the run's event log. |
+
+This holds for the panel only. A notebook line such as `bench["Vgt"] = 1` still sets the controller at once, also during a sweep.
+
+#### Actions on the panel
+
+Each [action](#actions) of the bench is a button in a row above the strips. Beside it is how it went: `running`, `done 14:02:11` or `failed 14:02:11`. The line under the header says why it failed, and later the pointer on `failed` does.
+
+- While an action runs, whoever started it, the other controls are locked. There is no Stop button.
+- `bench.add_action(name, func, ask_first=True)`, or `@bench.action(name, ask_first=True)`, makes the button ask before it runs the action. `bench.do` never asks.
+- During a sweep the buttons are locked too. During a monitor an action waits for the sample being measured, and the next sample waits for the action: one that takes 2 s leaves a gap of 2 s in the data.
+- Actions you define in the notebook later appear by themselves. A `read_only` panel has no buttons.
 
 #### Step sizes
 
@@ -2129,15 +2336,18 @@ Theme and accent choice persist across browser refreshes via `localStorage`.
 |-----|---------|
 | **PWR** | Solid green — panel server is running |
 | **RUN** | Pulsing green — idle; pulsing amber — setter queue has pending writes |
-| **FAULT** | Off — no errors; pulsing red — last instrument write threw an exception (clears on next successful write) |
+| **FAULT** | Off — no errors; pulsing red — the last change was not made; the line under the header says why (clears on the next successful change) |
 
 #### Programmatic set
 
-`panel.set()` is safe to call from any thread:
+`panel.set()` and `panel.step()` are safe to call from any thread:
 
 ```python
 panel.set("Vgt", 0.5)
+panel.step("Vgt", 0.01)   # 0.01 up from where it is
 ```
+
+Both raise `orchid.bench_control.ControlRefused` during a sweep and on a `read_only` panel.
 
 #### Stopping
 
@@ -2167,7 +2377,7 @@ The panel listens on this computer only. `host="0.0.0.0"` lets other computers o
 panel = ControlPanel(bench, host="0.0.0.0")
 ```
 
-The panel has no password: anyone who can reach that address can change your controllers. Add `read_only=True` to only show values.
+The panel has no password: anyone who can reach that address can change your controllers. Add `read_only=True` to only show values; such a panel refuses every change.
 
 ### Live Viewer Recipes
 
@@ -2291,6 +2501,8 @@ A named control parameter mapped to an instrument channel.
 | `unit`         | `str` or `None`                 | `None`              | Physical unit                                    |
 | `limits`       | `tuple[float, float]` or `None` | `None`              | `(lo, hi)` inclusive bounds. `None` = unconstrained. |
 | `limit_policy` | `LimitPolicy`                   | `LimitPolicy.WARN`  | Response to limit violations — see `LimitPolicy`. |
+| `kind`         | `ControllerKind` or `str`       | `"number"`          | `"number"`, `"toggle"` or `"choice"` — see [Toggles and choices](#toggles-and-choices). |
+| `choices`      | `list`, `dict` or `None`        | `None`              | The values of a choice, or `{value: what the instrument gets}`; for a toggle only `{True: ..., False: ...}`. |
 
 | Method                        | Description                                              |
 |-------------------------------|----------------------------------------------------------|
@@ -2447,6 +2659,8 @@ Central container for the entire lab bench configuration.
 |-------------|-------------------|-----------|------------------------------------|
 | `data_root` | `str` or `Path`   | `"./data"`| Root directory for saved data      |
 | `metadata`  | `dict`            | `{}`      | User metadata (sample, operator, etc.) |
+| `fridge`    | `str` or `None`   | `None`    | Name of the fridge or setup; every run records it |
+| `save_controllers` | `bool`     | `True`    | Read all controllers as a run starts and [save their values](#controller-values-saved-with-a-run) |
 
 | Attribute      | Type                             | Description            |
 |----------------|----------------------------------|------------------------|
@@ -2470,9 +2684,9 @@ Stop the endpoint and disconnect its viewers. Every viewer is first sent what it
 
 Register an instrument. `backend` can be `"auto"`, `"pymeasure"`, `"qcodes"`, or `"custom"`. Pass `args` and/or `kwargs` to record how the instrument was constructed — this enables `bench.save()` / `Bench.load()` to reconnect it automatically. `class_path` overrides the auto-detected fully-qualified class name (useful when the detected path is wrong).
 
-**`add_controller(name, instrument=None, attr=None, get_func=None, set_func=None, unit=None, limits=None, limit_policy=LimitPolicy.WARN) -> None`**
+**`add_controller(name, instrument=None, attr=None, get_func=None, set_func=None, unit=None, limits=None, limit_policy=LimitPolicy.WARN, kind="number", choices=None) -> None`**
 
-Register a control parameter. `instrument` can be an `InstrumentAdapter` object or the string name of a registered instrument. `limits` is an optional inclusive `(lo, hi)` range and `limit_policy` controls clamp, raise, or log behavior.
+Register a control parameter. `instrument` can be an `InstrumentAdapter` object or the string name of a registered instrument. `limits` is an optional inclusive `(lo, hi)` range and `limit_policy` controls clamp, raise, or log behavior. `kind` and `choices` make it a [toggle or a choice](#toggles-and-choices).
 
 **`add_controller_binding(name, gate_names, *, unit=None, limits=None, limit_policy=LimitPolicy.WARN) -> None`**
 
@@ -2497,6 +2711,22 @@ Remove a controller. Raises `KeyError` if not found.
 **`remove_readout(name) -> None`**
 
 Remove a readout. Raises `KeyError` if not found.
+
+**`add_action(name, func, *, ask_first=False) -> None`**
+
+Define a named command without a value; see [Actions](#actions). `func` takes no arguments and may be async. `ask_first` makes the control panel ask before it runs it. Raises `ValueError` if `name` is a controller or `func` needs arguments.
+
+**`@bench.action(name, *, ask_first=False)`**
+
+The same as a decorator. Calling the function then runs the action.
+
+**`do(name)`**, **`await ado(name)`**
+
+Run an action, wait until it is done and return what its function returns. An error in it is raised. `KeyError` if there is no such action, `RuntimeError` if the action tries to start a run.
+
+**`remove_action(name) -> None`**
+
+Remove an action. Raises `KeyError` if not found.
 
 **`bench[name]`** — Get current value (calls `parameter.get()` or `readout.read()`).
 
@@ -2527,7 +2757,7 @@ bench = Bench.load("bench.yaml")
 
 **`show_stubs(*, full_source=False) -> None`**
 
-Print a compact table of all entries that need manual re-registration after `load()`. Each row shows the name, kind (`instrument` / `controller` / `readout`), reason it was skipped, metadata (unit, limits, shape), and a source hint. Source strings are truncated to the first line by default; pass `full_source=True` to print them in full.
+Print a compact table of all entries that need manual re-registration after `load()`. Each row shows the name, kind (`instrument` / `controller` / `readout` / `action`), reason it was skipped, metadata (unit, limits, shape), and a source hint. Source strings are truncated to the first line by default; pass `full_source=True` to print them in full.
 
 ```python
 bench.show_stubs()                 # compact — first line of source only
@@ -2557,6 +2787,7 @@ Named group of bench controllers with compound operations and config presets. Do
 | `bench`    | `Bench`     | required   | Bench whose controllers this array manages |
 | `channels` | `list[str]` | required   | Ordered list of bench controller names     |
 | `name`     | `str`       | `"gates"`  | Display name                               |
+| `ramp`     | `float` or `None` | `None` | Speed of the array's ramps in the channels' unit per second; `ramp_speed` changes it later |
 
 #### Methods
 
@@ -2564,11 +2795,11 @@ Named group of bench controllers with compound operations and config presets. Do
 |--------|-----------|-------------|
 | `get` | `(names=None) -> dict[str, float]` | Read all or a subset of channels from bench |
 | `set` | `(values: dict) -> None` | Set channels immediately; events fire normally; limits checked |
-| `ramp` | `(targets, *, steps=100, dt=0.01, log_events=True, start=None) -> None` | Interleaved linear ramp; events suppressed during ramp, one summary event per channel emitted at end |
+| `ramp` | `(targets, *, steps=None, dt=None, log_events=True, start=None) -> None` | Interleaved linear ramp, at `ramp_speed` unless `steps` or `dt` is given (without a speed: 100 steps, 0.01 s); events suppressed during ramp, one summary event per channel emitted at end |
 | `aramp` | same args, `async def` | Async version; uses `asyncio.sleep` |
 | `add_preset` | `(name, values=None, *, base=None, **overrides) -> None` | Store a preset — from explicit dict, inherited preset, or current state; per-channel keyword overrides applied last |
 | `get_preset` | `(name) -> dict[str, float]` | Return a copy of a preset without applying it |
-| `apply_preset` | `(name, *, ramp=False, **ramp_kwargs) -> None` | Apply a preset by setting or ramping |
+| `apply_preset` | `(name, *, ramp=None, **ramp_kwargs) -> None` | Apply a preset by setting or ramping; `ramp=None` ramps if the array has a `ramp_speed` |
 | `ramp_to_preset` | `(name, **ramp_kwargs) -> None` | Shorthand for `apply_preset(name, ramp=True)` |
 | `list_presets` | `() -> list[str]` | Preset names in insertion order |
 | `show_presets` | `() -> None` | Print a comparison table: channels × presets, with current bench values in the first column |
@@ -2588,12 +2819,12 @@ Named group of bench controllers with compound operations and config presets. Do
 
 | Method / Property | Description |
 |-------------------|-------------|
-| `bench.add_gate_array(name, channels)` | Create, register, and return a `GateArray` |
+| `bench.add_gate_array(name, channels, *, ramp=None)` | Create, register, and return a `GateArray`; one of the same name passes its presets on |
 | `bench.gate_arrays` | `dict[str, GateArray]` of all registered arrays |
 | `bench.suppress_events()` | Context manager to silence event logging for any bulk operation |
 | `bench._fire_event(param, value)` | Fire one event entry unconditionally (for post-ramp summary) |
 
-The channel list is written to `bench.yaml` under a `gate_arrays:` key on `bench.save()` and restored on `Bench.load()` with empty configs. Configs are saved separately with `gate_array.save(path)`.
+The channels, presets and ramp speed are written to `bench.yaml` under a `gate_arrays:` key on `bench.save()` and restored on `Bench.load()`. `gate_array.save(path)` writes the presets of one array to a file of their own.
 
 ---
 
@@ -2767,13 +2998,13 @@ panel.stop()
 | Argument            | Type                        | Default | Description                                                                      |
 |---------------------|-----------------------------|---------|----------------------------------------------------------------------------------|
 | `bench`             | `Bench`                     | required | The lab bench whose controllers this panel controls                             |
-| `read_only`         | `bool`                      | `False` | Show the controllers' values only: no sliders or set controls                    |
+| `read_only`         | `bool`                      | `False` | Only show the controllers' values: no controls, and every change is refused      |
 | `host`              | `str`                       | `"127.0.0.1"` | Address to listen on; `"0.0.0.0"` lets other computers on the network in, [without a password](#from-another-computer) |
 | `port`              | `int`                       | `8051`  | TCP port for the Dash server                                                     |
 | `controllers`       | `list[str]` or `None`       | `None`  | Names to show; `None` shows all controllers in `bench`                           |
 | `open_browser`      | `bool`                      | `False` | Open a browser tab automatically on `start()`                                   |
 | `readback`          | `bool`                      | `True`  | Poll each controller's current value periodically and display on the LCD        |
-| `readback_interval` | `int`                       | `2000`  | Readback poll period in milliseconds. Reads run in parallel via a thread pool.  |
+| `readback_interval` | `int`                       | `2000`  | Readback poll period in milliseconds. One controller is read at a time; nothing is read during a sweep. |
 | `steps`             | `dict[str, float]` or `None`| `None`  | Override the default active step size per controller (used by slider and nudge buttons) |
 
 #### Methods and properties
@@ -2782,18 +3013,21 @@ panel.stop()
 |---------------------|-----------------------------------------------------------|
 | `start()`           | Start the setter thread and Dash server                   |
 | `stop()`            | Drain the setter queue and shut down the server           |
-| `set(name, value)`  | Queue a controller write. Safe to call from any thread.   |
+| `set(name, value)`  | Queue a controller write. Safe to call from any thread. Raises `ControlRefused` during a sweep or if `read_only`. |
+| `step(name, delta)` | Queue a move by `delta` from the controller's present value; same rules as `set`. Returns a future with the new value. |
+| `do(name)`          | Queue an [action](#actions) of the bench; same rules as `set`. The future raises the action's error. |
 | `is_running`        | `True` while the Dash server thread is alive              |
 
 #### UI behaviour
 
 - **Instrument tabs** — auto-generated from `ctrl.instrument.name`; controllers with no instrument appear under `"Custom"`. Clientside switching (instant).
-- **Bounded controllers** (`limits` set) — vertical slider (sets on mouse release) + step chips + nudge `−`/`+` buttons + numeric input.
-- **Unbounded controllers** — numeric input only.
+- **Bounded controllers** (`limits` set) — vertical slider (sets on mouse release) + step chips + nudge `−`/`+` buttons + value field.
+- **Unbounded controllers** — value field and nudge buttons; the step is set with `steps=`.
+- **Toggles and choices** — an OFF / ON switch or a drop-down list; no slider, field or steps.
 - **Step chips** — 4 options auto-computed from the range; click to change the active step for slider snapping and nudge size. Override with `steps=`.
-- **LCD readback** — 7-segment DSEG7 font; polled every `readback_interval` ms via a thread pool.
+- **LCD readback** — 7-segment DSEG7 font; polled every `readback_interval` ms, one controller at a time.
 - **Limit warnings** — `⚠ NEAR LIMIT` (within 5 % of a bound) and `⚠ OUT OF LIMIT` displayed below the slider.
-- **Last-value-wins** — if the same controller is changed multiple times before the setter thread drains, only the final value is applied.
+- **Last-value-wins** — if the same controller is changed multiple times before the setter thread drains, only the final value is applied. Steps add up.
 - **Status LEDs** — PWR (always green), RUN (amber while queue has pending writes), FAULT (red on setter exception, clears on next success).
 - **Appearance menu** — dark/light theme toggle + 6 accent colour swatches; persists via `localStorage`.
 
@@ -3110,7 +3344,7 @@ for e in entries:
 
 **`read_events(data_dir) -> list[dict]`**
 
-Read parameter change events recorded during a monitor run. Returns a list of dicts with keys `time`, `elapsed`, `param`, `value`. Returns `[]` if no events were recorded or `events.yaml` does not exist.
+Read the events of a run: the changes made during a monitor, and the [actions](#what-a-run-writes-down) that ran during a monitor or a sweep. Returns a list of dicts with keys `time`, `elapsed`, `param`, `value`; actions have more. Returns `[]` if no events were recorded or `events.yaml` does not exist.
 
 ```python
 events = read_events("./data/0005")
@@ -3159,7 +3393,7 @@ data/0001/
     S21/                 # trace data
   metadata.yaml          # status, date, schema, tags, user metadata
   procedure.yaml         # full procedure spec: sweeps, readouts, settings, hook source
-  events.yaml            # parameter changes during monitor runs (only if any occurred)
+  events.yaml            # changes during a monitor, and actions during any run (only if any occurred)
   limit_log.yaml         # controller limit violations (only if any occurred)
 ```
 
