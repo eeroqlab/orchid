@@ -1247,6 +1247,8 @@ python examples/live_viewer_scenarios.py events        # or: cube, heatmap, long
 
 and `orchid-viewer` in another. Options: `--repeat`, `--speed 0.2`, `--quick`, `--stop-after 5`, `--wait 10`.
 
+`examples/monitor_with_actions.py` is a monitor to play with: it opens the control panel with [toggles, choices](#toggles-and-choices) and [actions](#actions), and the simulated signal reacts to each of them. Run it, start `orchid-viewer` and click; `--demo` makes the changes by itself.
+
 #### Limits and troubleshooting
 
 * **Same machine only.** The endpoint listens on localhost. There is no remote viewer yet.

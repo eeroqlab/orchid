@@ -1351,3 +1351,7 @@ Layouts saved before are translated when loaded.
     src/orchid: actions.py (new), bench, bench_control, runner, procedure, control_panel, assets/style.css, live/publisher,
     live/state, live/viewer: events, events_ui, figures. docs/orchid.md, tests/test_actions.py (new),
     tests/test_control_panel.py.
+
+110. New example: python examples/monitor_with_actions.py. A simulated monitor with the control panel, to try toggles, choices
+    and actions and see them in the live viewer; --demo makes the changes by itself. examples/README.md, docs/orchid.md,
+    tests/test_examples.py.
